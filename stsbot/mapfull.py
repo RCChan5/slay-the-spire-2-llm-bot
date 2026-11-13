@@ -32,6 +32,8 @@ MAX_STEPS = 16
 ROW_GAP = 0.05  # rooms in one row sit within this of each other (window heights)
 CLEAR_BUTTON = (0.1148, 0.9306)  # the broom: "Clear Drawings"
 MAP_CENTER = (0.5, 0.5)
+BOSS_X = 0.49  # the boss is drawn above the middle of the map
+BOSS_ABOVE = 0.264  # how far above the top row of rooms (window heights, measured at 2560x1440)
 
 
 @dataclass
@@ -49,6 +51,11 @@ def _gray_band(img: np.ndarray) -> np.ndarray:
     H, W = img.shape[:2]
     return cv2.cvtColor(img[int(0.1 * H):int(0.95 * H), int(0.2 * W):int(0.8 * W)],
                         cv2.COLOR_BGR2GRAY).astype(np.float32)
+
+
+def same_view(a: np.ndarray, b: np.ndarray) -> bool:
+    """The picture did not move (the top or bottom of the map was reached)."""
+    return float(np.mean(cv2.absdiff(_gray_band(a), _gray_band(b)))) < 1.5
 
 
 def measured_shift(prev: np.ndarray, cur: np.ndarray) -> float:

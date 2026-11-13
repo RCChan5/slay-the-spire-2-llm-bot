@@ -30,7 +30,7 @@ from .cards import effects_for
 from .ocr import Ocr
 from .draft import choose
 from .mapdraw import IMAGES, draw_on_map, pick_picture
-from .mapread import boss_point, read_map
+from .mapread import find_rooms, boss_point, read_map
 from .planner import describe, plan_turn
 from .potions import choose_potion, filled_slots, from_tooltip, slot_count
 from . import context as cx
@@ -703,14 +703,23 @@ class Bot:
             acted = self.route_step(m)
             if acted is not None:
                 return acted
+        at_top = False
         if self.play and m.current is not None and not any(r.reachable for r in m.rooms):
+            # Scroll up from here to the rooms that can be entered; reaching the top of the map without
+            # finding one means the boss is next (the boss is not a legend icon).
             for k in range(mapfull.MAX_STEPS):
+                before = self.frame()
                 mapfull.scroll_by(self.win, inputs, 1, moved=self.remember_pointer)
                 img = self.frame()
+                if mapfull.same_view(before, img):
+                    at_top = True
+                    break
                 m = read_map(img)
                 if any(r.reachable for r in m.rooms):
                     self.say(f"  scrolled up {k + 1} step(s) to the rooms that can be entered")
                     break
+            else:
+                at_top = True
         info = RunInfo(s.hp, s.max_hp, s.gold, s.floor, s.ascension)
         ch = choose_room(m, info, s.deck)
         reach = [f"{m.rooms[i].kind}" for i, r in enumerate(m.rooms) if r.reachable]
@@ -721,6 +730,14 @@ class Bot:
                  why=ch.why, score=round(ch.score, 2), play=self.play)
         if ch.room is None and self.play:
             boss = boss_point(img)
+            if boss is None and at_top:
+                # The boss sits above the middle of the top row of rooms (measured: 0.264 of the window
+                # above it); the boss finder by darkness misses the faded drawing of some bosses.
+                tops = [r for r in find_rooms(img) if mapfull.VIEW_Y0 < r.y < mapfull.VIEW_Y1]
+                if tops:
+                    ty = min(r.y for r in tops)
+                    if ty - mapfull.BOSS_ABOVE > 0.1:
+                        boss = (mapfull.BOSS_X, ty - mapfull.BOSS_ABOVE)
             if boss is not None:
                 self.say("  no normal room ahead: going to the boss")
                 self.log(kind="map", choice="boss", play=self.play)
