@@ -38,7 +38,7 @@ from . import llm
 from .review import review_last_run
 from .mapfull import team_mark
 from .treasure import closed_chest, find_relics
-from .brain import decide_event, decide_relic
+from .brain import decide_event, decide_pile_pick, decide_relic
 from . import mapfull, pathplan as pp
 from .route import deck_power
 from .brain import FightChoice, decide_fight, decide_pick, next_queued
@@ -380,6 +380,44 @@ class Bot:
         if self.intent_details(img, c):
             self.move(*REST)
             time.sleep(0.2)
+
+    def pile_pick_step(self, img, lines, W, H, prompt: str) -> bool:
+        """A card's effect asks for one card from a pile, shown in a row ("Choose a card to put on top of your
+        Draw Pile." after Headbutt). The card being played is shown dimmed beside them and is left out."""
+        offers = read_card_choice(lines, W, H)
+        if not offers:
+            return False
+
+        def lit(o):  # mean brightness of the card's picture: the dimmed card being played is much darker
+            x0, x1 = int((o.x - 0.05) * W), int((o.x + 0.05) * W)
+            y0, y1 = int((o.y + 0.04) * H), int((o.y + 0.2) * H)
+            return float(cv2.cvtColor(img[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY).mean())
+
+        light = [lit(o) for o in offers]
+        top = max(light)
+        offers = [o for o, v in zip(offers, light) if v > 0.6 * top]
+        names = [clean_name(o.name) if clean_name(o.name) != "Unknown card" else o.name for o in offers]
+        if cx.available():
+            names = [cx.proper_name(n) for n in names]
+        self.say(f"pile choice: {prompt} -> {', '.join(names)}")
+        from .builds import tier_value
+        fallback = max(range(len(names)), key=lambda i: tier_value(names[i]) or 0.0)
+        pick, reason, source = fallback, "highest-rated card", "rules"
+        if self.use_llm and len(names) > 1:
+            c = read_combat(lines, W, H)
+            if c is not None:
+                pick, reason, source = decide_pile_pick(prompt, names, c, list(self.name_cache.values()), fallback)
+        self.say(f"  {source}: {names[pick]} ({reason})")
+        self.log(kind="pile_pick", prompt=prompt, cards=names, pick=names[pick], source=source, reason=reason)
+        if not self.play:
+            return False
+        o = offers[pick]
+        self.guard()
+        inputs.click(self.win, o.x, o.y + 0.12)
+        self.remember_pointer()
+        self.move(*REST)
+        time.sleep(1.0)
+        return True
 
     def monster_powers(self, e) -> list[str]:
         """The powers this enemy starts with, from the monster data (its name is read once per fight)."""
@@ -1497,6 +1535,12 @@ class Bot:
             got = [t for t, fx, fy in self.crop_read(img, 0.42, 0.47, 0.0, 0.065, 2.0) if DIGITS.match(t)]
             bar.floor = int(got[0]) if got else None
         note = self.state.see(bar)
+        pile = next((l.text for l in lines if l.center[1] / H > 0.9
+                     and re.search(r"choose\s*(a|\d+)\s*cards?\s*to\s*(put|add|return|place)", l.text, re.I)), None)
+        if pile and kind in ("combat", "unknown", "enemy_turn"):
+            if self.pile_pick_step(img, lines, W, H, pile):
+                self.idle_since = time.time()
+            return False
         prompt = read_prompt(" ".join(l.text for l in lines if 0.08 < l.center[1] / H < 0.8))
         if prompt is not None and kind in ("combat", "unknown", "enemy_turn"):
             if self.hand_prompt_step(img, lines, W, H, prompt):
