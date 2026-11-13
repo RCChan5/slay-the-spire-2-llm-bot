@@ -38,7 +38,7 @@ from . import llm
 from .review import review_last_run
 from .mapfull import team_mark
 from .treasure import closed_chest, find_relics
-from .brain import decide_relic
+from .brain import decide_event, decide_relic
 from . import mapfull, pathplan as pp
 from .route import deck_power
 from .brain import FightChoice, decide_fight, decide_pick, next_queued
@@ -123,6 +123,7 @@ class Bot:
         self.last_note = None
         self.loot_clicks: dict[str, int] = {}
         self.card_skipped = False  # the card reward on this loot screen was skipped
+        self.event_seen: tuple | None = None  # the event page whose story was read again
         self.map_tries = 0
         self.synced_floor = -1
         self.last_room = ""  # the kind of room last chosen on the map (a treasure room needs its chest clicked)
@@ -1142,7 +1143,7 @@ class Bot:
         time.sleep(1.5)
         return True
 
-    def event_step(self, lines, W, H) -> bool | None:
+    def event_step(self, img, lines, W, H) -> bool | None:
         """An event: option boxes on the right. None if this screen has none."""
         if not looks_like_event(lines, W, H):
             return None
@@ -1151,12 +1152,31 @@ class Bot:
             return None
         title = next((l.text for l in sorted(lines, key=lambda l: l.center[1])
                       if 0.5 < l.center[0] / W < 0.9 and 0.15 < l.center[1] / H < 0.3), "event")
+        story = self.event_story(img, title)
+        if self.play and self.event_seen != (title, len(opts)):
+            # The story types itself out letter by letter: read it again once it has had time to finish.
+            self.event_seen = (title, len(opts))
+            time.sleep(1.5)
+            img = self.frame()
+            lines2, W, H = self.read(img)
+            again = self.event_story(img, title)
+            if len(again) > len(story):
+                story = again
+            opts = read_options(lines2, W, H, EVENT_REGION) or opts
         i, vals = best_option(opts, self.state.hp or 1, self.state.max_hp or 1)
         for o, (v, why) in zip(opts, vals):
             self.say(f"  event {title}: {o.title}: {o.text} => {v} {why}")
-        self.say(f"  event: take {opts[i].title}")
-        self.log(kind="event", title=title, options=[f"{o.title}: {o.text}" for o in opts],
-                 values=[v for v, _ in vals], pick=opts[i].title, play=self.play)
+        source, reason = "rules", ""
+        if self.use_llm and len(opts) > 1:
+            st = self.state
+            ch = decide_event(title, story, [(o.title, o.text) for o in opts], st.deck, st.floor, st.build,
+                              st.hp or 1, st.max_hp or 1, st.gold, i if i is not None else 0)
+            i, source, reason = ch.option, ch.source, ch.reason
+        if i is None:
+            i = 0
+        self.say(f"  event ({source}): take {opts[i].title}" + (f" ({reason}) [{llm.last['seconds']:.1f}s]" if reason else ""))
+        self.log(kind="event", title=title, story=story[:300], options=[f"{o.title}: {o.text}" for o in opts],
+                 values=[v for v, _ in vals], pick=opts[i].title, source=source, reason=reason, play=self.play)
         if not self.play:
             return False
         self.guard()
@@ -1165,6 +1185,17 @@ class Bot:
         self.move(*REST)
         time.sleep(1.5)
         return True
+
+    def event_story(self, img, title: str) -> str:
+        """The event's story text, between its title and the option boxes (right half). It is faint grey on
+        dark, so it is read again enlarged as dark text on white (plain reading garbled it)."""
+        H, W = img.shape[:2]
+        crop = img[int(0.2 * H):int(EVENT_REGION[2] * H), int(0.45 * W):int(0.95 * W)]
+        g = cv2.normalize(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), None, 0, 255, cv2.NORM_MINMAX)
+        ink = 255 - cv2.threshold(g, 90, 255, cv2.THRESH_BINARY)[1]
+        lines = self.ocr.read(cv2.cvtColor(ink, cv2.COLOR_GRAY2BGR), scale=2.0)
+        lines = sorted(lines, key=lambda l: (l.box[1] // 20, l.box[0]))
+        return " ".join(l.text for l in lines if l.text.strip() != title.strip() and l.text.strip() != "*").strip()
 
     # ---------- deck
     def read_grid_pages(self, max_pages: int = 6, min_name_y: float = 0.0) -> list:
@@ -1580,7 +1611,7 @@ class Bot:
             sig = "event|" + "|".join(sorted(o.title for o in read_options(lines, W, H, EVENT_REGION)))
             if sig != "event|" and (self.play or sig != self.last_summary):
                 self.last_summary = sig
-                if self.event_step(lines, W, H):
+                if self.event_step(img, lines, W, H):
                     self.idle_since = time.time()
                 time.sleep(0.5)
                 return False

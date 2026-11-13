@@ -116,6 +116,13 @@ answers[:] = [None]
 check("no answer: the first relic", brain.decide_relic(relics, deck, 3, "flexible", None, 60, 80).pick, 0)
 check("relic prompt lists the relics", "Strawberry" in brain.relic_prompt(relics, deck, 3, "flexible", None, 60, 80), True)
 
+opts_ev = [("Share Knowledge", "Choose 1 of 5 random cards."), ("Rip the Leech Off", "Lose 5 HP. Gain a Colorless card reward.")]
+answers[:] = [{"option": 2, "reason": "colorless"}]
+check("event option from the LLM", brain.decide_event("Brain Leech", "A sharp pain", opts_ev, deck, 3, "flexible", 58, 80, 109, 0).option, 1)
+answers[:] = [{"option": 7}]
+check("an option out of range falls back to the rules' pick", brain.decide_event("X", "", opts_ev, deck, 3, "flexible", 58, 80, 109, 0).source, "rules")
+check("event prompt has the story and options", "A sharp pain" in brain.event_prompt("Brain Leech", "A sharp pain", opts_ev, deck, 3, "flexible", 58, 80, 109) and "2. Rip" in brain.event_prompt("Brain Leech", "A sharp pain", opts_ev, deck, 3, "flexible", 58, 80, 109), True)
+
 from stsbot import context as cx
 check("OCR '+' read as i is put right", cx.proper_name("Body Slami"), "Body Slam+")
 check("a clipped name is completed", cx.proper_name("Forgotten Ritu"), "Forgotten Ritual")

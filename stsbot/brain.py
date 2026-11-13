@@ -249,6 +249,52 @@ def decide_pick(offers, deck, floor: int, build: str, committed_at: int | None, 
     return PickChoice(fallback_pick, build, "rules (the LLM gave no usable answer)", "rules")
 
 
+# ---------- events ("?" rooms)
+EVENT_SYSTEM = """You choose an option at an event ("?" room) in Slay the Spire 2 for a bot playing the Ironclad.
+Read the event's story text and every option. Weigh what each option costs (HP, max HP, gold, curses or bad cards
+added to the deck) against what it gives (relics, card choices, upgrades, removals, gold, healing), given the run's
+HP, gold, deck and build. Avoid options that could kill the bot or leave HP dangerously low before the next fight.
+Curses are bad unless the option's reward is large. Removing a Strike or Defend is good. An option marked locked
+or that the bot cannot afford cannot be chosen.
+
+Reply with JSON only: {"option": <option number>, "reason": "<one short sentence>"}."""
+
+
+def event_prompt(title: str, story: str, options: list[tuple[str, str]], deck, floor: int, build: str,
+                 hp: int, max_hp: int, gold: int) -> str:
+    lines = [f"Event: {title}", f"Story: {story or '(no text read)'}", "",
+             f"Floor {floor}. HP {hp}/{max_hp}, gold {gold}. Build: {build}.",
+             "Deck: " + ", ".join(sorted(d.name for d in deck.cards)), "Deck summary: " + deck_stats(deck)]
+    rules = learned_rules()
+    if rules:
+        lines += ["", "Rules learned from past runs:"] + [f"- {r}" for r in rules]
+    lines += ["", "Options:"]
+    for k, (t, txt) in enumerate(options, 1):
+        lines.append(f"{k}. {t}: {txt}")
+    return "\n".join(lines)
+
+
+@dataclass
+class EventChoice:
+    option: int
+    reason: str
+    source: str
+
+
+def decide_event(title: str, story: str, options: list[tuple[str, str]], deck, floor: int, build: str,
+                 hp: int, max_hp: int, gold: int, fallback: int) -> EventChoice:
+    ans = llm.ask(EVENT_SYSTEM, event_prompt(title, story, options, deck, floor, build, hp, max_hp, gold),
+                  kind=f"event: {title}")
+    if isinstance(ans, dict):
+        try:
+            k = int(ans.get("option"))
+        except (TypeError, ValueError):
+            k = 0
+        if 1 <= k <= len(options):
+            return EventChoice(k - 1, str(ans.get("reason", ""))[:200], "llm")
+    return EventChoice(fallback, "rules (the LLM gave no usable answer)", "rules")
+
+
 # ---------- treasure relics
 RELIC_SYSTEM = """You choose a relic from a treasure chest in Slay the Spire 2 for a bot playing the Ironclad, following
 the play guide below. Pick the relic that helps this deck most: first what serves the build it is going for, then

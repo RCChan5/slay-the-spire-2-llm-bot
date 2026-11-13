@@ -247,6 +247,10 @@ The bot writes `what_i_learned.md` and `learned_rules.md` there itself after eac
     open chest every relic (one or several) is found by colour, hovered and read; the local LLM picks the
     one that fits the build and the deck's gaps. While the deck is not committed, a relic that strongly
     favours a build can decide the build (it then sticks for the run). Then Proceed.
+25. **Events ("?" rooms)**: the event's title, story text (faint grey, re-read enlarged as dark on white
+    after it finishes typing out) and every option go to the local LLM with the run's HP, gold, deck, build
+    and learned rules; it weighs costs (HP, max HP, gold, curses) against rewards and picks an option. The
+    built-in option scores are the fallback and are logged next to it.
 
 ## Run
 
