@@ -789,6 +789,16 @@ class Bot:
                 return acted
         at_top = False
         if self.play and m.current is not None and not any(r.reachable for r in m.rooms):
+            # Reachable rooms pulse in size; a look mid-pulse can miss one (a campfire was missed three
+            # times and the boss was clicked instead). Look again a few times first.
+            for _ in range(3):
+                time.sleep(0.35)
+                img = self.frame()
+                m2 = read_map(img)
+                if any(r.reachable for r in m2.rooms):
+                    m = m2
+                    break
+        if self.play and m.current is not None and not any(r.reachable for r in m.rooms):
             # Scroll up from here to the rooms that can be entered; reaching the top of the map without
             # finding one means the boss is next (the boss is not a legend icon).
             for k in range(mapfull.MAX_STEPS):
@@ -812,6 +822,10 @@ class Bot:
         self.say("  route: " + ch.why)
         self.log(kind="map", reachable=reach, choice=None if ch.room is None else m.rooms[ch.room].kind,
                  why=ch.why, score=round(ch.score, 2), play=self.play)
+        rooms_above = m.current is not None and any(r.y < m.rooms[m.current].y - 0.04 for r in m.rooms)
+        if ch.room is None and self.play and rooms_above and not at_top:
+            self.say("  rooms are drawn above but none reads as enterable; looking again")
+            return False
         if ch.room is None and self.play:
             boss = boss_point(img)
             if boss is None and at_top:
