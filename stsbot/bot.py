@@ -380,7 +380,14 @@ class Bot:
         after = read_combat(lines, W, H)
         if after is None:
             return True
-        return after.energy != before.energy or len(after.hand) < len(before.hand) or             [e.hp for e in after.enemies] != [e.hp for e in before.enemies]
+        if after.energy != before.energy or len(after.hand) < len(before.hand):
+            return True
+        if [e.hp for e in after.enemies] != [e.hp for e in before.enemies] or after.block != before.block:
+            return True
+        # A 0-cost card that draws (Battle Trance) changes neither energy nor hand size: the hand's cards
+        # changing counts too (a missed drop puts the same card back).
+        names = lambda c: sorted(x.name.rstrip("+t1il") for x in c.hand)
+        return names(after) != names(before)
 
     def potion_step(self, img, c: Combat, plan) -> bool:
         """Use a potion when the belt is full (keep one slot open) or to survive. True if one was used."""
