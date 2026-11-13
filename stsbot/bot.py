@@ -39,7 +39,7 @@ from .review import review_last_run
 from .mapfull import team_mark
 from .ding import ding
 from .treasure import closed_chest, find_relics
-from .brain import decide_event, decide_pile_pick, decide_relic
+from .brain import decide_deck_select, decide_event, decide_pile_pick, decide_relic
 from . import mapfull, pathplan as pp
 from .route import deck_power
 from .brain import FightChoice, decide_fight, decide_pick, next_queued
@@ -416,6 +416,42 @@ class Bot:
         if self.intent_details(img, c):
             self.move(*REST)
             time.sleep(0.2)
+
+    def deck_select_step(self, img, lines, W, H, prompt: str) -> bool:
+        """'Choose a card to Enchant.' and the like: a grid of the deck. Once a card is chosen the game shows it
+        before and after (two big copies with arrows) and waits for the check mark. Nothing is added to the
+        tracked deck (this screen once looked like a card reward and added Bash on every click)."""
+        big = [l for l in lines if 0.28 < l.center[1] / H < 0.38 and re.search(r"[A-Za-z]{3}", l.text)]
+        left = [l for l in big if 0.28 < l.center[0] / W < 0.42]
+        right = [l for l in big if 0.58 < l.center[0] / W < 0.72]
+        if left and right and any(clean_name(a.text).rstrip("+") == clean_name(b.text).rstrip("+") for a in left for b in right):
+            self.say(f"deck select: {prompt} -> confirming {left[0].text}")
+            if self.play:
+                self.guard()
+                inputs.click(self.win, *CONFIRM)
+                self.remember_pointer()
+                self.move(*REST)
+                time.sleep(1.2)
+            return True
+        grid = read_grid(lines, W, H)
+        if not grid:
+            return False
+        names = [clean_name(g.name) if clean_name(g.name) != "Unknown card" else g.name for g in grid]
+        effect = " ".join(l.text for l in lines if l.center[0] / W > 0.74 and 0.85 < l.center[1] / H < 0.99)
+        pick, reason, source = 0, "first card", "rules"
+        if self.use_llm:
+            st = self.state
+            pick, reason, source = decide_deck_select(prompt, effect, names, st.deck, st.build, 0)
+        self.say(f"deck select: {prompt} ({effect}) -> {source}: {names[pick]} ({reason})")
+        self.log(kind="deck_select", prompt=prompt, effect=effect, pick=names[pick], source=source, reason=reason)
+        if not self.play:
+            return False
+        self.guard()
+        inputs.click(self.win, grid[pick].x, grid[pick].y)
+        self.remember_pointer()
+        self.move(*REST)
+        time.sleep(1.0)
+        return True
 
     def pile_pick_step(self, img, lines, W, H, prompt: str) -> bool:
         """A card's effect asks for one card from a pile, shown in a row ("Choose a card to put on top of your
@@ -1694,6 +1730,12 @@ class Bot:
                 if self.neow_step(img, W, H):
                     self.idle_since = time.time()
             time.sleep(0.5)
+            return False
+        select = next((l.text for l in lines if l.center[1] / H > 0.9 and re.search(
+            r"choose\s*(a|\d+)\s*cards?\s*to\s*(enchant|transform|duplicate|copy|imbue|enhance)", l.text, re.I)), None)
+        if select and kind not in ("combat", "enemy_turn"):
+            if self.deck_select_step(img, lines, W, H, select):
+                self.idle_since = time.time()
             return False
         if kind in ("loot", "card_choice"):
             # OCR of the same screen varies a little between frames; compare what matters only.

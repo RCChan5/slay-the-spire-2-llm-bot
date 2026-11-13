@@ -291,6 +291,27 @@ def decide_pile_pick(prompt: str, cards: list[str], c: Combat, names: list[str],
     return fallback, "the highest-rated card (the LLM gave no usable answer)", "rules"
 
 
+# ---------- a card from the deck for an effect (Enchant, Transform, ...)
+DECK_SELECT_SYSTEM = """In Slay the Spire 2 (playing the Ironclad), an effect asks to choose a card from the deck. Read the
+prompt and what the effect does, and pick the card it helps most: for an enchantment that adds damage, the attack
+played most often or that hits several times; for a transform, the weakest card (a Strike or Defend); for a duplicate,
+the best card for the build. Never pick a curse for a buff.
+
+Reply with JSON only: {"pick": "<exact card name>", "reason": "<one short sentence>"}."""
+
+
+def decide_deck_select(prompt: str, effect: str, cards: list[str], deck, build: str, fallback: int) -> tuple[int, str, str]:
+    lines = [f"Prompt: {prompt}", f"What it does: {effect or '(not shown)'}", f"Build: {build}.",
+             "Deck summary: " + deck_stats(deck), "", "Cards to choose from:"]
+    lines += [f"- {cx.card_line(n)}" for n in dict.fromkeys(cards)]
+    ans = llm.ask(DECK_SELECT_SYSTEM, "\n".join(lines), kind="deck select")
+    if isinstance(ans, dict):
+        m = difflib.get_close_matches(str(ans.get("pick", "")).strip(), cards, n=1, cutoff=0.5)
+        if m:
+            return cards.index(m[0]), str(ans.get("reason", ""))[:200], "llm"
+    return fallback, "first card (the LLM gave no usable answer)", "rules"
+
+
 # ---------- events ("?" rooms)
 EVENT_SYSTEM = """You choose an option at an event ("?" room) in Slay the Spire 2 for a bot playing the Ironclad.
 Read the event's story text and every option. Weigh what each option costs (HP, max HP, gold, curses or bad cards
