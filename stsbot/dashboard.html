@@ -98,6 +98,7 @@
     <h2 style="margin-top:14px">Settings</h2>
     <div class="row"><label><input type="checkbox" id="llm"> Let the LLM decide fights and card picks</label></div>
 
+    <div class="row"><label><input type="checkbox" id="ding"> Ding when the bot gets stuck (the same screen for 90 s, or it stops)</label></div>
     <div class="row"><label>Resume after the mouse is still for <input type="number" id="still" min="1" step="1"> s</label></div>
     <div class="row"><label>New runs to start <input type="number" id="runs" min="0" step="1"></label>
       <span class="muted">(0 = keep going)</span></div>
@@ -185,6 +186,7 @@ async function refresh() {
     if (!settingsLoaded) {
       $("draw").checked = !!s.settings.draw; $("llm").checked = s.settings.llm !== false;
       $("route_line").checked = s.settings.route_line !== false;
+      $("ding").checked = s.settings.ding !== false;
       document.querySelectorAll("input[name=mapping]").forEach(r => r.checked = r.value === (s.settings.mapping || "plan")); $("still").value = s.settings.still; $("runs").value = s.settings.runs || 0;
       settingsLoaded = true;
     }
@@ -214,7 +216,8 @@ async function saveSettings(note) {
   const runs = parseInt($("runs").value || "0", 10);
   const mode = (document.querySelector("input[name=mapping]:checked") || {}).value || "plan";
   await api("/api/settings", {llm: $("llm").checked, draw: $("draw").checked, still: parseFloat($("still").value || "5"),
-                              runs: runs > 0 ? runs : null, mapping: mode, route_line: $("route_line").checked});
+                              runs: runs > 0 ? runs : null, mapping: mode, route_line: $("route_line").checked,
+                              ding: $("ding").checked});
   $(note).textContent = "saved"; setTimeout(() => $(note).textContent = "", 2000);
 }
 $("save").onclick = () => saveSettings("saved");

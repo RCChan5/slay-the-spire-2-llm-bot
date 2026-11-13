@@ -58,5 +58,24 @@ book.mark_unknown(img, 0.3, 0.74)
 check("an unnamed icon is remembered", book.is_unknown(img, 0.3, 0.74), True)
 check("a different icon is not taken for it", book.is_unknown(img, 0.6, 0.74), False)
 
+from stsbot import bot as botmod
+from stsbot.ocr import Line
+dings = []
+botmod.ding = lambda: dings.append(1)
+b2 = Bot.__new__(Bot)
+b2.play, b2.use_ding, b2.same_sig, b2.dinged = True, True, None, False
+b2.say = b2.log = lambda *a, **k: None
+lines = [Line("End Turn 3", (2000, 1200, 100, 30), 1.0), Line("12:01", (2000, 20, 50, 20), 1.0)]
+b2.watch_progress(lines, 1440, "combat")
+b2.same_since -= botmod.STUCK_SECS + 1
+b2.watch_progress([lines[0], Line("12:59", (2000, 20, 50, 20), 1.0)], 1440, "combat")
+check("the same screen for too long dings (the clock in the top bar does not count as a change)", len(dings), 1)
+b2.watch_progress(lines, 1440, "combat")
+check("it dings once per stuck spell", len(dings), 1)
+b2.watch_progress([Line("End Turn 4", (2000, 1200, 100, 30), 1.0)], 1440, "combat")
+b2.same_since -= 10
+b2.watch_progress([Line("End Turn 4", (2000, 1200, 100, 30), 1.0)], 1440, "combat")
+check("a change starts the clock again", len(dings), 1)
+
 print(f"test_speed: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

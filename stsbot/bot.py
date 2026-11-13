@@ -37,6 +37,7 @@ from . import context as cx
 from . import llm
 from .review import review_last_run
 from .mapfull import team_mark
+from .ding import ding
 from .treasure import closed_chest, find_relics
 from .brain import decide_event, decide_pile_pick, decide_relic
 from . import mapfull, pathplan as pp
@@ -66,6 +67,7 @@ NEOW_REGION = (0.24, 0.8, 0.68, 0.97)
 EVENT_REGION = (0.47, 0.92, 0.53, 0.95)  # event option boxes, right half
 GAME_OVER_BUTTONS = ("continue", "main menu", "return", "proceed", "done", "ok", "menu")
 MAPPING_MODES = ("plan", "random", "teammates", "off")
+STUCK_SECS = 90.0  # the same screen this long while playing: ding
 TEAM_WAIT = 15.0  # seconds to wait for a teammate's vote on the map
 TEAM_MIN = 120  # changed colourful pixels around a room that count as a vote mark
 REST = (0.5, 0.3)  # where the pointer waits, away from cards and tooltips
@@ -96,9 +98,13 @@ class Stuck(Exception):
 class Bot:
     def __init__(self, play: bool, max_turns: int | None = None, resume: bool = True, still_secs: float = 5.0,
                  max_runs: int | None = None, draw: bool = True, use_llm: bool = True, stop_at_map: bool = False,
-                 mapping: str = "plan", route_line: bool = True):
+                 mapping: str = "plan", route_line: bool = True, use_ding: bool = True):
         self.play = play
         self.stop_at_map = stop_at_map
+        self.use_ding = use_ding  # ding when stuck (user's request, 2026-11-13)
+        self.same_sig: tuple | None = None  # what the screen showed, to notice when nothing changes
+        self.same_since = time.time()
+        self.dinged = False
         # Mapping (dashboard, user's choice 2026-11-13): "plan" (whole map, guide rules, the LLM picks),
         # "random" (a random route), "teammates" (follow the room teammates vote for in multiplayer),
         # "off" (the room-by-room choice). route_line: draw the planned route in red.
@@ -168,6 +174,23 @@ class Bot:
         if not is_foreground(self.win):
             raise UserTookOver("game is not the window in front")
 
+    def stuck_ding(self, why: str) -> None:
+        if self.use_ding and self.play and not self.dinged:
+            self.dinged = True
+            ding()
+            self.say(f"  ding: stuck ({why})")
+            self.log(kind="stuck", why=why)
+
+    def watch_progress(self, lines, H, kind: str) -> None:
+        """Ding once if the screen has shown the same thing for STUCK_SECS while playing (the top bar's
+        clock is left out). Any change ends the episode."""
+        sig = (kind, tuple(sorted(l.text for l in lines if l.center[1] / H > 0.07)))
+        now = time.time()
+        if sig != self.same_sig:
+            self.same_sig, self.same_since, self.dinged = sig, now, False
+        elif now - self.same_since > STUCK_SECS:
+            self.stuck_ding(f"the {kind} screen has not changed for {now - self.same_since:.0f} s")
+
     def wait_until_free(self, why: str):
         """Paused because the user took the mouse: carry on once the game is in front and the mouse has
         been still for a few seconds."""
@@ -188,6 +211,7 @@ class Bot:
         self.intent_cache.clear()
         self.say("resumed")
         self.log(kind="resume")
+        self.same_since, self.dinged = time.time(), False
 
     def remember_pointer(self):
         self.last_pointer = self.pointer()
@@ -1511,6 +1535,7 @@ class Bot:
                     self.idle_since = time.time()
         except (Stuck, UserTookOver, inputs.NotInFront) as e:
             self.say(f"stopped: {e}")
+            self.stuck_ding(f"stopped: {e}")
         except KeyboardInterrupt:
             self.say("stopped (Ctrl+C)")
 
@@ -1530,6 +1555,7 @@ class Bot:
         self.reuse = None
         self.times = {"read": time.time() - t0}
         kind = screen_kind(lines, W, H)
+        self.watch_progress(lines, H, kind)
         bar = read_top_bar(lines, W, H)
         if bar.floor is None:  # the floor number is small: read it again larger
             got = [t for t, fx, fy in self.crop_read(img, 0.42, 0.47, 0.0, 0.065, 2.0) if DIGITS.match(t)]
@@ -1691,6 +1717,7 @@ class Bot:
                 self.log(kind="unknown_screen", shot=name, text=" ".join(l.text for l in lines)[:300])
         if self.play and kind not in ("enemy_turn", "unknown") and time.time() - self.idle_since > 20:
             self.say("this screen needs you; stopping")
+            self.stuck_ding("this screen needs you")
             return True
         time.sleep(0.6)
         return False
@@ -1720,10 +1747,11 @@ def main(argv=None):
     ap.add_argument("--mapping", choices=MAPPING_MODES, default="plan",
                     help="plan (whole map, guide, LLM), random, teammates (multiplayer votes), off (room by room)")
     ap.add_argument("--no-route-line", action="store_true", help="do not draw the planned route in red")
+    ap.add_argument("--no-ding", action="store_true", help="no ding when the bot gets stuck")
     args = ap.parse_args(argv)
     lock = single_instance()
     if lock is None:
         sys.exit("Another stsbot is already running. Stop it first: python -m tools.stop")
     Bot(play=args.play, max_turns=args.turns, resume=not args.no_resume, still_secs=args.still,
         max_runs=args.runs, draw=not args.no_draw, use_llm=not args.no_llm, stop_at_map=args.stop_at_map,
-        mapping=args.mapping, route_line=not args.no_route_line).run()
+        mapping=args.mapping, route_line=not args.no_route_line, use_ding=not args.no_ding).run()

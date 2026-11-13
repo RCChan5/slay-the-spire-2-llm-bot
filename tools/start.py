@@ -66,6 +66,8 @@ def main():
         args += ["--mapping", s["mapping"]]
     if not s.get("route_line", True):
         args.append("--no-route-line")
+    if not s.get("ding", True):
+        args.append("--no-ding")
     print("starting:", " ".join(args[2:]))
     try:
         sys.exit(subprocess.call(args))
