@@ -242,6 +242,11 @@ The bot writes `what_i_learned.md` and `learned_rules.md` there itself after eac
     teammate votes for, spotted as a new colourful mark beside a reachable room; the guide plan if no vote
     shows within 15 s; screens are saved to `shots/teammates_*.png` to tune the detector), `off` (the old
     room-by-room choice). "Draw the planned route in red" can be switched off (`--no-route-line`).
+24. **Treasure rooms** (`stsbot/treasure.py`, `brain.decide_relic`): the closed chest is recognised by its
+    picture (black sides, green chest), so it is opened even behind a `?` room or after a restart. In the
+    open chest every relic (one or several) is found by colour, hovered and read; the local LLM picks the
+    one that fits the build and the deck's gaps. While the deck is not committed, a relic that strongly
+    favours a build can decide the build (it then sticks for the run). Then Proceed.
 
 ## Run
 
