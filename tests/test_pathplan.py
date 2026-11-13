@@ -66,10 +66,23 @@ llm.ask = real
 last = pp.State(1, 70, 80, 99, False)
 check("after an elite: re-plan", pp.should_replan(pp.State(1, 60, 80, 99, False), last, "elite"), "after an elite")
 check("HP falls below half: re-plan", pp.should_replan(pp.State(1, 35, 80, 99, False), last, "enemy"),
-      "HP fell below half")
+      "HP fell below 75%: heading for a campfire")
 check("gold reaches the shop plan: re-plan", pp.should_replan(pp.State(1, 70, 80, 300, False), last, "enemy"),
       "gold changed the shop plan")
 check("nothing changed: keep the plan", pp.should_replan(pp.State(1, 66, 80, 120, False), last, "enemy"), None)
+
+low = pp.State(act=1, hp=40, max_hp=80, gold=99, strong=False)
+r_left = pp.facts(nodes, [0, 2, 4, 6, 8, 10], low)
+r_right = pp.facts(nodes, [1, 3, 5, 7, 8, 10], low)
+check("rooms until the first campfire", (r_left.first_rest, r_right.first_rest), (6, 3))
+check("fights before the first campfire", (r_left.fights_before_rest, r_left.elites_before_rest), (4, 1))
+check("low HP: the route reaching a campfire soonest wins", pp.top_routes(nodes, [0, 1], low)[0].nodes[:3], [1, 3, 5])
+check("low HP scores the early campfire higher than at full HP",
+      pp.score(pp.facts(nodes, [1, 3, 5, 7, 8, 10], low), low).score > pp.score(pp.facts(nodes, [0, 2, 4, 6, 8, 10], low), low).score, True)
+check("the prompt says to head for a campfire below 75%", "head for a campfire" in pp.route_prompt(pp.top_routes(nodes, [0, 1], low), low, "x"), True)
+check("no such line at full HP", "head for a campfire" in pp.route_prompt(best, st, "x"), False)
+check("dropping below 40% also re-plans", pp.should_replan(pp.State(1, 30, 80, 99, False), pp.State(1, 50, 80, 99, False), "enemy"),
+      "HP fell below 40%")
 
 import numpy as np
 from stsbot.mapfull import team_mark

@@ -251,6 +251,10 @@ The bot writes `what_i_learned.md` and `learned_rules.md` there itself after eac
     after it finishes typing out) and every option go to the local LLM with the run's HP, gold, deck, build
     and learned rules; it weighs costs (HP, max HP, gold, curses) against rewards and picks an option. The
     built-in option scores are the fallback and are logged next to it.
+26. **Healing below 75% HP** (the user's rule): campfires rest below 75% of max HP (upgrade above). When HP
+    falls below 75% the route is planned again and scored by how soon it reaches a campfire and how many
+    fights and elites come before it (more so the lower the HP); the LLM is told to head for the nearest
+    campfire. Dropping below 40% re-plans again.
 
 ## Run
 

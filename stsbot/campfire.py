@@ -21,7 +21,7 @@ from .draft import Deck, value
 from .ocr import Line
 from .screen import join_text
 
-REST_BELOW = 0.55
+REST_BELOW = 0.75  # the user's rule (2026-11-13): below 75% HP, heal at campfires
 CONFIRM = (0.954, 0.72)
 KINDS = ("attack", "skill", "power", "curse", "status")
 

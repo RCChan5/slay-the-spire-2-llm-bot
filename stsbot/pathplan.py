@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from . import context as cx
 from . import llm
 
+HEAL_BELOW = 0.75  # the user's rule (2026-11-13): below 75% HP, head for a campfire and heal there
 EASY_POOL = {1: 3, 2: 2, 3: 2}  # normal fights per act that come from the easy pool
 ELITE_TARGET = {1: (3, 2), 2: (3, 2), 3: (2, 2)}  # (strong deck, weak deck)
 MAX_ROUTES = 20000  # a safety cap on enumeration (real maps have a few hundred routes)
@@ -57,6 +58,9 @@ class Route:
     treasure: int = 0
     pivots: int = 0
     hard_stretch: bool = False  # 2+ hard fights between elites with no campfire
+    first_rest: int | None = None  # rooms until the first campfire (1 = the next room)
+    fights_before_rest: int = 0  # normal fights before the first campfire
+    elites_before_rest: int = 0
     score: float = 0.0
     notes: list[str] = field(default_factory=list)
 
@@ -72,6 +76,11 @@ class Route:
         facts.append(f"{self.pivots} pivot(s) after the first elite")
         if self.hard_stretch:
             facts.append("a stretch of 2+ hard fights with no campfire")
+        if self.first_rest:
+            facts.append(f"first campfire in {self.first_rest} room(s), after {self.fights_before_rest} fight(s) "
+                         f"and {self.elites_before_rest} elite(s)")
+        else:
+            facts.append("no campfire")
         return f"{seq}\n   {'; '.join(facts)}"
 
 
@@ -121,6 +130,8 @@ def facts(nodes: list[Node], path: list[int], st: State) -> Route:
         elif k == "rest":
             r.rests += 1
             hard_since_rest = 0
+            if r.first_rest is None:
+                r.first_rest = step + 1
         elif k == "merchant":
             r.shops.append(step)
         elif k == "unknown":
@@ -129,6 +140,11 @@ def facts(nodes: list[Node], path: list[int], st: State) -> Route:
             r.treasure += 1
         if seen_elite and len(nodes[i].up) > 1:
             r.pivots += 1
+        if r.first_rest is None:
+            if k == "enemy":
+                r.fights_before_rest += 1
+            elif k == "elite":
+                r.elites_before_rest += 1
     return r
 
 
@@ -166,6 +182,18 @@ def score(r: Route, st: State) -> Route:
             s += 3.0 if st.gold >= 280 else (1.0 if step >= 8 else 0.0)
         else:
             s += 1.0 + 0.2 * step  # Act 3: the furthest shop spends all the gold
+    # Below 75% HP (the user's rule): reach a campfire soon, with as few fights as possible on the way.
+    # The lower the HP, the more it counts.
+    if hp_ratio < HEAL_BELOW:
+        need = 1.0 + 4.0 * (HEAL_BELOW - hp_ratio)  # 1 at 75%, 2.5 at about 40%
+        if r.first_rest:
+            s += need * max(0.0, 14.0 - 3.0 * r.first_rest)
+        else:
+            s -= need * 8.0
+            notes.append("no campfire while HP is low")
+        s -= need * (3.0 * r.fights_before_rest + 9.0 * r.elites_before_rest)
+        if r.elites_before_rest:
+            notes.append("an elite before healing")
     # Pivots: an out after the first elite (hard constraint 3).
     s += 1.5 * min(r.pivots, 3)
     if r.pivots == 0 and r.elites >= 2 and not (st.strong and hp_ratio > 0.6):
@@ -211,7 +239,10 @@ def guide_text(act: int) -> str:
 
 
 def route_prompt(routes: list[Route], st: State, deck_note: str) -> str:
+    low = st.hp / max(1, st.max_hp) < HEAL_BELOW
     lines = [guide_text(st.act), "",
+             *(["HP is below 75%: the player's rule is to head for a campfire and heal. Prefer the route that reaches "
+                "a campfire soonest with the fewest fights (and no elite) before it.", ""] if low else []),
              f"Act {st.act}. HP {st.hp}/{st.max_hp}, gold {st.gold}. Deck: {deck_note} "
              f"({'strong' if st.strong else 'weak'} for now). Normal fights already taken this act: "
              f"{st.fights_done}; elites: {st.elites_done}.", "", "Candidate routes:"]
@@ -250,8 +281,10 @@ def should_replan(st: State, last: State | None, came_from: str) -> str | None:
         return "no plan yet"
     if came_from == "elite":
         return "after an elite"
-    if st.hp / max(1, st.max_hp) < 0.5 <= last.hp / max(1, last.max_hp):
-        return "HP fell below half"
+    if st.hp / max(1, st.max_hp) < HEAL_BELOW <= last.hp / max(1, last.max_hp):
+        return "HP fell below 75%: heading for a campfire"
+    if st.hp / max(1, st.max_hp) < 0.4 <= last.hp / max(1, last.max_hp):
+        return "HP fell below 40%"
     if (st.gold >= 280) != (last.gold >= 280):
         return "gold changed the shop plan"
     return None

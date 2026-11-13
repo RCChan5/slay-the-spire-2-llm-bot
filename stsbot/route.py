@@ -106,8 +106,8 @@ def room_value(kind: str, info: RunInfo, hp: float, gold: float, p: DeckPower) -
         missing = info.max_hp - hp
         heal = min(missing, REST_HEAL * info.max_hp)
         upgrade = 3.5
-        if hp / info.max_hp < 0.55:
-            return heal * 0.35, hp + heal, gold, f"heal {heal:.0f}"
+        if hp / info.max_hp < 0.75:  # heals below 75% (the user's rule), like the campfire step
+            return heal * 0.35 + (4.0 if hp / info.max_hp < 0.5 else 2.0), hp + heal, gold, f"heal {heal:.0f}"
         return max(upgrade, heal * 0.2), hp, gold, "upgrade"
     if kind == "merchant":
         removal_price = 100 if info.ascension >= 6 else 75
