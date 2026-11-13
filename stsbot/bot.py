@@ -37,6 +37,8 @@ from . import context as cx
 from . import llm
 from .review import review_last_run
 from .mapfull import team_mark
+from .treasure import closed_chest, find_relics
+from .brain import decide_relic
 from . import mapfull, pathplan as pp
 from .route import deck_power
 from .brain import FightChoice, decide_fight, decide_pick, next_queued
@@ -818,6 +820,44 @@ class Bot:
         (ROOT / "shots").mkdir(exist_ok=True)
         cv2.imwrite(str(ROOT / "shots" / time.strftime(f"{name}_%Y%m%d_%H%M%S.png")), img)
 
+    def treasure_step(self, img) -> bool:
+        """The open chest: hover each relic and read it, let the LLM pick the one that fits the build (a
+        relic can decide the build while the deck is not committed), click it."""
+        spots = find_relics(img)
+        if not spots:
+            return False  # taken already: the Proceed step goes on
+        relics = []
+        for x, y in spots:
+            text = self.tooltip(x, y, (x - 0.03, x + 0.3, y - 0.05, y + 0.2))
+            words = text.split()
+            name = next((" ".join(words[:k]) for k in (3, 2, 1) if len(words) >= k and cx.relic(" ".join(words[:k]))),
+                        " ".join(words[:2]))
+            known = cx.relic(name)
+            relics.append((known["name"] if known else name, text))
+        self.move(*REST)
+        st = self.state
+        self.say("treasure: " + ", ".join(n for n, _ in relics))
+        pick, reason, source = 0, "the only relic", "rules"
+        if self.use_llm:
+            ch = decide_relic(relics, st.deck, st.floor, st.build, st.build_floor, st.hp or 1, st.max_hp or 1)
+            pick, reason, source = ch.pick, ch.reason, ch.source
+            if ch.build != st.build:
+                if ch.build != "flexible" and not st.build_floor:
+                    st.build_floor = st.floor  # a relic that decides the build: it sticks for the run
+                self.say(f"  build: {st.build} -> {ch.build}" + (" (committed)" if st.build_floor else ""))
+                st.build = ch.build
+                st.save()
+        self.say(f"  {source}: take {relics[pick][0]} ({reason}) [{llm.last['seconds']:.1f}s]")
+        self.log(kind="treasure", step="relic", relics=[n for n, _ in relics], pick=relics[pick][0], reason=reason,
+                 source=source, build=st.build)
+        self.guard()
+        inputs.click(self.win, *spots[pick])
+        self.remember_pointer()
+        self.move(*REST)
+        self.last_room = ""
+        time.sleep(1.2)
+        return True
+
     def deck_strong(self) -> bool:
         p = deck_power(self.state.deck, self.state.floor)
         return p.quality >= 0.8 or (p.aoe and p.scaling >= 1 and p.quality >= 0.4)
@@ -1414,16 +1454,13 @@ class Bot:
             self.idle_since = time.time()
             return False
         if kind == "treasure_open" and self.play:
-            self.say("treasure: taking the relic")
-            self.log(kind="treasure", step="relic")
-            self.guard()
-            inputs.click(self.win, 0.5, 0.43)  # the relic sits in the middle of the open chest
-            self.remember_pointer()
-            self.move(*REST)
-            self.last_room = ""
-            time.sleep(1.2)
+            if self.treasure_step(img):
+                self.idle_since = time.time()
             return False
-        if (kind == "unknown" and self.play and self.last_room == "treasure"
+        in_treasure = self.last_room == "treasure" or (
+            0 < self.state.route_pos <= len(self.state.route)
+            and self.state.route[self.state.route_pos - 1]["kind"] == "treasure")
+        if (kind == "unknown" and self.play and (in_treasure or closed_chest(img))
                 and not any(0.2 < l.center[1] / H < 0.8 and 0.2 < l.center[0] / W < 0.8 for l in lines)):
             self.say("treasure: opening the chest")
             self.log(kind="treasure", step="open")

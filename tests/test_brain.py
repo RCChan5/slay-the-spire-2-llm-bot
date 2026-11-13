@@ -106,6 +106,16 @@ answers[:] = [{"plan": [{"card": "Defend"}]}, {"plan": [{"card": "Defend"}]}]
 ch = brain.decide_fight(calm, [], [], [], plan_turn(calm))
 check("the second answer stands (LLM has the final say)", calm.hand[ch.action.card].name, "Defend")
 
+relics = [("Strawberry", "Raise your Max HP by 7."), ("Charon's Ashes", "Whenever you Exhaust a card, deal 3 damage.")]
+answers[:] = [{"pick": "Charons Ashes", "build": "Exhaust / infinite", "reason": "exhaust"}]
+rc = brain.decide_relic(relics, deck, 3, "flexible", None, 60, 80)
+check("relic pick by name (loosely) and the build it decides", (rc.pick, rc.build, rc.source), (1, "Exhaust / infinite", "llm"))
+answers[:] = [{"pick": "Charon's Ashes", "build": "Exhaust / infinite"}]
+check("a committed build stays", brain.decide_relic(relics, deck, 9, "Strength", 6, 60, 80).build, "Strength")
+answers[:] = [None]
+check("no answer: the first relic", brain.decide_relic(relics, deck, 3, "flexible", None, 60, 80).pick, 0)
+check("relic prompt lists the relics", "Strawberry" in brain.relic_prompt(relics, deck, 3, "flexible", None, 60, 80), True)
+
 from stsbot import context as cx
 check("OCR '+' read as i is put right", cx.proper_name("Body Slami"), "Body Slam+")
 check("a clipped name is completed", cx.proper_name("Forgotten Ritu"), "Forgotten Ritual")

@@ -249,6 +249,62 @@ def decide_pick(offers, deck, floor: int, build: str, committed_at: int | None, 
     return PickChoice(fallback_pick, build, "rules (the LLM gave no usable answer)", "rules")
 
 
+# ---------- treasure relics
+RELIC_SYSTEM = """You choose a relic from a treasure chest in Slay the Spire 2 for a bot playing the Ironclad, following
+the play guide below. Pick the relic that helps this deck most: first what serves the build it is going for, then
+what fixes the deck's gaps (damage, block, AoE, draw, energy), then general power.
+
+The build: if the deck is not committed yet ("flexible"), a relic that strongly favours one build (for example a
+relic that rewards Exhausting, losing HP, gaining Strength, or keeping Block) can decide the build, more so early
+in the run. Then name that build. A committed build never changes.
+
+Reply with JSON only: {"pick": "<exact relic name>", "build": "<Exhaust / infinite, Self-damage, Strength, Barricade or flexible>", "reason": "<one short sentence>"}."""
+
+
+def relic_prompt(relics: list[tuple[str, str]], deck, floor: int, build: str, committed_at: int | None,
+                 hp: int, max_hp: int) -> str:
+    guide = "\n\n".join(x for x in (cx.build_overview(), cx.bot_rules()) if x)
+    if build in cx.BUILD_SECTIONS:
+        guide += "\n\n" + cx.build_guide(build)
+    rules = learned_rules()
+    if rules:
+        guide += "\n\nRules learned from past runs (follow them):\n" + "\n".join(f"- {r}" for r in rules)
+    lines = [guide, "", f"Floor {floor}. HP {hp}/{max_hp}.",
+             f"Current build: {build}" + (f" (committed on floor {committed_at}; it stays)" if committed_at else ""),
+             "Deck: " + ", ".join(sorted(d.name for d in deck.cards)), "Deck summary: " + deck_stats(deck), "",
+             "Relics in the chest:"]
+    for name, text in relics:
+        known = cx.relic_line(name)
+        lines.append(f"- {known or name + ': ' + text}")
+    if len(relics) == 1:
+        lines.append("\nThere is only this relic: take it, and say which build it points to.")
+    return "\n".join(lines)
+
+
+@dataclass
+class RelicChoice:
+    pick: int
+    build: str
+    reason: str
+    source: str
+
+
+def decide_relic(relics: list[tuple[str, str]], deck, floor: int, build: str, committed_at: int | None,
+                 hp: int, max_hp: int) -> RelicChoice:
+    ans = llm.ask(RELIC_SYSTEM, relic_prompt(relics, deck, floor, build, committed_at, hp, max_hp),
+                  kind=f"relic, floor {floor}")
+    if isinstance(ans, dict):
+        new_build = str(ans.get("build", build))
+        new_build = next((b for b in BUILDS if b.lower() in new_build.lower() or new_build.lower() in b.lower()), build)
+        if committed_at and build != "flexible":
+            new_build = build
+        names = [n for n, _ in relics]
+        m = difflib.get_close_matches(str(ans.get("pick", "")).strip(), names, n=1, cutoff=0.5)
+        return RelicChoice(names.index(m[0]) if m else 0, new_build, str(ans.get("reason", ""))[:200],
+                           "llm" if m else "rules")
+    return RelicChoice(0, build, "the first relic (the LLM gave no usable answer)", "rules")
+
+
 def next_queued(c: Combat, queued: tuple) -> Action | None:
     """The next play of the LLM's plan, if it is still legal in this hand (else None: ask again)."""
     name, t = queued
