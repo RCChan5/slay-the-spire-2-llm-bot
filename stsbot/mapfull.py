@@ -65,9 +65,12 @@ def capture(win, inputs, grab, settle: float = 0.6) -> tuple[list[np.ndarray], l
         inputs.wheel(win, NOTCHES)
         time.sleep(settle)
         img = grab(win)
+        # The top of the map: the picture did not change at all. (Phase correlation alone once read a
+        # real step as no movement on a mid-act map and stopped 5 rows short.)
+        a, b = _gray_band(frames[-1]), _gray_band(img)
+        if float(np.mean(cv2.absdiff(a, b))) < 1.5:
+            break
         shift = measured_shift(frames[-1], img)
-        if abs(shift) < 0.01:
-            break  # the top of the map
         if abs(shift - STEP) > 0.03:
             shift = STEP  # a poor correlation (big plain areas): the known step is safer
         frames.append(img)
