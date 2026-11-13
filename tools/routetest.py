@@ -46,5 +46,5 @@ pick = (pp.RoutePick(routes[0], "rules only", "rules") if "--no-llm" in sys.argv
 print(f"pick ({pick.source}, {llm.last['seconds']:.1f}s): route {routes.index(pick.route) + 1}: {pick.reason}")
 if "--no-draw" not in sys.argv:
     start = (fm.rooms[visited[0]].x, fm.rooms[visited[0]].y) if visited else None
-    n = mapfull.draw_route(win, inputs, fm, pick.route.nodes, start=start)
+    n = mapfull.draw_route(win, inputs, fm, pick.route.nodes, start=start, grab=grab)
     print(f"drew {n} segments in red")

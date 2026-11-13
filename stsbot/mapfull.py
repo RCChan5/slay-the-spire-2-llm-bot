@@ -6,6 +6,11 @@ the step is checked against the picture itself (phase correlation). Every room i
 coordinates: its y on screen plus how far the map was scrolled, in window heights (bigger = higher up).
 Rooms seen on two screens are merged; paths between rooms are read on a screen where both are visible.
 
+Nothing scrolls to the bottom first (user's request, 2026-11-13): reading starts from the view the game
+shows (the player's position) and goes up; map coordinates are relative to that view. Where the map is
+scrolled at any moment is worked out by matching the rooms on screen against the rooms already read
+(view_offset), so a short last step at the top of the map does not throw positions off.
+
 Drawing uses the map pen (right-drag), which draws red in single player, segment by segment, scrolling
 when the next room is off screen.
 """
@@ -53,13 +58,14 @@ def measured_shift(prev: np.ndarray, cur: np.ndarray) -> float:
     return dy / prev.shape[0]
 
 
-def capture(win, inputs, grab, settle: float = 0.6) -> tuple[list[np.ndarray], list[float]]:
-    """Scroll to the bottom, then read screens going up until the map stops moving. Returns the screens
-    and their scroll offsets (window heights). Leaves the map scrolled back to the bottom."""
+def capture(win, inputs, grab, settle: float = 0.6, moved=None) -> tuple[list[np.ndarray], list[float]]:
+    """Read screens from the current view going up until the map stops moving (rooms below the player do
+    not matter for planning). Returns the screens and their scroll offsets in window heights (0 = the view
+    it started from). Scrolls back down the same number of steps afterwards."""
     inputs.move(win, *MAP_CENTER)
+    if moved:
+        moved()
     time.sleep(0.15)
-    inputs.wheel(win, -NOTCHES * MAX_STEPS)
-    time.sleep(settle)
     frames, offsets = [grab(win)], [0.0]
     for _ in range(MAX_STEPS):
         inputs.wheel(win, NOTCHES)
@@ -75,8 +81,7 @@ def capture(win, inputs, grab, settle: float = 0.6) -> tuple[list[np.ndarray], l
             shift = STEP  # a poor correlation (big plain areas): the known step is safer
         frames.append(img)
         offsets.append(offsets[-1] + shift)
-    inputs.wheel(win, -NOTCHES * MAX_STEPS)
-    time.sleep(settle)
+    scroll_by(win, inputs, -len(frames), settle, moved)  # back to about where it started
     return frames, offsets
 
 
@@ -120,43 +125,58 @@ def build(frames: list[np.ndarray], offsets: list[float], min_path: float = 0.3)
     return FullMap(rooms, rows, list(offsets))
 
 
-def scroll_to(win, inputs, steps_up: int, settle: float = 0.5, moved=None):
-    """From the bottom of the map, scroll up this many steps. `moved` is called after the pointer moves
-    (the bot records where it left the mouse, so its own moves are not taken for the user's)."""
+def scroll_by(win, inputs, steps: int, settle: float = 0.5, moved=None):
+    """Scroll from where the map is now: positive steps go up the map, negative down. `moved` is called
+    after the pointer moves (the bot records where it left the mouse, so its own moves are not taken for
+    the user's)."""
+    if not steps:
+        return
     inputs.move(win, *MAP_CENTER)
     if moved:
         moved()
     time.sleep(0.1)
-    inputs.wheel(win, -NOTCHES * MAX_STEPS)
+    inputs.wheel(win, NOTCHES * steps)
     time.sleep(settle)
-    if steps_up > 0:
-        inputs.wheel(win, NOTCHES * steps_up)
-        time.sleep(settle)
+
+
+def view_offset(img: np.ndarray, known: list[tuple[str, float, float]]) -> float | None:
+    """How far the map is scrolled up from the view the known rooms were read in (window heights), found
+    by matching the rooms on screen to known (kind, x, map y) rooms. None if nothing matches."""
+    seen = [r for r in find_rooms(img) if VIEW_Y0 < r.y < VIEW_Y1]
+    cands = [r.y - my for r in seen for k, mx, my in known if k == r.kind and abs(mx - r.x) < 0.02]
+    if not cands:
+        return None
+    best = max(cands, key=lambda d: sum(abs(d - e) < 0.015 for e in cands))
+    support = [e for e in cands if abs(best - e) < 0.015]
+    if len(support) < min(2, len(seen)):
+        return None
+    return float(np.median(support))
 
 
 def draw_route(win, inputs, fm: FullMap, route: list[int], start: tuple[float, float] | None = None,
-               guard=None, after_stroke=None, clear: bool = True, step_time: float = 0.012) -> int:
-    """Draw a red line through the rooms of the route (bottom to top), scrolling as needed. `start` is an
-    optional point in map coordinates to begin at (the room the player stands on). Returns segments drawn.
-    Ends scrolled back to the bottom."""
+               guard=None, after_stroke=None, clear: bool = True, step_time: float = 0.012, grab=None) -> int:
+    """Draw a red line through the rooms of the route (bottom to top), scrolling up as needed from the
+    current view. `start` is an optional point in map coordinates to begin at (the room the player stands
+    on). With `grab`, the scroll is checked against the rooms on screen after every step. Returns segments
+    drawn; scrolls back down to about where it started."""
     if clear:
         inputs.click(win, *CLEAR_BUTTON)  # old route lines (and pictures) go
         if after_stroke:
             after_stroke()
         time.sleep(0.4)
     pts = ([start] if start else []) + [(fm.rooms[i].x, fm.rooms[i].y) for i in route]
+    known = [(r.kind, r.x, r.y) for r in fm.rooms]
+    off = (view_offset(grab(win), known) if grab else None)
+    off = 0.0 if off is None else off
     steps, drawn = 0, 0
-    scroll_to(win, inputs, 0, moved=after_stroke)
     for (ax, ay), (bx, by) in zip(pts, pts[1:]):
         # Scroll up until both ends of the segment are on screen.
-        while by + steps * STEP < VIEW_Y0 + 0.03 and steps < MAX_STEPS:
+        while by + off < VIEW_Y0 + 0.03 and steps < MAX_STEPS:
             steps += 1
-            inputs.move(win, *MAP_CENTER)
-            if after_stroke:
-                after_stroke()
-            inputs.wheel(win, NOTCHES)
-            time.sleep(0.45)
-        sa, sb = ay + steps * STEP, by + steps * STEP
+            scroll_by(win, inputs, 1, 0.45, after_stroke)
+            seen = view_offset(grab(win), known) if grab else None
+            off = seen if seen is not None else off + STEP
+        sa, sb = ay + off, by + off
         if sa > 0.97:  # the start fell off the bottom: begin the segment at the screen edge
             t = (sa - 0.97) / max(1e-6, sa - sb)
             ax, sa = ax + (bx - ax) * t, 0.97
@@ -168,7 +188,7 @@ def draw_route(win, inputs, fm: FullMap, route: list[int], start: tuple[float, f
         if after_stroke:
             after_stroke()
         drawn += 1
-    scroll_to(win, inputs, 0, moved=after_stroke)
+    scroll_by(win, inputs, -steps, moved=after_stroke)
     return drawn
 
 

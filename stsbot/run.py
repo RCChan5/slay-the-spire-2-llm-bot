@@ -70,6 +70,9 @@ class Run:
     route_pos: int = 0  # how many planned rooms have been entered
     route_hp: int = 0  # HP and gold when the route was planned (re-plan triggers)
     route_gold: int = 0
+    route_map: list = field(default_factory=list)  # every room of the last whole-map read: [kind, x, y]
+    act_fights: int = 0  # normal fights and elites entered this act before the current plan
+    act_elites: int = 0
 
     def save(self):
         RUN_FILE.parent.mkdir(exist_ok=True)
@@ -79,7 +82,8 @@ class Run:
                                         "build": self.build, "build_floor": self.build_floor,
                                         "reviewed": self.reviewed, "act": self.act, "route": self.route,
                                         "route_pos": self.route_pos, "route_hp": self.route_hp,
-                                        "route_gold": self.route_gold,
+                                        "route_gold": self.route_gold, "route_map": self.route_map,
+                                        "act_fights": self.act_fights, "act_elites": self.act_elites,
                                         "deck": self.deck.to_json()}, indent=1), encoding="utf-8")
 
     @classmethod
@@ -94,6 +98,8 @@ class Run:
             r.reviewed = d.get("reviewed", False)
             r.act, r.route, r.route_pos = d.get("act", 1), d.get("route", []), d.get("route_pos", 0)
             r.route_hp, r.route_gold = d.get("route_hp", 0), d.get("route_gold", 0)
+            r.route_map = d.get("route_map", [])
+            r.act_fights, r.act_elites = d.get("act_fights", 0), d.get("act_elites", 0)
             return r
         except (OSError, ValueError, KeyError):
             return cls()
