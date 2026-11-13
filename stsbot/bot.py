@@ -879,8 +879,12 @@ class Bot:
         p = deck_power(self.state.deck, self.state.floor)
         return p.quality >= 0.8 or (p.aoe and p.scaling >= 1 and p.quality >= 0.4)
 
-    def read_whole_map(self):
+    def read_whole_map(self, from_bottom: bool = False):
         self.say("  reading the whole map (scrolling)")
+        if from_bottom:
+            # A new act or run: the game may not open the map at the start, so go to the bottom first
+            # (user's note, 2026-11-13). Mid-act reads start where the map already is.
+            mapfull.scroll_by(self.win, inputs, -mapfull.MAX_STEPS, moved=self.remember_pointer)
         frames, offs = mapfull.capture(self.win, inputs, grab, moved=self.remember_pointer)
         self.remember_pointer()
         fm = mapfull.build(frames, offs)
@@ -891,7 +895,7 @@ class Bot:
         s = self.state
         self.say(f"route: planning ({why}); act {st.act}, HP {st.hp}/{st.max_hp}, gold {st.gold}, "
                  f"deck {'strong' if st.strong else 'weak'}")
-        fm = self.read_whole_map()
+        fm = self.read_whole_map(from_bottom=why == "a fresh act map")
         if not fm.rows:
             self.say("  no rooms read; using the step-by-step route")
             return None
