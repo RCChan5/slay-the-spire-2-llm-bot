@@ -1349,7 +1349,7 @@ class Bot:
         rest = should_rest(s.hp, s.max_hp) or "smith" not in opts
         pick = "rest" if rest and "rest" in opts else ("smith" if "smith" in opts else next(iter(opts), None))
         self.say(f"campfire: options {sorted(opts)}; HP {s.hp}/{s.max_hp} -> {pick}"
-                 + (" (under 55%: heal)" if pick == "rest" else " (upgrade: HP is fine)"))
+                 + (" (under 75%: heal)" if pick == "rest" else " (upgrade: HP is fine)"))
         self.log(kind="campfire", options=sorted(opts), pick=pick, hp=s.hp, max_hp=s.max_hp, play=self.play)
         if not self.play or pick is None:
             return False
