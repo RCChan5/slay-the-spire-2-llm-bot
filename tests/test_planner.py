@@ -145,5 +145,31 @@ whirl = next(p for p in opts if p.actions and c.hand[p.actions[0].card].name == 
 bash = next(p for p in opts if p.actions and c.hand[p.actions[0].card].name == "Bash")
 check("Slippery: Whirlwind's 2 hits use stacks, Bash alone deals 1", ("deal 2" in whirl.why, "deal 1" in bash.why), (True, True))
 
+# Cards that hurt at the end of the turn.
+from stsbot.cards import parse as _parse
+bk = _parse("At the end of your turn, if this is in your Hand, lose 6 HP.", "Status")
+check("Beckon: lost HP at the end of the turn", (bk.end_loss, bk.end_hurt), (6, 0))
+check("Burn: damage at the end of the turn", _parse("At the end of your turn, if this is in your Hand, take 2 damage.", "Status").end_hurt, 2)
+check("Regret: per card in hand", _parse("At the end of your turn, if this is in your Hand, lose 1 HP for each card in your Hand.", "Curse").loss_per_card, 1)
+check("a play condition is read", _parse("Can only be played if you have 3 or more cards in your Exhaust Pile. Deal 17 damage to ALL enemies.", "Attack").condition,
+      "you have 3 or more cards in your Exhaust Pile")
+BK = ("Beckon", 1, "At the end of your turn, if this is in your Hand, lose 6 HP.", "Status")
+c = Combat(40, 80, 0, 1, 3, 1, hand(BK, D), [Enemy(30, 30, 0.7, 0.7, 0, 1)])
+best = plan_turn(c)
+check("with nothing attacking, Beckon is played to avoid losing 6 HP", describe(c, best).startswith("Beckon"), True)
+c = Combat(40, 80, 0, 1, 3, 1, hand(BK, D), [Enemy(30, 30, 0.7, 0.7, 5, 1)])
+best = plan_turn(c)
+check("Beckon's 6 lost HP beat blocking 5", describe(c, best).startswith("Beckon"), True)
+CL = ("Clash", 0, "Can only be played if every card in your Hand is an Attack. Deal 14 damage.", "Attack")
+c = Combat(40, 80, 0, 3, 3, 1, hand(CL, D), [Enemy(30, 30, 0.7, 0.7, 0, 1)])
+o = []
+plan_turn(c, o)
+check("Clash is not played while a Skill is in hand", any(p.actions and c.hand[p.actions[0].card].name == "Clash" for p in o), False)
+# Powers count more early in a fight.
+PW = ("Inflame", 1, "Gain 2 Strength.", "Power")
+early = plan_turn(Combat(40, 80, 0, 1, 3, 1, hand(PW), [Enemy(90, 90, 0.7, 0.7, 0, 1)])).score
+late = plan_turn(Combat(40, 80, 0, 1, 3, 7, hand(PW), [Enemy(90, 90, 0.7, 0.7, 0, 1)])).score
+check("a Power is worth more on turn 1 than on turn 7", early > late, True)
+
 print(f"test_planner: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

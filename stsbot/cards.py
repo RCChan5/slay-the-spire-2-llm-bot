@@ -19,6 +19,10 @@ KNOWN_TEXT = {
 @dataclass
 class Effects:
     kind: str = ""  # Attack, Skill, Power, Curse, Status, or "" if unknown
+    end_hurt: int = 0  # "At the end of your turn, if this is in your Hand, take N damage" (block soaks it)
+    end_loss: int = 0  # "... lose N HP" (Beckon: block does not help)
+    loss_per_card: int = 0  # "... lose N HP for each card in your Hand" (Regret)
+    condition: str = ""  # "Can only be played if ..." (Pact's End, Clash, Grand Finale)
     damage: int = 0
     hits: int = 1
     all_enemies: bool = False
@@ -79,6 +83,15 @@ def parse(text: str, kind: str = "") -> Effects:
     e.upgrades_hand = bool(re.search(r"Upgrade\s*(a|\d+|ALL)\s*cards?\s*in\s*your\s*Hand", t, re.I))
     m = re.search(r"(Exhaust|Discard)\s*(a|\d+)\s*(random\s*)?cards?", t, re.I)
     e.clears_hand = (1 if m.group(2).lower() == "a" else int(m.group(2))) if m else 0
+    e.end_hurt = _num(r"end of your turn.{0,40}?take\s*(\d+)\s*damage", t)
+    m = re.search(r"end of your turn.{0,40}?lose\s*(\d+)\s*HP(\s*for each card)?", t, re.I)
+    if m:
+        if m.group(2):
+            e.loss_per_card = int(m.group(1))
+        else:
+            e.end_loss = int(m.group(1))
+    m = re.search(r"Can only be played if ([^.]+)\.", t, re.I)
+    e.condition = m.group(1).strip() if m else ""
     e.unplayable = bool(re.search(r"Unplayable", t, re.I)) or kind in ("Curse", "Status")
     e.known = e.unplayable or any((e.damage, e.block, e.vulnerable, e.weak, e.strength, e.draw, e.energy,
                                    e.upgrades_hand, e.clears_hand))

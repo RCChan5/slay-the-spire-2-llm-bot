@@ -67,6 +67,9 @@ NEOW_REGION = (0.24, 0.8, 0.68, 0.97)
 EVENT_REGION = (0.47, 0.92, 0.53, 0.95)  # event option boxes, right half
 GAME_OVER_BUTTONS = ("continue", "main menu", "return", "proceed", "done", "ok", "menu")
 MAPPING_MODES = ("plan", "random", "teammates", "off")
+# Debuff stacks above these are misreads of the small stack number (seen: "Vulnerable 79").
+STATUS_CAP = {"Vulnerable": 12, "Weak": 12, "Frail": 12, "Slippery": 15, "No Draw": 5, "Entangled": 5}
+RELIC_X0, RELIC_DX, RELIC_Y, RELIC_MAX = 0.0235, 0.0352, 0.107, 20  # the relic bar (measured at 2560x1440)
 STUCK_SECS = 90.0  # the same screen this long while playing: ding
 TEAM_WAIT = 15.0  # seconds to wait for a teammate's vote on the map
 TEAM_MIN = 120  # changed colourful pixels around a room that count as a vote mark
@@ -130,6 +133,8 @@ class Bot:
         self.loot_clicks: dict[str, int] = {}
         self.card_skipped = False  # the card reward on this loot screen was skipped
         self.event_seen: tuple | None = None  # the event page whose story was read again
+        self.relics: list[str] = []  # relic names from the relic bar (read on the map)
+        self.relic_slots = -1  # how many relic icons were there when last read
         self.map_tries = 0
         self.synced_floor = -1
         self.last_room = ""  # the kind of room last chosen on the map (a treasure room needs its chest clicked)
@@ -232,8 +237,12 @@ class Bot:
             time.sleep(0.15)
             cur_full = self.frame()
             cur = cv2.resize(cur_full, (320, 180))
-            diff = float(np.mean(cv2.absdiff(prev, cur)))
-            if diff < 1.2 or time.time() - t0 > timeout:
+            full = float(np.mean(cv2.absdiff(prev, cur)))
+            # The bottom band (hand, energy, End Turn) decides: enemies' idle animations kept the whole
+            # picture moving and the first read of each turn waited about 3 s. A big change anywhere still
+            # means a transition is under way.
+            band = float(np.mean(cv2.absdiff(prev[130:], cur[130:])))
+            if (band < 1.2 and full < 4.0) or time.time() - t0 > timeout:
                 return cur_full
             prev = cur
 
@@ -361,6 +370,9 @@ class Bot:
                     else:
                         self.statuses.mark_unknown(img, fx, fy)
                         self.say(f"  status icon not recognized (tooltip: {text[:80]!r}); not hovered again this fight")
+                if name in STATUS_CAP and n > STATUS_CAP[name]:
+                    self.say(f"  {name} {n} looks misread; counting it as 1")
+                    n = 1
                 who.statuses[name or "?"] = who.statuses.get(name or "?", 0) + n
         if hovered:
             self.move(*REST)
@@ -629,7 +641,7 @@ class Bot:
                 ch = FightChoice(queued, "following the plan: " + q["reason"], "llm plan", q["rest"][1:])
             else:
                 names = self.enemy_names(c)
-                ch = decide_fight(c, options, names, [], plan, new_cards)
+                ch = decide_fight(c, options, names, self.relics, plan, new_cards)
             first = ch.action
             if first is not None:
                 after = hand_now.copy()
@@ -654,6 +666,8 @@ class Bot:
                 self.intent_read = None  # it may debuff the enemies: read their numbers again
                 self.slot_cache.clear()
             drops = c.enemies[a.target].drop_points if a.target is not None else [(0.5, 0.42), (0.5, 0.3)]
+            if card.effects is not None and card.effects.condition:
+                drops = drops[:1]  # "Can only be played if ...": one try; if it bounces the condition is not met
             for i, target in enumerate(drops):
                 self.guard()
                 inputs.drag(self.win, card.grab_point, target)
@@ -727,7 +741,7 @@ class Bot:
         if self.use_llm:
             st = self.state
             lc = decide_pick(offers, st.deck, st.floor, st.build, st.build_floor, can_skip, st.hp or 1,
-                             st.max_hp or 1, ch.pick)
+                             st.max_hp or 1, ch.pick, self.relics)
             if lc.build != st.build:
                 if lc.build != "flexible" and st.floor >= 4 and not st.build_floor:
                     st.build_floor = st.floor  # committed: it sticks for the rest of the run
@@ -779,6 +793,8 @@ class Bot:
                 return True
         if s.floor == 0 or not s.hp:
             return False
+        if self.play:
+            self.read_relics(img)
         if self.play and self.mapping == "teammates":
             acted = self.follow_teammates(m)
             if acted is not None:
@@ -935,6 +951,33 @@ class Bot:
         (ROOT / "shots").mkdir(exist_ok=True)
         cv2.imwrite(str(ROOT / "shots" / time.strftime(f"{name}_%Y%m%d_%H%M%S.png")), img)
 
+    def read_relics(self, img) -> None:
+        """The relic bar under the top bar: hover each icon and read its name (only when the number of
+        icons changed, so about once per new relic)."""
+        H, W = img.shape[:2]
+        filled = []
+        for k in range(RELIC_MAX):
+            x = RELIC_X0 + k * RELIC_DX
+            patch = img[int((RELIC_Y - 0.02) * H):int((RELIC_Y + 0.02) * H), int((x - 0.012) * W):int((x + 0.012) * W)]
+            # Behind the relic bar the screen is dark; any icon (grey ones too) has bright pixels.
+            if float((cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY) > 80).mean()) < 0.08:
+                break  # an empty slot: the bar ends here
+            filled.append(x)
+        if len(filled) == self.relic_slots:
+            return
+        names = []
+        for x in filled:
+            text = self.tooltip(x, RELIC_Y, (x - 0.01, x + 0.3, RELIC_Y + 0.015, RELIC_Y + 0.22))
+            words = text.split()
+            name = next((" ".join(words[:k]) for k in (3, 2, 1) if len(words) >= k and cx.relic(" ".join(words[:k]))),
+                        None)
+            if name:
+                names.append(cx.relic(name)["name"])
+        self.move(*REST)
+        self.relics, self.relic_slots = names, len(filled)
+        self.say(f"  relics: {', '.join(names) or 'none read'}")
+        self.log(kind="relics", relics=names)
+
     def treasure_step(self, img) -> bool:
         """The open chest: hover each relic and read it, let the LLM pick the one that fits the build (a
         relic can decide the build while the deck is not committed), click it."""
@@ -954,7 +997,8 @@ class Bot:
         self.say("treasure: " + ", ".join(n for n, _ in relics))
         pick, reason, source = 0, "the only relic", "rules"
         if self.use_llm:
-            ch = decide_relic(relics, st.deck, st.floor, st.build, st.build_floor, st.hp or 1, st.max_hp or 1)
+            ch = decide_relic(relics, st.deck, st.floor, st.build, st.build_floor, st.hp or 1, st.max_hp or 1,
+                              self.relics)
             pick, reason, source = ch.pick, ch.reason, ch.source
             if ch.build != st.build:
                 if ch.build != "flexible" and not st.build_floor:

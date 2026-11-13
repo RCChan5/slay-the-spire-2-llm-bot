@@ -49,18 +49,18 @@ class _Foe:
 
 
 def _score(foes: list[_Foe], start: list[_Foe], block: int, strength: int, powers: int, draws: int,
-           self_damage: int = 0) -> tuple[float, str]:
+           self_damage: int = 0, hp_loss: int = 0, power_value: float = 7.0) -> tuple[float, str]:
     dealt = sum(max(0, s.hp - f.hp) for s, f in zip(start, foes))
     kills = sum(1 for s, f in zip(start, foes) if s.hp > 0 and f.hp <= 0)
     incoming = sum(int(f.incoming * (0.75 if f.weak else 1.0)) for f in foes if f.hp > 0)
     incoming += self_damage  # status cards in hand that hurt at the end of the turn (Infection, Burn)
-    loss = max(0, incoming - block)
+    loss = max(0, incoming - block) + hp_loss  # hp_loss: Beckon and the like, which block does not stop
     alive = [f for f in foes if f.hp > 0]
     debuffs = sum(min(f.vuln, 3) * VULN_VALUE + min(f.weak, 3) * WEAK_VALUE for f in alive)
     if not alive:
         loss = 0  # the fight ends before they act
         debuffs = 0
-    s = dealt + kills * KILL_BONUS - loss * HP_LOSS_WEIGHT + debuffs + powers * POWER_VALUE \
+    s = dealt + kills * KILL_BONUS - loss * HP_LOSS_WEIGHT + debuffs + powers * power_value \
         + strength * STRENGTH_VALUE + draws * DRAW_VALUE
     why = f"deal {dealt}, kill {kills}, take {loss} of {incoming}"
     return s, why
@@ -74,15 +74,27 @@ def plan_turn(c: Combat, options: list | None = None) -> Plan:
     from .handpick import BAD_CARDS
     bad_in_hand = sum(1 for card in c.hand if card.name.rstrip("+") in BAD_CARDS
                       or (card.effects and card.effects.unplayable))
-    self_damage = 0
-    for card in c.hand:
-        m = re.search(r"end of your turn.*?take\s*(\d+)\s*damage", card.effects.text if card.effects else "", re.I)
-        if m:
-            self_damage += int(m.group(1))
     hand = c.hand
+    # Cards that hurt at the end of the turn while still in hand (Burn: damage; Beckon: lost HP, which block
+    # does not stop). Playing one, where it can be played, takes it out of the hand.
+    hurt = [card.effects.end_hurt if card.effects else 0 for card in hand]
+    loss = [(card.effects.end_loss if card.effects else 0) for card in hand]
+    per_card = [(card.effects.loss_per_card if card.effects else 0) for card in hand]
+
+    def pain(used) -> tuple[int, int]:
+        left = [i for i in range(len(hand)) if i not in used]
+        return (sum(hurt[i] for i in left),
+                sum(loss[i] for i in left) + sum(per_card[i] for i in left) * len(left))
+
+    # A Power pays off over the turns left: worth more early in a fight than near its end.
+    power_value = POWER_VALUE * (1.4 if c.turn <= 2 else 1.0 if c.turn <= 4 else 0.7)
+    if sum(e.hp for e in c.enemies if e.hp > 0) <= 20:
+        power_value *= 0.4  # the fight is nearly over
+    self_damage, hp_loss = pain(frozenset())
     by_first: dict = {}
-    best = Plan(score=_score(start, start, c.block, 0, 0, 0, self_damage)[0], why="end turn", block_after=c.block)
-    best.why = _score(start, start, c.block, 0, 0, 0, self_damage)[1]
+    best = Plan(score=_score(start, start, c.block, 0, 0, 0, self_damage, hp_loss, power_value)[0], why="end turn",
+                block_after=c.block)
+    best.why = _score(start, start, c.block, 0, 0, 0, self_damage, hp_loss, power_value)[1]
     seen: set = set()
 
     def go(used: frozenset, energy: int, foes: list[_Foe], block: int, strength: int, powers: int, draws: int,
@@ -94,7 +106,8 @@ def plan_turn(c: Combat, options: list | None = None) -> Plan:
         if key in seen:
             return
         seen.add(key)
-        s, why = _score(foes, start, block, strength, powers, draws, self_damage)
+        sd, hl = pain(used)
+        s, why = _score(foes, start, block, strength, powers, draws, sd, hl, power_value)
         s += ENERGY_LEFT * energy  # equal outcome for less energy: the most efficient block (user rule)
         played = [hand[i].effects for i in used if hand[i].effects]
         s += UPGRADE_HAND_VALUE * sum(1 for e in played if e.upgrades_hand)
@@ -110,8 +123,13 @@ def plan_turn(c: Combat, options: list | None = None) -> Plan:
         tried: set = set()
         for i, card in enumerate(hand):
             e = card.effects
-            if i in used or e is None or not e.known or e.unplayable:
+            removes_pain = (hurt[i] or loss[i] or per_card[i]) and card.cost is not None
+            if i in used or e is None or (e.unplayable and not removes_pain) or not (e.known or removes_pain):
                 continue
+            if e.condition and re.search(r"every card in your Hand is an Attack", e.condition, re.I):
+                others = [hand[j] for j in range(len(hand)) if j != i and j not in used]
+                if any((o.effects.kind if o.effects else "") != "Attack" for o in others):
+                    continue  # Clash: only playable with nothing but Attacks in hand
             cost = card.cost if card.cost is not None else 99
             hits = e.hits
             if card.x_cost:  # X: all the energy left, once per energy
@@ -150,7 +168,8 @@ def plan_turn(c: Combat, options: list | None = None) -> Plan:
     go(frozenset(), c.energy, start, c.block, 0, 0, 0, [])
     if options is not None:
         options.extend(sorted(by_first.values(), key=lambda p: -p.score))
-        options.append(Plan([], _score(start, start, c.block, 0, 0, 0, self_damage)[0], "end turn now", c.block))
+        options.append(Plan([], _score(start, start, c.block, 0, 0, 0, self_damage, hp_loss, power_value)[0],
+                            "end turn now", c.block))
     return best
 
 

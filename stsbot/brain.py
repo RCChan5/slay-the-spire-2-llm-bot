@@ -79,6 +79,12 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
             line = f"{card.name}: (not in the card list; its text read on screen) {card.effects.text}"
         if card.x_cost:
             line += " (X cost: spends ALL energy left; its effect repeats once per energy spent)"
+        e = card.effects
+        if e is not None and (e.end_loss or e.end_hurt or e.loss_per_card):
+            line += (" (HURTS YOU at the end of the turn while in hand"
+                     + (f"; playing it for {card.cost} energy gets rid of it" if card.cost is not None else "") + ")")
+        if e is not None and e.condition:
+            line += f" (only playable if {e.condition})"
         lines.append(f"- {line}" + (f" (cost read on screen: {card.cost})" if card.cost is not None else ""))
     if new_cards:
         lines.append(f"Just drawn (new since your last plan): {', '.join(new_cards)}. Re-plan the order with them.")
@@ -122,7 +128,8 @@ def _match_card(name: str, c: Combat, energy: int) -> int | None:
     e = card.effects or parse("", "")
     if card.x_cost:
         return None if e.unplayable or energy < 1 else i
-    if e.unplayable or (card.cost if card.cost is not None else 99) > energy:
+    removes_pain = (e.end_loss or e.end_hurt or e.loss_per_card) and card.cost is not None
+    if (e.unplayable and not removes_pain) or (card.cost if card.cost is not None else 99) > energy:
         return None
     return i
 
@@ -208,7 +215,8 @@ def deck_stats(deck) -> str:
             f"{scaling} scale (Strength or Powers).")
 
 
-def pick_prompt(offers, deck, floor: int, build: str, committed_at: int | None, can_skip: bool, hp: int, max_hp: int) -> str:
+def pick_prompt(offers, deck, floor: int, build: str, committed_at: int | None, can_skip: bool, hp: int, max_hp: int,
+                relics: list[str] = ()) -> str:
     guide = "\n\n".join(x for x in (cx.build_overview(), cx.bot_rules()) if x)
     if build in cx.BUILD_SECTIONS:
         guide += "\n\n" + cx.build_guide(build)
@@ -218,7 +226,10 @@ def pick_prompt(offers, deck, floor: int, build: str, committed_at: int | None, 
         guide += "\n\nRules learned from past runs (follow them):\n" + "\n".join(f"- {r}" for r in rules)
     lines = [guide, "", f"Floor {floor}. HP {hp}/{max_hp}.",
              f"Current build: {build}" + (f" (committed on floor {committed_at}; stick to it)" if committed_at else ""),
-             f"Deck: {names}", "Deck summary: " + deck_stats(deck), "", "Offered cards:"]
+             f"Deck: {names}", "Deck summary: " + deck_stats(deck)]
+    if relics:
+        lines.append("Relics: " + "; ".join(cx.relic_line(r) or r for r in relics))
+    lines += ["", "Offered cards:"]
     for o in offers:
         lines.append(f"- {cx.card_line(o.name)}")
     if not can_skip:
@@ -237,8 +248,8 @@ class PickChoice:
 
 
 def decide_pick(offers, deck, floor: int, build: str, committed_at: int | None, can_skip: bool, hp: int,
-                max_hp: int, fallback_pick: int | None) -> PickChoice:
-    ans = llm.ask(PICK_SYSTEM, pick_prompt(offers, deck, floor, build, committed_at, can_skip, hp, max_hp),
+                max_hp: int, fallback_pick: int | None, relics: list[str] = ()) -> PickChoice:
+    ans = llm.ask(PICK_SYSTEM, pick_prompt(offers, deck, floor, build, committed_at, can_skip, hp, max_hp, relics),
                   kind=f"card pick, floor {floor}")
     if isinstance(ans, dict):
         new_build = str(ans.get("build", build))
@@ -339,7 +350,7 @@ Reply with JSON only: {"pick": "<exact relic name>", "build": "<Exhaust / infini
 
 
 def relic_prompt(relics: list[tuple[str, str]], deck, floor: int, build: str, committed_at: int | None,
-                 hp: int, max_hp: int) -> str:
+                 hp: int, max_hp: int, owned: list[str] = ()) -> str:
     guide = "\n\n".join(x for x in (cx.build_overview(), cx.bot_rules()) if x)
     if build in cx.BUILD_SECTIONS:
         guide += "\n\n" + cx.build_guide(build)
@@ -349,6 +360,7 @@ def relic_prompt(relics: list[tuple[str, str]], deck, floor: int, build: str, co
     lines = [guide, "", f"Floor {floor}. HP {hp}/{max_hp}.",
              f"Current build: {build}" + (f" (committed on floor {committed_at}; it stays)" if committed_at else ""),
              "Deck: " + ", ".join(sorted(d.name for d in deck.cards)), "Deck summary: " + deck_stats(deck), "",
+             *(["Relics already owned: " + ", ".join(owned), ""] if owned else []),
              "Relics in the chest:"]
     for name, text in relics:
         known = cx.relic_line(name)
@@ -367,8 +379,8 @@ class RelicChoice:
 
 
 def decide_relic(relics: list[tuple[str, str]], deck, floor: int, build: str, committed_at: int | None,
-                 hp: int, max_hp: int) -> RelicChoice:
-    ans = llm.ask(RELIC_SYSTEM, relic_prompt(relics, deck, floor, build, committed_at, hp, max_hp),
+                 hp: int, max_hp: int, owned: list[str] = ()) -> RelicChoice:
+    ans = llm.ask(RELIC_SYSTEM, relic_prompt(relics, deck, floor, build, committed_at, hp, max_hp, owned),
                   kind=f"relic, floor {floor}")
     if isinstance(ans, dict):
         new_build = str(ans.get("build", build))

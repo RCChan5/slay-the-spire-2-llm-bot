@@ -260,6 +260,15 @@ The bot writes `what_i_learned.md` and `learned_rules.md` there itself after eac
     left and to use cheap or multi-hit attacks first. X-cost cards (Whirlwind) spend all the energy left
     and repeat once per energy; before, their cost read as unknown and they were never played. A status
     icon nobody recognises is named from the monster data's starting powers (and its picture saved).
+28. **Sharper fights** (from the Soul Fysh loss): cards that hurt at the end of the turn while in hand are
+    simulated (Burn: damage that block soaks; Beckon: lost HP that block does not stop; Regret: per card),
+    and one that can be played is played to get rid of it; the LLM is told which cards hurt. Cards with
+    "Can only be played if ..." get one try per turn (Clash is checked against the hand); the condition is
+    in the LLM's card line. A Power is worth more early in a fight (x1.4 on turns 1 and 2, x0.7 from turn 5,
+    less when the enemies are nearly dead). Impossible debuff numbers (seen: "Vulnerable 79") count as 1.
+    The relic bar is read on the map when a relic is added (hovered, named from the relic list) and the
+    relics go into the fight, card-pick and treasure prompts. The screen counts as settled once the hand,
+    energy and End Turn stop moving, so enemies' idle animations no longer delay each turn's first read.
 
 ## Run
 
