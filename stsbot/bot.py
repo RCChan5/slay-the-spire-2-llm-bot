@@ -316,8 +316,16 @@ class Bot:
                 self.slot_cache[key] = list(who.status_slots)
         hovered = self.intent_details(img, c)
         for x, who in owners:
+            powers = self.monster_powers(who) if who is not c else []
             for fx, fy, n in who.status_slots:
                 name = self.statuses.identify(img, fx, fy)
+                if name is None and powers:
+                    # Not recognised: the monster data says which power it starts with (Vantom: Slippery 9).
+                    left = [p for p in powers if p not in who.statuses]
+                    if len(left) == 1:
+                        name = left[0]
+                        self.statuses.learn(name, img, fx, fy)
+                        self.say(f"  learned status icon from the monster data: {name}")
                 if name is None and self.play and not self.statuses.is_unknown(img, fx, fy):
                     ix, iy = icon_center(fx, fy)
                     text = self.tooltip(ix, iy, (ix - 0.3, ix + 0.3, iy - 0.35, iy + 0.12))
@@ -372,6 +380,14 @@ class Bot:
         if self.intent_details(img, c):
             self.move(*REST)
             time.sleep(0.2)
+
+    def monster_powers(self, e) -> list[str]:
+        """The powers this enemy starts with, from the monster data (its name is read once per fight)."""
+        if not cx.available():
+            return []
+        name = self.name_cache.get((round(e.x, 2), e.max_hp), "")
+        m = cx.monster(name) if name else None
+        return [p.get("power") for p in (m or {}).get("starting_powers") or [] if isinstance(p, dict) and p.get("power")]
 
     def card_was_played(self, before: Combat) -> bool:
         """After a drag: did energy drop or the hand shrink? (A missed drop sends the card back.)"""
@@ -489,6 +505,8 @@ class Bot:
                 if match:
                     card.name = match[0]
         t0 = time.time()
+        if self.play and self.use_llm:
+            self.enemy_names(c)  # once per fight (cached); also names status icons from the monster data
         self.enrich(img, c)
         self.reread_intents(c)
         saved = {d.name: (d.kind, d.text) for d in self.state.deck.cards}
@@ -496,6 +514,9 @@ class Bot:
         for card in c.hand:
             kind, text = self.card_text(c, card)
             card.effects = effects_for(card.name, text, kind, saved)
+            known = cx.card(card.name) if cx.available() else None
+            if (known and str(known.get("cost")).upper() == "X") or re.search(r"\bX\s*times\b", text or ""):
+                card.x_cost = True  # Whirlwind: spends all energy, hits once per energy
             if card.cost is None and card.name in costs:
                 card.cost = costs[card.name]
             if (c.turn, card.name) in self.blocked:

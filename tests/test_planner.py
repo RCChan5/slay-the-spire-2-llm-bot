@@ -118,5 +118,32 @@ inj.effects = effects_for("Injury", "Unplayable.", "Curse")
 c = Combat(60, 80, 0, 1, 3, 2, hand(TG, S) + [inj], [Enemy(30, 30, 0.75, 0.7, 0, 1, intent_attack=False)])
 check("exhaust the curse rather than Strike", [c.hand[a.card].name for a in plan_turn(c).actions], ["True Grit"])
 
+# Slippery: each hit deals 1 while stacks remain.
+from stsbot.planner import describe
+slip = Enemy(30, 30, 0.7, 0.7, 0, 1)
+slip.statuses["Slippery"] = 2
+c = Combat(60, 80, 0, 3, 3, 1, hand(S, S, S), [slip])
+best = plan_turn(c)
+check("three Strikes into Slippery 2: 1 + 1 + 6", "deal 8" in best.why, True)
+W = ("Whirlwind", None, "Deal 5 damage to ALL enemies X times.", "Attack")
+ww = hand(W, S)
+ww[0].x_cost = True
+c = Combat(60, 80, 0, 3, 3, 1, ww, [Enemy(30, 30, 0.7, 0.7, 0, 1)])
+opts = []
+best = plan_turn(c, opts)
+check("X-cost: Strike then Whirlwind with the 2 energy left (6 + 2 x 5)", "deal 16" in best.why, True)
+alone = next(p for p in opts if p.actions and c.hand[p.actions[0].card].name == "Whirlwind")
+check("X-cost Whirlwind alone spends all 3 energy: 3 hits of 5", "deal 15" in alone.why, True)
+slip2 = Enemy(30, 30, 0.7, 0.7, 0, 1)
+slip2.statuses["Slippery"] = 3
+ww2 = hand(W, B)
+ww2[0].x_cost = True
+c = Combat(60, 80, 0, 2, 3, 1, ww2, [slip2])
+opts = []
+plan_turn(c, opts)
+whirl = next(p for p in opts if p.actions and c.hand[p.actions[0].card].name == "Whirlwind")
+bash = next(p for p in opts if p.actions and c.hand[p.actions[0].card].name == "Bash")
+check("Slippery: Whirlwind's 2 hits use stacks, Bash alone deals 1", ("deal 2" in whirl.why, "deal 1" in bash.why), (True, True))
+
 print(f"test_planner: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

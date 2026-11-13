@@ -255,6 +255,11 @@ The bot writes `what_i_learned.md` and `learned_rules.md` there itself after eac
     falls below 75% the route is planned again and scored by how soon it reaches a campfire and how many
     fights and elites come before it (more so the lower the HP); the LLM is told to head for the nearest
     campfire. Dropping below 40% re-plans again.
+27. **Slippery and X-cost cards** (from a loss to Vantom, Slippery 9): the simulator makes each hit deal 1
+    while an enemy has Slippery stacks (one stack per hit), and the LLM is told plainly how many hits are
+    left and to use cheap or multi-hit attacks first. X-cost cards (Whirlwind) spend all the energy left
+    and repeat once per energy; before, their cost read as unknown and they were never played. A status
+    icon nobody recognises is named from the monster data's starting powers (and its picture saved).
 
 ## Run
 

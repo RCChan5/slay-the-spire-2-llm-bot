@@ -53,8 +53,13 @@ def _enemy_lines(c: Combat, names: list[str]) -> list[str]:
                   if e.incoming else ("not attacking" if e.intent_attack is False
                                       else "no attack number shown (probably not attacking this turn)"))
         st = ", ".join(f"{k} {v}" for k, v in e.statuses.items())
+        slip = e.statuses.get("Slippery", 0)
         out.append(f"{i}. {name}: {e.hp}/{e.max_hp} HP" + (f", {e.block} block" if e.block else "")
                    + f", {intent}" + (f", statuses: {st}" if st else ""))
+        if slip:
+            out.append(f"   SLIPPERY {slip}: its next {slip} hits deal only 1 damage each. Use cheap or multi-hit "
+                       "attacks first (Whirlwind, Twin Strike, Thunderclap, Pommel Strike) to use the stacks up; save "
+                       "big single hits (Bash, Heavy Blade) for after. Block is still worth playing.")
         known = cx.monster_line(name) if name != "enemy" else ""
         if known:
             out.append(f"   known: {known}")
@@ -72,6 +77,8 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
         line = cx.card_line(card.name)
         if cx.card(card.name) is None and card.effects is not None and card.effects.text:
             line = f"{card.name}: (not in the card list; its text read on screen) {card.effects.text}"
+        if card.x_cost:
+            line += " (X cost: spends ALL energy left; its effect repeats once per energy spent)"
         lines.append(f"- {line}" + (f" (cost read on screen: {card.cost})" if card.cost is not None else ""))
     if new_cards:
         lines.append(f"Just drawn (new since your last plan): {', '.join(new_cards)}. Re-plan the order with them.")
@@ -113,6 +120,8 @@ def _match_card(name: str, c: Combat, energy: int) -> int | None:
         i = names.index(m[0])
     card = c.hand[i]
     e = card.effects or parse("", "")
+    if card.x_cost:
+        return None if e.unplayable or energy < 1 else i
     if e.unplayable or (card.cost if card.cost is not None else 99) > energy:
         return None
     return i

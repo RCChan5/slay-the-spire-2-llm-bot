@@ -45,6 +45,7 @@ class _Foe:
     vuln: int = 0
     weak: int = 0  # applied this turn only: the shown intent already counts Weak it had before
     block: int = 0
+    slippery: int = 0  # Slippery: each of the next N hits deals only 1 damage
 
 
 def _score(foes: list[_Foe], start: list[_Foe], block: int, strength: int, powers: int, draws: int,
@@ -68,7 +69,8 @@ def _score(foes: list[_Foe], start: list[_Foe], block: int, strength: int, power
 def plan_turn(c: Combat, options: list | None = None) -> Plan:
     """The best plan. If options is a list, it is filled with the best plan for each different first
     play (for the LLM to choose from), best first."""
-    start = [_Foe(e.hp, e.incoming, e.statuses.get("Vulnerable", 0), 0, e.block) for e in c.enemies]
+    start = [_Foe(e.hp, e.incoming, e.statuses.get("Vulnerable", 0), 0, e.block, e.statuses.get("Slippery", 0))
+             for e in c.enemies]
     from .handpick import BAD_CARDS
     bad_in_hand = sum(1 for card in c.hand if card.name.rstrip("+") in BAD_CARDS
                       or (card.effects and card.effects.unplayable))
@@ -86,7 +88,8 @@ def plan_turn(c: Combat, options: list | None = None) -> Plan:
     def go(used: frozenset, energy: int, foes: list[_Foe], block: int, strength: int, powers: int, draws: int,
            actions: list[Action]):
         nonlocal best
-        key = (tuple(sorted(hand[i].name for i in used)), energy, tuple((f.hp, f.vuln, f.weak, f.block) for f in foes),
+        key = (tuple(sorted(hand[i].name for i in used)), energy,
+               tuple((f.hp, f.vuln, f.weak, f.block, f.slippery) for f in foes),
                block, strength)
         if key in seen:
             return
@@ -110,6 +113,11 @@ def plan_turn(c: Combat, options: list | None = None) -> Plan:
             if i in used or e is None or not e.known or e.unplayable:
                 continue
             cost = card.cost if card.cost is not None else 99
+            hits = e.hits
+            if card.x_cost:  # X: all the energy left, once per energy
+                if energy < 1:
+                    continue
+                cost, hits = energy, max(1, e.hits) * energy
             if cost > energy:
                 continue
             targets = [j for j, f in enumerate(foes) if f.hp > 0] if e.needs_target else [None]
@@ -118,17 +126,21 @@ def plan_turn(c: Combat, options: list | None = None) -> Plan:
                 if sig in tried:
                     continue  # two copies of a card at one target lead to the same states
                 tried.add(sig)
-                nf = [_Foe(f.hp, f.incoming, f.vuln, f.weak, f.block) for f in foes]
+                nf = [_Foe(f.hp, f.incoming, f.vuln, f.weak, f.block, f.slippery) for f in foes]
                 hit_targets = [j for j, f in enumerate(nf) if f.hp > 0] if e.all_enemies else ([t] if t is not None else [])
                 if e.damage:
                     for j in hit_targets:
                         per = e.damage + strength
                         if nf[j].vuln:
                             per = int(per * 1.5)
-                        for _ in range(e.hits):
-                            soak = min(nf[j].block, per)
+                        for _ in range(hits):
+                            hit = per
+                            if nf[j].slippery > 0:  # Slippery: this hit deals 1 and uses a stack
+                                hit = 1
+                                nf[j].slippery -= 1
+                            soak = min(nf[j].block, hit)
                             nf[j].block -= soak
-                            nf[j].hp -= per - soak
+                            nf[j].hp -= hit - soak
                 for j in hit_targets:
                     nf[j].vuln += e.vulnerable
                     nf[j].weak += e.weak

@@ -26,6 +26,7 @@ class Card:
     x: float  # name's center, fractions of the window
     y: float
     effects: Effects | None = None
+    x_cost: bool = False  # costs X: spends all energy, its effect repeats once per energy spent
 
     @property
     def grab_point(self) -> tuple[float, float]:
