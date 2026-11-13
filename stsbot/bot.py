@@ -694,6 +694,14 @@ class Bot:
             acted = self.route_step(m)
             if acted is not None:
                 return acted
+        if self.play and m.current is not None and not any(r.reachable for r in m.rooms):
+            for k in range(mapfull.MAX_STEPS):
+                mapfull.scroll_to(self.win, inputs, k + 1, moved=self.remember_pointer)
+                img = self.frame()
+                m = read_map(img)
+                if any(r.reachable for r in m.rooms):
+                    self.say(f"  scrolled up {k + 1} step(s) to the rooms that can be entered")
+                    break
         info = RunInfo(s.hp, s.max_hp, s.gold, s.floor, s.ascension)
         ch = choose_room(m, info, s.deck)
         reach = [f"{m.rooms[i].kind}" for i, r in enumerate(m.rooms) if r.reachable]
@@ -734,7 +742,9 @@ class Bot:
         """Plan the act's route from the whole map (fresh act, or a fork where things changed), draw it in
         red, and walk it. None when the route has nothing to say (finished: the boss is next)."""
         s = self.state
-        fresh = m.current is None and (not s.route or s.route_pos > 0)
+        # A fresh act: no visited room on screen, and either no route yet or the last one finished (a mid-act
+        # screen scrolled away from the visited rooms must not count as a new act).
+        fresh = m.current is None and (not s.route or s.route_pos >= len(s.route) or s.floor <= 1)
         if fresh and s.route:
             s.act += 1  # a fresh map after a finished route: the next act
         if fresh and s.floor <= 2:
@@ -817,10 +827,11 @@ class Bot:
             self.say("  no rooms read; using the step-by-step route")
             return None
         visited = [i for i, r in enumerate(fm.rooms) if r.visited]
-        if here is None and visited:  # mid-act with no plan (a restart): start above the room we stand on
+        if visited:  # the room we stand on, as the map draws it (the topmost visited room)
             top = min(visited, key=lambda i: fm.rooms[i].y)
             here = {"kind": fm.rooms[top].kind, "x": fm.rooms[top].x, "y": fm.rooms[top].y}
-            s.route, s.route_pos = [here], 1
+            below = [r for r in s.route[:s.route_pos] if r["y"] > here["y"] + 0.02]
+            s.route, s.route_pos = below + [here], len(below) + 1
         if here is None:
             starts = list(fm.rows[0])
         else:
@@ -861,17 +872,45 @@ class Bot:
             self.say(f"  drew the route in red ({n} segments)")
         return fm
 
+    def sync_route(self, here, steps: int) -> None:
+        """Set how far along the route the player is from the screen: the highest planned room drawn as
+        visited. (Counting clicks went wrong when a click did not take.)"""
+        s = self.state
+        last = None
+        for k, node in enumerate(s.route):
+            sy = node["y"] + steps * mapfull.STEP
+            if not (0.08 < sy < 0.97):
+                continue
+            near = [r for r in here.rooms if abs(r.x - node["x"]) < 0.025 and abs(r.y - sy) < 0.04]
+            if near and near[0].visited:
+                last = k
+        if last is not None and last + 1 != s.route_pos:
+            self.say(f"  the map shows room {last + 1} of the route as the last one entered (was counting "
+                     f"{s.route_pos}); following the map")
+            s.route_pos = last + 1
+            s.save()
+
     def walk_route(self, fm=None) -> bool:
         """Click the next planned room: scroll so it is on screen, check it is reachable there, click."""
         s = self.state
+        for _ in range(2):  # a second pass if the map says the player is elsewhere on the route
+            if s.route_pos >= len(s.route):
+                return False
+            nxt = s.route[s.route_pos]
+            steps = 0
+            while nxt["y"] + steps * mapfull.STEP < 0.25 and steps < mapfull.MAX_STEPS:
+                steps += 1
+            mapfull.scroll_to(self.win, inputs, steps, moved=self.remember_pointer)
+            img = self.frame()
+            here = read_map(img)
+            before = s.route_pos
+            self.sync_route(here, steps)
+            if s.route_pos == before:
+                break
+        if s.route_pos >= len(s.route):
+            return False
         nxt = s.route[s.route_pos]
-        steps = 0
-        while nxt["y"] + steps * mapfull.STEP < 0.25 and steps < mapfull.MAX_STEPS:
-            steps += 1
-        mapfull.scroll_to(self.win, inputs, steps, moved=self.remember_pointer)
         sy = nxt["y"] + steps * mapfull.STEP
-        img = self.frame()
-        here = read_map(img)
         near = [r for r in here.rooms if abs(r.x - nxt["x"]) < 0.025 and abs(r.y - sy) < 0.04]
         if not near or not near[0].reachable:
             self.say(f"  the planned {nxt['kind']} is not reachable on screen; planning again")
