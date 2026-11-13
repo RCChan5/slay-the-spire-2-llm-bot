@@ -38,6 +38,7 @@ from . import llm
 from .review import review_last_run
 from .mapfull import team_mark
 from .ding import ding
+from . import unstick
 from .treasure import closed_chest, find_relics
 from .brain import decide_deck_select, decide_event, decide_pile_pick, decide_relic
 from . import mapfull, pathplan as pp
@@ -70,6 +71,7 @@ MAPPING_MODES = ("plan", "random", "teammates", "off")
 # Debuff stacks above these are misreads of the small stack number (seen: "Vulnerable 79").
 STATUS_CAP = {"Vulnerable": 12, "Weak": 12, "Frail": 12, "Slippery": 15, "No Draw": 5, "Entangled": 5}
 RELIC_X0, RELIC_DX, RELIC_Y, RELIC_MAX = 0.0235, 0.0352, 0.107, 20  # the relic bar (measured at 2560x1440)
+UNSTICK_TRIES = 3  # LLM attempts per stuck spell
 STUCK_SECS = 90.0  # the same screen this long while playing: ding
 TEAM_WAIT = 15.0  # seconds to wait for a teammate's vote on the map
 TEAM_MIN = 120  # changed colourful pixels around a room that count as a vote mark
@@ -108,6 +110,9 @@ class Bot:
         self.same_sig: tuple | None = None  # what the screen showed, to notice when nothing changes
         self.same_since = time.time()
         self.dinged = False
+        self.unstick_tries = 0  # LLM unstick attempts in this stuck spell
+        self.unstick_tried: list[str] = []
+        self.last_stop = ""
         # Mapping (dashboard, user's choice 2026-11-13): "plan" (whole map, guide rules, the LLM picks),
         # "random" (a random route), "teammates" (follow the room teammates vote for in multiplayer),
         # "off" (the room-by-room choice). route_line: draw the planned route in red.
@@ -179,6 +184,50 @@ class Bot:
         if not is_foreground(self.win):
             raise UserTookOver("game is not the window in front")
 
+    def try_unstick(self, why: str) -> bool:
+        """Ask the vision LLM what to press, press it, and see if the screen moves on. Up to UNSTICK_TRIES per
+        stuck spell; every attempt is logged (logs/unstuck.jsonl, screenshot in shots/). True if it worked."""
+        if not (self.play and self.use_llm) or self.unstick_tries >= UNSTICK_TRIES:
+            return False
+        self.unstick_tries += 1
+        img = self.frame()
+        lines, W, H = self.read(img)
+        before = (screen_kind(lines, W, H), tuple(sorted(l.text for l in lines if l.center[1] / H > 0.07)))
+        what, desc, reason = unstick.ask(img, lines, why, self.unstick_tried)
+        self.say(f"unstick {self.unstick_tries}/{UNSTICK_TRIES} ({why}): "
+                 + (f"pressing {desc} ({reason}) [{llm.last['seconds']:.1f}s]" if what else f"no answer ({reason})"))
+        record = {"why": why, "screen": before[0], "text": " | ".join(before[1])[:600], "choice": desc,
+                  "reason": reason, "floor": self.state.floor}
+        if what is None:
+            unstick.log({**record, "worked": False}, img)
+            return False
+        try:
+            self.guard()
+            if what == "esc":
+                inputs.key(self.win, "esc")
+            else:
+                inputs.click(self.win, *what)
+            self.remember_pointer()
+            self.move(*REST)
+        except (UserTookOver, inputs.NotInFront):
+            return False
+        time.sleep(1.5)
+        img2 = self.frame()
+        lines2, W2, H2 = self.read(img2)
+        after = (screen_kind(lines2, W2, H2), tuple(sorted(l.text for l in lines2 if l.center[1] / H2 > 0.07)))
+        worked = after != before
+        self.unstick_tried.append(desc)
+        unstick.log({**record, "worked": worked, "after": after[0]}, img)
+        self.say("  the screen changed: carrying on" if worked else "  nothing changed")
+        if worked:
+            self.same_since, self.dinged, self.map_tries = time.time(), False, 0
+            self.unstick_tries, self.unstick_tried = 0, []
+        return worked
+
+    def log_unstuck_result(self, outcome: str) -> None:
+        if self.unstick_tried:
+            unstick.log({"why": outcome, "tried": self.unstick_tried, "worked": False})
+
     def stuck_ding(self, why: str) -> None:
         if self.use_ding and self.play and not self.dinged:
             self.dinged = True
@@ -194,7 +243,11 @@ class Bot:
         if sig != self.same_sig:
             self.same_sig, self.same_since, self.dinged = sig, now, False
         elif now - self.same_since > STUCK_SECS:
-            self.stuck_ding(f"the {kind} screen has not changed for {now - self.same_since:.0f} s")
+            why = f"the {kind} screen has not changed for {now - self.same_since:.0f} s"
+            self.stuck_ding(why)
+            if not self.try_unstick(why) and self.unstick_tries >= UNSTICK_TRIES:
+                self.same_since = now  # give it another full wait before the next round of tries
+                self.unstick_tries, self.unstick_tried = 0, []
 
     def wait_until_free(self, why: str):
         """Paused because the user took the mouse: carry on once the game is in front and the mouse has
@@ -1621,7 +1674,13 @@ class Bot:
             while True:
                 try:
                     if self.step():
+                        if self.try_unstick("the bot was about to stop: " + (self.last_stop or "a screen it cannot handle")):
+                            continue
                         return
+                except Stuck as e:
+                    if self.try_unstick(f"the bot was about to stop: {e}"):
+                        continue
+                    raise
                 except (UserTookOver, inputs.NotInFront) as e:
                     if not (self.play and self.resume):
                         raise
@@ -1630,6 +1689,7 @@ class Bot:
         except (Stuck, UserTookOver, inputs.NotInFront) as e:
             self.say(f"stopped: {e}")
             self.stuck_ding(f"stopped: {e}")
+            self.log_unstuck_result("the bot stopped")
         except KeyboardInterrupt:
             self.say("stopped (Ctrl+C)")
 
@@ -1817,6 +1877,7 @@ class Bot:
                 self.log(kind="unknown_screen", shot=name, text=" ".join(l.text for l in lines)[:300])
         if self.play and kind not in ("enemy_turn", "unknown") and time.time() - self.idle_since > 20:
             self.say("this screen needs you; stopping")
+            self.last_stop = f"the {kind} screen needs a person"
             self.stuck_ding("this screen needs you")
             return True
         time.sleep(0.6)

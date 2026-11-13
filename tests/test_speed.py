@@ -64,6 +64,7 @@ dings = []
 botmod.ding = lambda: dings.append(1)
 b2 = Bot.__new__(Bot)
 b2.play, b2.use_ding, b2.same_sig, b2.dinged = True, True, None, False
+b2.use_llm, b2.unstick_tries, b2.unstick_tried = False, 0, []
 b2.say = b2.log = lambda *a, **k: None
 lines = [Line("End Turn 3", (2000, 1200, 100, 30), 1.0), Line("12:01", (2000, 20, 50, 20), 1.0)]
 b2.watch_progress(lines, 1440, "combat")
@@ -76,6 +77,23 @@ b2.watch_progress([Line("End Turn 4", (2000, 1200, 100, 30), 1.0)], 1440, "comba
 b2.same_since -= 10
 b2.watch_progress([Line("End Turn 4", (2000, 1200, 100, 30), 1.0)], 1440, "combat")
 check("a change starts the clock again", len(dings), 1)
+
+from stsbot import unstick, llm as _llm
+L2 = [Line("Abandon Run", (1000, 700, 200, 30), 1.0), Line("Proceed", (2200, 1080, 150, 40), 1.0),
+      Line("12:00", (2000, 20, 50, 20), 1.0)]
+cands = unstick.candidates(L2, 2560, 1440)
+descs = [d for d, _ in cands]
+check("unstick never offers abandoning the run", any("Abandon" in d for d in descs), False)
+check("unstick offers on-screen text, the usual buttons and Escape",
+      (any("Proceed" in d for d in descs), any("check mark" in d for d in descs), cands[-1][1]), (True, True, "esc"))
+check("the top bar (clock, HP) is not offered", any("12:00" in d for d in descs), False)
+_real = _llm.ask
+_llm.ask = lambda *a, **k: {"choice": 1, "reason": "proceed"}
+what, desc, reason = unstick.ask(np.zeros((1440, 2560, 3), np.uint8), L2, "test", [])
+check("the model's numbered choice becomes a click point", (round(what[0], 2), "Proceed" in desc), (0.89, True))
+_llm.ask = lambda *a, **k: None
+check("no answer: nothing pressed", unstick.ask(np.zeros((1440, 2560, 3), np.uint8), L2, "test", [])[0], None)
+_llm.ask = _real
 
 print(f"test_speed: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

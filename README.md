@@ -269,6 +269,12 @@ The bot writes `what_i_learned.md` and `learned_rules.md` there itself after eac
     The relic bar is read on the map when a relic is added (hovered, named from the relic list) and the
     relics go into the fight, card-pick and treasure prompts. The screen counts as settled once the hand,
     energy and End Turn stop moving, so enemies' idle animations no longer delay each turn's first read.
+29. **Getting unstuck with the LLM** (`stsbot/unstick.py`): when the screen has not changed for 90 s, or the
+    bot is about to stop, the local vision model (qwen3-vl) gets the screenshot and a numbered list of things
+    to press (every text on screen, the check mark, Proceed, Skip, End Turn, the middle, Escape; never
+    abandon, quit or the main menu) and picks one. Up to 3 tries per stuck spell, each told what already
+    failed; the bot checks whether the screen changed. Every attempt is logged to `logs/unstuck.jsonl` with
+    its screenshot in `shots/stuck_*.png`, to fix the real cause later. A ding still sounds when it is stuck.
 
 ## Run
 

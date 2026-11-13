@@ -47,11 +47,13 @@ def _add_history(entry: dict):
         pass
 
 
-def ask(system: str, user: str, model: str = MODEL, kind: str = "", options: dict | None = None) -> dict | None:
+def ask(system: str, user: str, model: str = MODEL, kind: str = "", options: dict | None = None,
+        images: list[str] | None = None) -> dict | None:
     """Ask the model; the answer streams in (shown live on the dashboard) and is parsed as JSON at the end."""
     body = json.dumps({
         "model": model,
-        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+        "messages": [{"role": "system", "content": system},
+                     {"role": "user", "content": user, **({"images": images} if images else {})}],
         "format": "json",
         "stream": True,
         "keep_alive": "30m",  # stay loaded between decisions
