@@ -81,8 +81,11 @@ answers[:] = [{"pick": "skip", "build": "flexible"}]
 p = brain.decide_pick(offers, deck, 2, "flexible", None, False, 60, 80, 1)
 check("skip refused when the screen has no Skip: rules pick", (p.pick, p.source), (1, "rules"))
 
+from stsbot.draft import DeckCard as _DC0
+ex_deck = Deck.starter()
+ex_deck.cards.append(_DC0("Burning Pact", "Skill", "Exhaust 1 card. Draw 2 cards.", 1))  # an Exhaust piece
 answers[:] = [{"pick": "Body Slam", "build": "Barricade"}]
-p = brain.decide_pick(offers, deck, 9, "Exhaust / infinite", 6, True, 60, 80, None)
+p = brain.decide_pick(offers, ex_deck, 9, "Exhaust / infinite", 6, True, 60, 80, None)
 check("a committed build does not change", p.build, "Exhaust / infinite")
 
 check("prompt has the deck summary", "deal damage" in brain.pick_prompt(offers, deck, 3, "flexible", None, True, 60, 80), True)
@@ -111,7 +114,9 @@ answers[:] = [{"pick": "Charons Ashes", "build": "Exhaust / infinite", "reason":
 rc = brain.decide_relic(relics, deck, 3, "flexible", None, 60, 80)
 check("relic pick by name (loosely) and the build it decides", (rc.pick, rc.build, rc.source), (1, "Exhaust / infinite", "llm"))
 answers[:] = [{"pick": "Charon's Ashes", "build": "Exhaust / infinite"}]
-check("a committed build stays", brain.decide_relic(relics, deck, 9, "Strength", 6, 60, 80).build, "Strength")
+st_deck = Deck.starter()
+st_deck.cards.append(_DC0("Inflame", "Power", "Gain 2 Strength.", 1))  # a Strength piece
+check("a committed build stays", brain.decide_relic(relics, st_deck, 9, "Strength", 6, 60, 80).build, "Strength")
 answers[:] = [None]
 check("no answer: the first relic", brain.decide_relic(relics, deck, 3, "flexible", None, 60, 80).pick, 0)
 check("relic prompt lists the relics", "Strawberry" in brain.relic_prompt(relics, deck, 3, "flexible", None, 60, 80), True)
