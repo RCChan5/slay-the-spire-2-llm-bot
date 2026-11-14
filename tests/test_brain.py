@@ -70,8 +70,11 @@ answers[:] = [{"plan": [{"card": "Strike", "target": 9}]}]
 ch = brain.decide_fight(c, opts, [], [], best)
 check("a bad target becomes the weakest living enemy", ch.action.target, 1)
 
-answers[:] = [{"plan": [], "reason": "nothing useful"}]
-check("an empty plan ends the turn", brain.decide_fight(c, opts, [], [], best).action, None)
+answers[:] = [{"plan": [], "reason": "nothing useful"}, {"plan": [{"card": "Strike", "target": 1}]}]
+ch = brain.decide_fight(c, opts, [], [], best)
+check("ending the turn with energy and a playable card is asked again", c.hand[ch.action.card].name, "Strike")
+answers[:] = [{"plan": [], "reason": "nothing useful"}, {"plan": [], "reason": "really"}]
+check("a second 'end turn' stands (the LLM has the final say)", brain.decide_fight(c, opts, [], [], best).action, None)
 
 answers[:] = [None]
 check("no answer (Ollama down): the simulator plays", brain.decide_fight(c, opts, [], [], best).source, "simulator")

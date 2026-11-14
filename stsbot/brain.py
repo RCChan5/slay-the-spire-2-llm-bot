@@ -257,6 +257,15 @@ def decide_fight(c: Combat, options: list[Plan], names: list[str], relics: list[
         plan = ans.get("plan")
         reason = str(ans.get("reason", ""))[:200]
         if plan == [] or plan is None:
+            playable = [h.name for h in c.hand if _match_card(h.name, c, c.energy) is not None]
+            if attempt == 0 and c.energy > 0 and playable and fallback.actions:
+                # Seen live: "end turn" with 1 energy and a Strike in hand, which the simulator wanted to play.
+                # Ask once more, saying what is left; the second answer stands (the LLM has the final say).
+                user += (f"\n\nYou chose to end the turn with {c.energy} energy left, but these cards can still be "
+                         f"played: {', '.join(dict.fromkeys(playable))}. The simulator would play "
+                         f"{c.hand[fallback.actions[0].card].name}. Use all energy unless a card is harmful. "
+                         "Choose again.")
+                continue
             return FightChoice(None, reason or "end turn", "llm")
         first = plan[0] if isinstance(plan, list) and plan else None
         if isinstance(first, dict):
