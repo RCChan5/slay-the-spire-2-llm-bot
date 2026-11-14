@@ -153,16 +153,46 @@ BUILD_SECTIONS = {
 }
 
 
-# One guide file per build in context/builds/ (user's choice, 2026-11-13): only the committed build's file goes
-# into a prompt. overview.md holds the general rules. The single ironclad_play_guide.md is the fallback.
+# One guide file per build in context/builds/ (user's choice, 2026-11-14): until a build is committed the
+# prompts use overview.md; once committed, only that build's file. Each file's "# Title" is the build's name and
+# its "Key cards" / "Good cards" sections say which cards count as the build's pieces. Adding a file adds a build.
 BUILDS_DIR = CONTEXT / "builds"
-BUILD_FILES = {"Exhaust / infinite": "exhaust", "Self-damage": "self_damage", "Strength": "strength",
-               "Barricade": "barricade", "Strike": "strike"}
 
 
-def _builds_file(name: str) -> str:
-    p = BUILDS_DIR / f"{name}.md"
-    return p.read_text(encoding="utf-8") if p.exists() else ""
+def _norm_build(name: str) -> str:
+    return re.sub(r"[^a-z]", "", name.lower())
+
+
+def build_files() -> dict[str, Path]:
+    """Build name (the file's first '# ' line) -> its file; overview.md is not a build."""
+    out = {}
+    if BUILDS_DIR.exists():
+        for p in sorted(BUILDS_DIR.glob("*.md")):
+            if p.stem.lower() == "overview":
+                continue
+            first = next((l for l in p.read_text(encoding="utf-8").splitlines() if l.startswith("# ")), "")
+            out[first[2:].strip() or p.stem.replace("_", " ").title()] = p
+    return out
+
+
+def build_names() -> list[str]:
+    return list(build_files())
+
+
+def find_build(name: str) -> str | None:
+    """The build's own name for a loosely written one ('Self-damage' -> 'Self Damage', 'Exhaust / infinite' ->
+    'Exhaust')."""
+    if not name or name == "flexible":
+        return None
+    n = _norm_build(name)
+    names = build_names()
+    for b in names:
+        if _norm_build(b) == n:
+            return b
+    for b in names:
+        if _norm_build(b) and (_norm_build(b) in n or n in _norm_build(b)):
+            return b
+    return None
 
 
 def _section_of(text: str, title_start: str) -> str:
@@ -172,19 +202,53 @@ def _section_of(text: str, title_start: str) -> str:
     return ""
 
 
+def overview_text() -> str:
+    p = BUILDS_DIR / "overview.md"
+    return p.read_text(encoding="utf-8").strip() if p.exists() else ""
+
+
+def build_section(build: str, heading: str) -> str:
+    b = find_build(build)
+    return _section_of(build_files()[b].read_text(encoding="utf-8"), heading) if b else ""
+
+
+@lru_cache(maxsize=1)
+def _card_name_patterns():
+    # The starting cards are left out (a guide saying "every Strike drawn" is not asking for Strikes), and names
+    # must be written with capitals as in the game ("stack Vulnerable" is not the card Stack).
+    basics = {"Strike", "Defend", "Bash"}
+    names = sorted({c["name"] for c in _data()[0].values() if len(c["name"]) > 3 and c["name"] not in basics},
+                   key=len, reverse=True)
+    return [(n, re.compile(r"\b" + re.escape(n) + r"\b")) for n in names]
+
+
+@lru_cache(maxsize=64)
+def _cards_in(text: str) -> frozenset:
+    found, rest = set(), text
+    for n, pat in _card_name_patterns():
+        if pat.search(rest):
+            found.add(n)
+            rest = pat.sub(" ", rest)  # "Perfected Strike" is not also counted as "Strike"
+    return frozenset(found)
+
+
+def build_cards(build: str, heading: str = "Key cards") -> frozenset:
+    """Card names mentioned in a section of the build's file."""
+    return _cards_in(build_section(build, heading))
+
+
 def bot_rules() -> str:
-    return _section_of(_builds_file("overview"), "Rules for the bot") or guide_section("Rules for the bot")
+    return _section_of(overview_text(), "Rules for the bot") or guide_section("Rules for the bot")
 
 
 def build_overview() -> str:
-    return (_section_of(_builds_file("overview"), "Build types at a glance")
-            or guide_section("Build types at a glance"))
+    return _section_of(overview_text(), "Build types at a glance") or guide_section("Build types at a glance")
 
 
 def build_guide(build: str) -> str:
-    """The build's own guide: context/builds/<build>.md, else its section of the single guide."""
-    text = _builds_file(BUILD_FILES.get(build, ""))
-    if text:
-        return text.strip()
+    """The build's whole file, else its section of the single old guide."""
+    b = find_build(build)
+    if b:
+        return build_files()[b].read_text(encoding="utf-8").strip()
     key = BUILD_SECTIONS.get(build)
     return guide_section(key) if key else ""

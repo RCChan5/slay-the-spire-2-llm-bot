@@ -551,6 +551,12 @@ class Bot:
         time.sleep(1.0)
         return True
 
+    def fight_build_plan(self) -> str:
+        """The committed build's "In fights" lines (a few lines, so fight decisions stay fast); none while flexible."""
+        from .brain import committed_build
+        b = committed_build(self.state.build, self.state.build_floor)
+        return cx.build_section(b, "In fights") if b else ""
+
     def monster_powers(self, e) -> list[str]:
         """The powers this enemy starts with, from the monster data (its name is read once per fight)."""
         if not cx.available():
@@ -740,7 +746,7 @@ class Bot:
                 ch = FightChoice(queued, "following the plan: " + q["reason"], "llm plan", q["rest"][1:])
             else:
                 names = self.enemy_names(c)
-                ch = decide_fight(c, options, names, self.relics, plan, new_cards)
+                ch = decide_fight(c, options, names, self.relics, plan, new_cards, self.fight_build_plan())
             first = ch.action
             if first is not None:
                 after = hand_now.copy()

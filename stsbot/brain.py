@@ -24,7 +24,15 @@ from .cards import parse
 from .planner import Action, Plan, describe
 from .screen import Combat
 
-BUILDS = ["Exhaust / infinite", "Self-damage", "Strength", "Barricade", "Strike", "flexible"]
+OLD_BUILDS = ["Exhaust / infinite", "Self-damage", "Strength", "Barricade", "Strike"]
+
+
+def builds() -> list[str]:
+    """The builds the LLM may choose: one per file in context/builds/ (the old fixed list without the folder)."""
+    return (cx.build_names() or OLD_BUILDS) + ["flexible"]
+
+
+BUILDS = builds()
 # The same builds in builds.py (which counts the deck's pieces for each).
 BUILD_IDS = {"Exhaust / infinite": "exhaust", "Self-damage": "self_damage", "Strength": "strength",
              "Barricade": "block", "Strike": "strike"}
@@ -34,15 +42,24 @@ STRIKE_NOTE = ("Strike build: many cards named Strike plus cards that reward the
 
 
 def build_pieces(build: str, deck) -> int:
-    """Cards in the deck that belong to this build (key or support cards; the starter Strikes for Strike)."""
-    from .builds import deck_builds
-    bid = BUILD_IDS.get(build)
-    if not bid:
-        return 0
-    n = len(deck_builds(deck.cards).pieces.get(bid, []))
-    if bid == "strike":
-        n += sum(1 for d in deck.cards if "strike" in d.name.lower()) // 3
+    """Key cards of this build in the deck, from the build file's "Key cards" section (the old built-in lists
+    when there is no file). For Strike the starting Strikes count a little (every 3 is one piece)."""
+    key = cx.build_cards(build, "Key cards") if cx.find_build(build) else None
+    if key is None:
+        from .builds import deck_builds
+        bid = BUILD_IDS.get(build)
+        n = len(deck_builds(deck.cards).pieces.get(bid, [])) if bid else 0
+    else:
+        n = sum(1 for d in deck.cards if d.name.rstrip("+") in key)
+    if "strike" in build.lower():
+        n += sum(1 for d in deck.cards if d.name.rstrip("+") in ("Strike", "Strike+")) // 3
     return n
+
+
+def good_pieces(build: str, deck) -> int:
+    """'Good cards' of this build in the deck (shown to the LLM; they do not decide a commitment)."""
+    good = cx.build_cards(build, "Good cards") if cx.find_build(build) else frozenset()
+    return sum(1 for d in deck.cards if d.name.rstrip("+") in good)
 
 
 def sane_build(build: str, new_build: str, deck, picked) -> str:
@@ -57,12 +74,45 @@ def sane_build(build: str, new_build: str, deck, picked) -> str:
     return build if build != new_build and build_pieces(build, deck) > 0 else "flexible"
 
 
+def canonical_build(answer: str, current: str) -> str:
+    """The LLM's build answer as one of the build names, 'flexible', or the current build if it is unclear."""
+    if "flexible" in str(answer).lower():
+        return "flexible"
+    found = cx.find_build(str(answer))
+    if found:
+        return found
+    return next((b for b in builds() if b.lower() in str(answer).lower() or str(answer).lower() in b.lower()), current)
+
+
+def committed_build(build: str, committed_at) -> str | None:
+    """The build the deck is committed to (with its file), or None while flexible."""
+    if not committed_at or not build or build == "flexible":
+        return None
+    return cx.find_build(build) or (build if build in OLD_BUILDS else None)
+
+
+def guide_for(build: str, committed_at, deck) -> str:
+    """The user's rule (2026-11-14): overview.md until a build is committed, then only that build's file."""
+    b = committed_build(build, committed_at)
+    if b and build_pieces(b, deck) > 0:
+        text = cx.build_guide(b)
+        if text:
+            return text
+    text = cx.overview_text()
+    if text:
+        names = ", ".join(builds()[:-1])
+        return text + f"\n\nBuilds to choose from (one guide each): {names}."
+    return "\n\n".join(x for x in (cx.build_overview(), cx.bot_rules()) if x)
+
+
 def lock_build(build: str, committed_at, new_build: str, deck) -> str:
     """A committed build stays, unless the deck has no piece of it at all (a commitment made too early, with
     nothing to go on: the LLM committed to Exhaust with no Exhaust card while the deck was full of Strikes)."""
     if committed_at and build != "flexible" and build_pieces(build, deck) > 0:
-        return build
+        return cx.find_build(build) or build  # under its name in context/builds ("Exhaust / infinite" -> "Exhaust")
     return new_build
+
+
 COMMIT_BY_FLOOR = 6
 
 
@@ -104,7 +154,8 @@ def _enemy_lines(c: Combat, names: list[str]) -> list[str]:
     return out
 
 
-def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[str], new_cards: list[str] = ()) -> str:
+def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[str], new_cards: list[str] = (),
+                 build_plan: str = "") -> str:
     incoming = sum(e.incoming for e in c.enemies if e.hp > 0)
     lines = [f"Turn {c.turn}. HP {c.hp}/{c.max_hp}, block {c.block}, energy {c.energy}/{c.max_energy}."
              + (f" Your statuses: {', '.join(f'{k} {v}' for k, v in c.statuses.items())}." if c.statuses else ""),
@@ -129,6 +180,8 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
     lines += ["", "Enemies:"] + _enemy_lines(c, names)
     if relics:
         lines += ["", "Relics: " + "; ".join(cx.relic_line(r) or r for r in relics)]
+    if build_plan:
+        lines += ["", "The deck's build, how to play it in fights:", build_plan]
     rules = learned_rules()
     if rules:
         lines += ["", "Rules learned from past runs (follow them):"] + [f"- {r}" for r in rules]
@@ -195,8 +248,8 @@ def _wasted_block(c: Combat, e) -> bool:
 
 
 def decide_fight(c: Combat, options: list[Plan], names: list[str], relics: list[str], fallback: Plan,
-                 new_cards: list[str] = ()) -> FightChoice:
-    user = fight_prompt(c, options, names, relics, new_cards)
+                 new_cards: list[str] = (), build_plan: str = "") -> FightChoice:
+    user = fight_prompt(c, options, names, relics, new_cards, build_plan)
     for attempt in range(2):
         ans = llm.ask(FIGHT_SYSTEM, user, kind=f"fight, turn {c.turn}" + (", new cards" if new_cards else ""))
         if not isinstance(ans, dict):
@@ -235,7 +288,7 @@ def decide_fight(c: Combat, options: list[Plan], names: list[str], relics: list[
 # ---------- card rewards
 PICK_SYSTEM = """You choose card rewards in Slay the Spire 2 as the Ironclad, following the play guide below.
 
-Decide which build the deck is going for (one of: Exhaust / infinite, Self-damage, Strength, Barricade, Strike), using the guide's build rules. Commit only to a build the deck already has pieces for (the build progress below); with no pieces yet, stay "flexible" and pick for survival and for a build the offered cards can start. Before floor 4 you may stay "flexible" and pick for Act 1 survival (front-loaded damage and AoE, S and A tier first). By floor 6, if the deck leans to a build, commit to it and stick with it: from then on take only cards that serve that build or fill a real gap the deck shows (damage, block, AoE, draw), and skip everything else. Skipping is often right: every extra card makes the deck slower. Never take D or F tier cards unless they are core to the current build.
+Decide which build the deck is going for (one of the builds listed below the guide), using the guide's build rules. Commit only to a build the deck already has pieces for (the build progress below); with no pieces yet, stay "flexible" and pick for survival and for a build the offered cards can start. Before floor 4 you may stay "flexible" and pick for Act 1 survival (front-loaded damage and AoE, S and A tier first). By floor 6, if the deck leans to a build, commit to it and stick with it: from then on take only cards that serve that build or fill a real gap the deck shows (damage, block, AoE, draw), and skip everything else. Skipping is often right: every extra card makes the deck slower. Never take D or F tier cards unless they are core to the current build.
 
 Reply with JSON only: {"pick": "<exact card name from the offer>" or "skip", "build": "<build name or flexible>", "reason": "<one short sentence>"}."""
 
@@ -255,9 +308,7 @@ def deck_stats(deck) -> str:
 
 def pick_prompt(offers, deck, floor: int, build: str, committed_at: int | None, can_skip: bool, hp: int, max_hp: int,
                 relics: list[str] = ()) -> str:
-    guide = "\n\n".join(x for x in (cx.build_overview(), cx.bot_rules()) if x)
-    if cx.build_guide(build):
-        guide += "\n\n" + cx.build_guide(build)
+    guide = guide_for(build, committed_at, deck)
     names = ", ".join(sorted(d.name for d in deck.cards))
     rules = learned_rules()
     if rules:
@@ -268,8 +319,8 @@ def pick_prompt(offers, deck, floor: int, build: str, committed_at: int | None, 
                                           " (committed, but the deck has no card of it: you may change it)"
                                           if committed_at else ""),
              f"Deck: {names}", "Deck summary: " + deck_stats(deck),
-             "Build progress (pieces in the deck): " + ", ".join(f"{b} {build_pieces(b, deck)}" for b in BUILD_IDS),
-             STRIKE_NOTE]
+             "Builds and progress (key cards / good cards in the deck): "
+             + ", ".join(f"{b} {build_pieces(b, deck)}/{good_pieces(b, deck)}" for b in builds()[:-1])]
     if relics:
         lines.append("Relics: " + "; ".join(cx.relic_line(r) or r for r in relics))
     lines += ["", "Offered cards:"]
@@ -296,7 +347,7 @@ def decide_pick(offers, deck, floor: int, build: str, committed_at: int | None, 
                   kind=f"card pick, floor {floor}")
     if isinstance(ans, dict):
         new_build = str(ans.get("build", build))
-        new_build = next((b for b in BUILDS if b.lower() in new_build.lower() or new_build.lower() in b.lower()), build)
+        new_build = canonical_build(new_build, build)
         new_build = lock_build(build, committed_at, new_build, deck)  # committed: stays (unless it has no pieces)
         reason = str(ans.get("reason", ""))[:200]
         pick = str(ans.get("pick", "")).strip()
@@ -410,14 +461,12 @@ The build: if the deck is not committed yet ("flexible"), a relic that strongly 
 relic that rewards Exhausting, losing HP, gaining Strength, or keeping Block) can decide the build, more so early
 in the run. Then name that build. A committed build never changes.
 
-Reply with JSON only: {"pick": "<exact relic name>", "build": "<Exhaust / infinite, Self-damage, Strength, Barricade or flexible>", "reason": "<one short sentence>"}."""
+Reply with JSON only: {"pick": "<exact relic name>", "build": "<one of the builds named in the guide, or flexible>", "reason": "<one short sentence>"}."""
 
 
 def relic_prompt(relics: list[tuple[str, str]], deck, floor: int, build: str, committed_at: int | None,
                  hp: int, max_hp: int, owned: list[str] = ()) -> str:
-    guide = "\n\n".join(x for x in (cx.build_overview(), cx.bot_rules()) if x)
-    if cx.build_guide(build):
-        guide += "\n\n" + cx.build_guide(build)
+    guide = guide_for(build, committed_at, deck)
     rules = learned_rules()
     if rules:
         guide += "\n\nRules learned from past runs (follow them):\n" + "\n".join(f"- {r}" for r in rules)
@@ -448,7 +497,7 @@ def decide_relic(relics: list[tuple[str, str]], deck, floor: int, build: str, co
                   kind=f"relic, floor {floor}")
     if isinstance(ans, dict):
         new_build = str(ans.get("build", build))
-        new_build = next((b for b in BUILDS if b.lower() in new_build.lower() or new_build.lower() in b.lower()), build)
+        new_build = canonical_build(new_build, build)
         new_build = lock_build(build, committed_at, new_build, deck)
         names = [n for n, _ in relics]
         m = difflib.get_close_matches(str(ans.get("pick", "")).strip(), names, n=1, cutoff=0.5)

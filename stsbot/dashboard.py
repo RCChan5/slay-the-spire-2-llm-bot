@@ -1,5 +1,8 @@
 """The bot's dashboard: a page on this PC only (http://localhost:8765).
 
+This is the old web-based dashboard that has been replaced with a lightweight GUI version.
+Use "StsBot Dashboard GUI.cmd" instead for better development experience without browser dependency.
+
 Shows status (running or not, HP, floor, ascension, deck, build) and the bot's latest log lines; starts and
 stops the bot (one copy only); edits the settings it starts with; and shows the images folder with a
 button to draw any picture (or a random one) on the map. Drawing needs the mouse, so a running bot is
@@ -59,8 +62,19 @@ def bot_running() -> bool:
     out = _ps("@(Get-CimInstance Win32_Process -Filter \"Name = 'python.exe'\" | "
               "Where-Object { $_.CommandLine -like '*stsbot --play*' }).Count")
     try:
-        return int(out.strip() or 0) > 0
-    except ValueError:
+        count = int(out.strip() or 0)
+        return count > 0
+    except (ValueError, TypeError):
+        # Fallback: try a more robust method if PowerShell fails
+        try:
+            import psutil
+            for proc in psutil.process_iter(['pid', 'name', 'cmdline']):
+                if ('python' in proc.info['name'] or 'python.exe' in proc.info['name']) and \
+                   'stsbot --play' in ' '.join(proc.info['cmdline'] or []) if proc.info['cmdline'] else False:
+                    return True
+        except ImportError:
+            # If psutil not available, fall back to original method with better error handling
+            pass
         return False
 
 

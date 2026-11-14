@@ -39,6 +39,11 @@ def fight():
 answers = []
 
 
+def cx_overview():
+    from stsbot import context as _cx
+    return _cx.overview_text()
+
+
 def fake_ask(system, user, model=None, kind=""):
     llm.last.update(seconds=0.0, error="", raw="")
     return answers.pop(0) if answers else None
@@ -75,7 +80,8 @@ deck = Deck.starter()
 offers = [Offer("Burning Pact", 1, "Skill", "", 0.3, 0.4), Offer("Body Slam", 1, "Attack", "", 0.5, 0.4)]
 answers[:] = [{"pick": "Burning Pact", "build": "Exhaust / infinite", "reason": "core"}]
 p = brain.decide_pick(offers, deck, 5, "flexible", None, True, 60, 80, 1)
-check("pick and build from the LLM", (p.pick, p.build), (0, "Exhaust / infinite"))
+EX = brain.canonical_build("Exhaust / infinite", "?")  # the Exhaust build's name in context/builds
+check("pick and build from the LLM", (p.pick, p.build), (0, EX))
 
 answers[:] = [{"pick": "skip", "build": "flexible"}]
 p = brain.decide_pick(offers, deck, 2, "flexible", None, False, 60, 80, 1)
@@ -86,7 +92,7 @@ ex_deck = Deck.starter()
 ex_deck.cards.append(_DC0("Burning Pact", "Skill", "Exhaust 1 card. Draw 2 cards.", 1))  # an Exhaust piece
 answers[:] = [{"pick": "Body Slam", "build": "Barricade"}]
 p = brain.decide_pick(offers, ex_deck, 9, "Exhaust / infinite", 6, True, 60, 80, None)
-check("a committed build does not change", p.build, "Exhaust / infinite")
+check("a committed build does not change", p.build, EX)
 
 check("prompt has the deck summary", "deal damage" in brain.pick_prompt(offers, deck, 3, "flexible", None, True, 60, 80), True)
 check("fight prompt has the incoming damage", "Incoming damage this enemy turn: 17" in brain.fight_prompt(c, opts, [], []),
@@ -112,7 +118,7 @@ check("the second answer stands (LLM has the final say)", calm.hand[ch.action.ca
 relics = [("Strawberry", "Raise your Max HP by 7."), ("Charon's Ashes", "Whenever you Exhaust a card, deal 3 damage.")]
 answers[:] = [{"pick": "Charons Ashes", "build": "Exhaust / infinite", "reason": "exhaust"}]
 rc = brain.decide_relic(relics, deck, 3, "flexible", None, 60, 80)
-check("relic pick by name (loosely) and the build it decides", (rc.pick, rc.build, rc.source), (1, "Exhaust / infinite", "llm"))
+check("relic pick by name (loosely) and the build it decides", (rc.pick, rc.build, rc.source), (1, EX, "llm"))
 answers[:] = [{"pick": "Charon's Ashes", "build": "Exhaust / infinite"}]
 st_deck = Deck.starter()
 st_deck.cards.append(_DC0("Inflame", "Power", "Gain 2 Strength.", 1))  # a Strength piece
@@ -133,10 +139,15 @@ strike_deck = _Deck.starter()
 strike_deck.cards.append(_DC("Pommel Strike", "Attack", "Deal 9 damage. Draw 1 card.", 1))
 offs = [Offer("Breakthrough", 1, "Attack", "Lose 1 HP. Deal 9 damage to ALL enemies.", 0.3, 0.4),
         Offer("Hellraiser", 2, "Power", "Whenever you draw a card containing Strike, it is played.", 0.5, 0.4)]
-answers[:] = [{"pick": "Breakthrough", "build": "Self-damage"}]
+answers[:] = [{"pick": "Hellraiser", "build": "Self-damage"}]
 check("no switch to a build with no piece in the deck", brain.decide_pick(offs, strike_deck, 7, "Exhaust / infinite", 6, True, 60, 80, 1).build, "flexible")
 answers[:] = [{"pick": "Hellraiser", "build": "Strike"}]
-check("a commitment with no pieces can change to a build the deck has", brain.decide_pick(offs, strike_deck, 7, "Exhaust / infinite", 6, True, 60, 80, 1).build, "Strike")
+check("a commitment with no pieces can change to a build the deck has", brain.decide_pick(offs, strike_deck, 7, "Exhaust / infinite", 6, True, 60, 80, 1).build,
+      brain.canonical_build("Strike", "?"))
+from stsbot.draft import Deck as _D2
+check("until a build is committed the prompt uses the overview",
+      "Builds to choose from" in brain.guide_for("flexible", None, _D2.starter()) or not cx_overview(), True)
+check("once committed only that build's file", brain.guide_for("Strike", 7, strike_deck).startswith("# Strike") or not cx_overview(), True)
 check("Strike counts the starter Strikes", brain.build_pieces("Strike", strike_deck) >= 2, True)
 
 from stsbot import context as cx
