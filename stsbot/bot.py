@@ -1934,9 +1934,12 @@ def main(argv=None):
                     help="plan (whole map, guide, LLM), random, teammates (multiplayer votes), off (room by room)")
     ap.add_argument("--no-route-line", action="store_true", help="do not draw the planned route in red")
     ap.add_argument("--no-ding", action="store_true", help="no ding when the bot gets stuck")
+    ap.add_argument("--model", default=None, help="the local Ollama model for decisions (default: qwen3-vl:8b-instruct)")
     ap.add_argument("--capture-shop", action="store_true",
                     help="at the next shop, wait and save screenshots while you browse it (for building the shop step)")
     args = ap.parse_args(argv)
+    if args.model:
+        llm.MODEL = args.model
     lock = single_instance()
     if lock is None:
         sys.exit("Another stsbot is already running. Stop it first: python -m tools.stop")

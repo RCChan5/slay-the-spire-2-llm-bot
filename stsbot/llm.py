@@ -12,7 +12,8 @@ import urllib.request
 from pathlib import Path
 
 OLLAMA = "http://127.0.0.1:11434/api/chat"
-MODEL = "qwen3-vl:8b-instruct"  # the user's choice: a fast 8B model that fits on the GPU
+MODEL = "qwen3-vl:8b-instruct"
+NO_THINK = {"qwen3.6:35b-a3b-q4_K_M", "qwen3:14b"}  # thinking models: answer directly (thinking takes far too long)  # the user's choice: a fast 8B model that fits on the GPU
 TIMEOUT = 20.0  # seconds; the user allows about 10 per decision, this is the hard stop
 REVIEW_TIMEOUT = 120.0  # a run review writes much more
 OPTIONS = {"temperature": 0.2, "num_ctx": 8192, "num_predict": 400}
@@ -47,9 +48,10 @@ def _add_history(entry: dict):
         pass
 
 
-def ask(system: str, user: str, model: str = MODEL, kind: str = "", options: dict | None = None,
+def ask(system: str, user: str, model: str | None = None, kind: str = "", options: dict | None = None,
         images: list[str] | None = None) -> dict | None:
     """Ask the model; the answer streams in (shown live on the dashboard) and is parsed as JSON at the end."""
+    model = model or MODEL  # the dashboard's choice, set at start (--model)
     body = json.dumps({
         "model": model,
         "messages": [{"role": "system", "content": system},
@@ -57,6 +59,7 @@ def ask(system: str, user: str, model: str = MODEL, kind: str = "", options: dic
         "format": "json",
         "stream": True,
         "keep_alive": "30m",  # stay loaded between decisions
+        **({"think": False} if model in NO_THINK else {}),
         "options": options or OPTIONS,
     }).encode()
     req = urllib.request.Request(OLLAMA, data=body, headers={"Content-Type": "application/json"})
@@ -94,6 +97,12 @@ def ask(system: str, user: str, model: str = MODEL, kind: str = "", options: dic
         _write_live(entry)
         _add_history(entry)
     return None
+
+
+MODELS = {  # the dashboard's choices (benchmarked 2026-11-13 on the bot's own decisions, tools/llmbench.py)
+    "qwen3-vl:8b-instruct": "Fast: Qwen3-VL 8B (0.5 s a decision; right 6 of 15 in the benchmark)",
+    "qwen3.6:35b-a3b-q4_K_M": "Smart: Qwen3.6 35B-A3B (2.4 s a decision; right 11 of 15; part runs from system RAM)",
+}
 
 
 def warm_up():

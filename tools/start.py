@@ -68,6 +68,8 @@ def main():
         args.append("--no-route-line")
     if not s.get("ding", True):
         args.append("--no-ding")
+    if s.get("model"):
+        args += ["--model", s["model"]]
     print("starting:", " ".join(args[2:]))
     try:
         sys.exit(subprocess.call(args))

@@ -27,7 +27,8 @@ DATA = ROOT / "data"
 LOGS = ROOT / "logs"
 SETTINGS = DATA / "settings.json"
 PORT = 8765
-DEFAULTS = {"draw": True, "still": 5.0, "runs": 1, "llm": True, "mapping": "plan", "route_line": True, "ding": True}
+DEFAULTS = {"draw": True, "still": 5.0, "runs": 1, "llm": True, "mapping": "plan", "route_line": True, "ding": True,
+            "model": "qwen3-vl:8b-instruct"}
 MAPPING_MODES = ("plan", "random", "teammates", "off")
 
 app = FastAPI()
@@ -87,6 +88,8 @@ def start_bot():
         args.append("--no-route-line")
     if not s.get("ding", True):
         args.append("--no-ding")
+    if s.get("model"):
+        args += ["--model", s["model"]]
     log = open(LOGS / time.strftime("dash_%Y%m%d_%H%M%S.txt"), "w", encoding="utf-8")
     subprocess.Popen(args, cwd=str(ROOT), stdout=log, stderr=subprocess.STDOUT,
                      env={**__import__("os").environ, "PYTHONIOENCODING": "utf-8"},
@@ -153,6 +156,7 @@ class SettingsIn(BaseModel):
     mapping: str = "plan"
     route_line: bool = True
     ding: bool = True
+    model: str = "qwen3-vl:8b-instruct"
 
 
 class DrawIn(BaseModel):
@@ -174,6 +178,7 @@ def status():
         "build": deck_builds(r.deck.cards).describe(),
         "llm_build": r.build + (f" (committed on floor {r.build_floor})" if r.build_floor else ""),
         "settings": load_settings(),
+        "models": __import__("stsbot.llm", fromlist=["MODELS"]).MODELS,
         "log": latest_log_lines(),
     }
 
@@ -230,7 +235,7 @@ def api_stop():
 def api_settings(s: SettingsIn):
     save_settings({"draw": s.draw, "still": max(1.0, s.still), "runs": s.runs, "llm": s.llm,
                    "mapping": s.mapping if s.mapping in MAPPING_MODES else "plan", "route_line": s.route_line,
-                   "ding": s.ding})
+                   "ding": s.ding, "model": s.model})
     return {"ok": True, "note": "used the next time the bot starts"}
 
 
