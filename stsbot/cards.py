@@ -118,3 +118,17 @@ def effects_for(name: str, text: str, kind: str, known_text: dict[str, tuple[str
         e = parse(t, k)
         e.notes.append("starter text used")
     return e
+
+
+def fill_from_known(e: Effects, known_text: str, kind: str = "") -> Effects:
+    """Fill what the screen read missed from the card list's text: end-of-turn damage or HP loss (Infection,
+    Burn, Beckon, Regret) and play conditions. The hovered text once came out with its words out of order."""
+    if not known_text:
+        return e
+    k = parse(known_text, kind)
+    for f in ("end_hurt", "end_loss", "loss_per_card"):
+        if not getattr(e, f) and getattr(k, f):
+            setattr(e, f, getattr(k, f))
+    if not e.condition and k.condition:
+        e.condition = k.condition
+    return e

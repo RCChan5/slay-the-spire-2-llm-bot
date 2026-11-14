@@ -171,5 +171,16 @@ early = plan_turn(Combat(40, 80, 0, 1, 3, 1, hand(PW), [Enemy(90, 90, 0.7, 0.7, 
 late = plan_turn(Combat(40, 80, 0, 1, 3, 7, hand(PW), [Enemy(90, 90, 0.7, 0.7, 0, 1)])).score
 check("a Power is worth more on turn 1 than on turn 7", early > late, True)
 
+# Infection read with its words out of order: the card list fills in the end-of-turn damage.
+from stsbot.cards import fill_from_known
+inf = effects_for("Infection", "Unplayable. end your the of At turn, if this is Hand, take 3 inyour damage.", "Status")
+check("scrambled text alone misses Infection's damage", inf.end_hurt, 0)
+fill_from_known(inf, "At the end of your turn, if this is in your Hand, take 3 damage.", "Status")
+check("the card list fills it in", inf.end_hurt, 3)
+cards = hand(D, ("Infection", None, "At the end of your turn, if this is in your Hand, take 3 damage.", "Status"))
+c = Combat(35, 80, 0, 1, 3, 7, cards, [Enemy(12, 20, 0.7, 0.7, 0, 1)])
+best = plan_turn(c)
+check("nothing attacking, 1 energy, Infection in hand: Defend blocks its 3 damage", describe(c, best).startswith("Defend"), True)
+
 print(f"test_planner: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

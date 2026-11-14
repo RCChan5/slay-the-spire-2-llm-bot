@@ -26,7 +26,7 @@ import cv2
 import numpy as np
 
 from . import inputs
-from .cards import effects_for
+from .cards import effects_for, fill_from_known
 from .ocr import Ocr
 from .draft import choose
 from .mapdraw import IMAGES, draw_on_map, pick_picture
@@ -357,8 +357,10 @@ class Bot:
                 kind, body_y = KIND_WORDS[w], l.box[1] + l.box[3]
         for l in lines:
             if body_y is not None and l.box[1] >= body_y - 2 and l.text.strip().lower() not in KIND_WORDS:
-                parts.append(l.text)
-        out = (kind, " ".join(parts))
+                parts.append(l)
+        # Reading order: rows top to bottom, words left to right (in OCR order the words of a row came out
+        # scrambled: "end your the of At turn, ... take 3 inyour damage").
+        out = (kind, join_text(parts, img.shape[0]))
         self.text_cache[key] = out
         return out
 
@@ -683,6 +685,9 @@ class Bot:
             kind, text = self.card_text(c, card)
             card.effects = effects_for(card.name, text, kind, saved)
             known = cx.card(card.name) if cx.available() else None
+            if known:
+                fill_from_known(card.effects, known.get("text_upgraded" if card.name.endswith("+") else "text") or "",
+                                str(known.get("type", "")).title())
             if (known and str(known.get("cost")).upper() == "X") or re.search(r"\bX\s*times\b", text or ""):
                 card.x_cost = True  # Whirlwind: spends all energy, hits once per energy
             if card.cost is None and card.name in costs:
