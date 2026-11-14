@@ -123,6 +123,17 @@ answers[:] = [{"option": 7}]
 check("an option out of range falls back to the rules' pick", brain.decide_event("X", "", opts_ev, deck, 3, "flexible", 58, 80, 109, 0).source, "rules")
 check("event prompt has the story and options", "A sharp pain" in brain.event_prompt("Brain Leech", "A sharp pain", opts_ev, deck, 3, "flexible", 58, 80, 109) and "2. Rip" in brain.event_prompt("Brain Leech", "A sharp pain", opts_ev, deck, 3, "flexible", 58, 80, 109), True)
 
+from stsbot.draft import Deck as _Deck, DeckCard as _DC
+strike_deck = _Deck.starter()
+strike_deck.cards.append(_DC("Pommel Strike", "Attack", "Deal 9 damage. Draw 1 card.", 1))
+offs = [Offer("Breakthrough", 1, "Attack", "Lose 1 HP. Deal 9 damage to ALL enemies.", 0.3, 0.4),
+        Offer("Hellraiser", 2, "Power", "Whenever you draw a card containing Strike, it is played.", 0.5, 0.4)]
+answers[:] = [{"pick": "Breakthrough", "build": "Self-damage"}]
+check("no switch to a build with no piece in the deck", brain.decide_pick(offs, strike_deck, 7, "Exhaust / infinite", 6, True, 60, 80, 1).build, "flexible")
+answers[:] = [{"pick": "Hellraiser", "build": "Strike"}]
+check("a commitment with no pieces can change to a build the deck has", brain.decide_pick(offs, strike_deck, 7, "Exhaust / infinite", 6, True, 60, 80, 1).build, "Strike")
+check("Strike counts the starter Strikes", brain.build_pieces("Strike", strike_deck) >= 2, True)
+
 from stsbot import context as cx
 check("OCR '+' read as i is put right", cx.proper_name("Body Slami"), "Body Slam+")
 check("a clipped name is completed", cx.proper_name("Forgotten Ritu"), "Forgotten Ritual")
