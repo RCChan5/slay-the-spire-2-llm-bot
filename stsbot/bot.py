@@ -1674,6 +1674,11 @@ class Bot:
         if self.win is None:
             sys.exit("Slay the Spire 2 is not running.")
         self.say(f"found {self.win.title!r} {self.win.width}x{self.win.height}; mode: {'PLAY' if self.play else 'advise'}")
+        if self.use_llm:
+            # Load the model now, in the background, at the size the bot uses: the 35B takes 15 to 30 s to load
+            # and would otherwise hold up the first decision.
+            import threading
+            threading.Thread(target=llm.warm_up, daemon=True).start()
         if self.play:
             user32.SetForegroundWindow(self.win.hwnd)
             time.sleep(0.3)
