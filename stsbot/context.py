@@ -94,6 +94,7 @@ def card_line(name: str) -> str:
     cost = c.get("cost_upgraded" if up else "cost")
     text = c.get("text_upgraded" if up else "text") or ""
     t = tier(name)
+    text = " ".join(text.split())  # one line: a two-line card text read as two prompt lines
     return (f"{name}: cost {cost if cost is not None else 'unplayable'}, {c.get('type', '?')}"
             + (f", tier {t}" if t else "") + f". {text}")
 
