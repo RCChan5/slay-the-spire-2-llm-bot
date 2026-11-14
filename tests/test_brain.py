@@ -153,6 +153,13 @@ check("until a build is committed the prompt uses the overview",
 check("once committed only that build's file", brain.guide_for("Strike", 7, strike_deck).startswith("# Strike") or not cx_overview(), True)
 check("Strike counts the starter Strikes", brain.build_pieces("Strike", strike_deck) >= 2, True)
 
+veg = [("Trudge On", "Gain 78 Gold. Lose 8 HP."), ("Rest", "Heal 24 HP. Fight some enemies.")]
+answers[:] = [{"option": 2, "reason": "rest when HP is low"}, {"option": 1, "reason": "gold"}]
+check("healing at full HP is asked again", brain.decide_event("Dense Vegetation", "", veg, deck, 3, "flexible", 80, 80, 119, 0).option, 0)
+answers[:] = [{"option": 2}]
+check("healing when HP is low is fine", brain.decide_event("Dense Vegetation", "", veg, deck, 3, "flexible", 20, 80, 119, 0).option, 1)
+check("the prompt says HP is full", "HP is FULL" in brain.event_prompt("X", "", veg, deck, 3, "flexible", 80, 80, 1), True)
+
 from stsbot import context as cx
 check("OCR '+' read as i is put right", cx.proper_name("Body Slami"), "Body Slam+")
 check("a clipped name is completed", cx.proper_name("Forgotten Ritu"), "Forgotten Ritual")

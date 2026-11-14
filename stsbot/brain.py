@@ -429,7 +429,7 @@ Reply with JSON only: {"option": <option number>, "reason": "<one short sentence
 def event_prompt(title: str, story: str, options: list[tuple[str, str]], deck, floor: int, build: str,
                  hp: int, max_hp: int, gold: int) -> str:
     lines = [f"Event: {title}", f"Story: {story or '(no text read)'}", "",
-             f"Floor {floor}. HP {hp}/{max_hp}, gold {gold}. Build: {build}.",
+             f"Floor {floor}. HP {hp}/{max_hp} ({hp_note(hp, max_hp)}), gold {gold}. Build: {build}.",
              "Deck: " + ", ".join(sorted(d.name for d in deck.cards)), "Deck summary: " + deck_stats(deck)]
     rules = learned_rules()
     if rules:
@@ -447,16 +447,41 @@ class EventChoice:
     source: str
 
 
+def hp_note(hp: int, max_hp: int) -> str:
+    """HP in plain words, so the model cannot take full HP for low (seen: 'rest when HP is low' at 80/80)."""
+    missing = max(0, max_hp - hp)
+    if missing == 0:
+        return "HP is FULL: healing is worth nothing now"
+    if hp / max(1, max_hp) >= 0.75:
+        return f"HP is high, only {missing} missing: healing is worth little"
+    if hp / max(1, max_hp) >= 0.4:
+        return f"{missing} HP missing"
+    return f"HP is LOW, {missing} missing: healing matters"
+
+
+def heal_only(text: str) -> bool:
+    """An option whose only gain is healing (it may also cost something)."""
+    t = text.lower()
+    gains = re.search(r"\b(gain|obtain|upgrade|remove|transform|relic|card|gold|max-hp|potion)\b", t.replace("max hp", "max-hp"))
+    return bool(re.search(r"\bheal", t)) and not gains
+
+
 def decide_event(title: str, story: str, options: list[tuple[str, str]], deck, floor: int, build: str,
                  hp: int, max_hp: int, gold: int, fallback: int) -> EventChoice:
-    ans = llm.ask(EVENT_SYSTEM, event_prompt(title, story, options, deck, floor, build, hp, max_hp, gold),
-                  kind=f"event: {title}")
-    if isinstance(ans, dict):
+    user = event_prompt(title, story, options, deck, floor, build, hp, max_hp, gold)
+    for attempt in range(2):
+        ans = llm.ask(EVENT_SYSTEM, user, kind=f"event: {title}")
+        if not isinstance(ans, dict):
+            break
         try:
             k = int(ans.get("option"))
         except (TypeError, ValueError):
             k = 0
         if 1 <= k <= len(options):
+            if attempt == 0 and hp >= 0.9 * max_hp and heal_only(f"{options[k - 1][0]}: {options[k - 1][1]}"):
+                user += (f"\n\nYou chose '{options[k - 1][0]}', whose only gain is healing, but HP is {hp}/{max_hp}: "
+                         "almost nothing to heal. Choose again, weighing what the other options give.")
+                continue
             return EventChoice(k - 1, str(ans.get("reason", ""))[:200], "llm")
     return EventChoice(fallback, "rules (the LLM gave no usable answer)", "rules")
 
