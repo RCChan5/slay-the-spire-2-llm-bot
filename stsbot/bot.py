@@ -38,6 +38,7 @@ from . import llm
 from .review import review_last_run
 from .mapfull import team_mark
 from .ding import ding
+from .devshots import ShopCapture
 from . import unstick
 from .treasure import closed_chest, find_relics
 from .brain import decide_deck_select, decide_event, decide_pile_pick, decide_relic
@@ -103,7 +104,7 @@ class Stuck(Exception):
 class Bot:
     def __init__(self, play: bool, max_turns: int | None = None, resume: bool = True, still_secs: float = 5.0,
                  max_runs: int | None = None, draw: bool = True, use_llm: bool = True, stop_at_map: bool = False,
-                 mapping: str = "plan", route_line: bool = True, use_ding: bool = True):
+                 mapping: str = "plan", route_line: bool = True, use_ding: bool = True, capture_shop: bool = False):
         self.play = play
         self.stop_at_map = stop_at_map
         self.use_ding = use_ding  # ding when stuck (user's request, 2026-11-13)
@@ -139,6 +140,7 @@ class Bot:
         self.card_skipped = False  # the card reward on this loot screen was skipped
         self.event_seen: tuple | None = None  # the event page whose story was read again
         self.relics: list[str] = []  # relic names from the relic bar (read on the map)
+        self.shop_capture = ShopCapture(ROOT / "shots" / "shop") if capture_shop else None
         self.relic_slots = -1  # how many relic icons were there when last read
         self.map_tries = 0
         self.synced_floor = -1
@@ -240,6 +242,9 @@ class Bot:
         clock is left out). Any change ends the episode."""
         sig = (kind, tuple(sorted(l.text for l in lines if l.center[1] / H > 0.07)))
         now = time.time()
+        if getattr(self, "shop_capture", None) is not None and self.shop_capture.running:
+            self.same_sig, self.same_since = sig, now  # waiting in the shop on purpose: not stuck
+            return
         if sig != self.same_sig:
             self.same_sig, self.same_since, self.dinged = sig, now, False
         elif now - self.same_since > STUCK_SECS:
@@ -1848,6 +1853,21 @@ class Bot:
                     self.idle_since = time.time()
             time.sleep(0.5)
             return False
+        in_shop = self.last_room == "merchant" or (
+            0 < self.state.route_pos <= len(self.state.route)
+            and self.state.route[self.state.route_pos - 1]["kind"] == "merchant")
+        if self.play and in_shop and kind != "map" and self.shop_capture is not None:
+            if self.shop_capture.start(self.frame):
+                self.say("shop: saving screenshots to shots/shop/ while you browse (open the wares, the removal, "
+                         "hover items); leave the shop when done and the bot carries on")
+                ding()
+            time.sleep(1.0)
+            return False
+        if kind == "map" and self.shop_capture is not None and self.shop_capture.running:
+            n = self.shop_capture.stop()
+            self.say(f"shop: {n} screenshot(s) saved in shots/shop/")
+            self.shop_capture = None  # only the next shop is captured
+            self.last_room = ""
         if kind == "proceed" and self.play:
             btn = next((l for l in lines if l.text.strip().lower() == "proceed"), None)
             if btn is not None:
@@ -1909,10 +1929,13 @@ def main(argv=None):
                     help="plan (whole map, guide, LLM), random, teammates (multiplayer votes), off (room by room)")
     ap.add_argument("--no-route-line", action="store_true", help="do not draw the planned route in red")
     ap.add_argument("--no-ding", action="store_true", help="no ding when the bot gets stuck")
+    ap.add_argument("--capture-shop", action="store_true",
+                    help="at the next shop, wait and save screenshots while you browse it (for building the shop step)")
     args = ap.parse_args(argv)
     lock = single_instance()
     if lock is None:
         sys.exit("Another stsbot is already running. Stop it first: python -m tools.stop")
     Bot(play=args.play, max_turns=args.turns, resume=not args.no_resume, still_secs=args.still,
         max_runs=args.runs, draw=not args.no_draw, use_llm=not args.no_llm, stop_at_map=args.stop_at_map,
-        mapping=args.mapping, route_line=not args.no_route_line, use_ding=not args.no_ding).run()
+        mapping=args.mapping, route_line=not args.no_route_line, use_ding=not args.no_ding,
+        capture_shop=args.capture_shop).run()
