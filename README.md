@@ -49,7 +49,8 @@ published here). Without it the bot still plays with its built-in rules. Files i
 | `sts2_card_tiers.json` | `{"by_id": {"<card id>": "S" \| "A" \| ... \| "F"}}` |
 | `sts2_monsters.json` | `{"monsters": [{"name", "type", "hp", "moves": [...], "powers": [...]}]}` |
 | `sts2_relics.json` | `{"relics": [{"name", "text"}]}` |
-| `ironclad_play_guide.md` | Markdown with `## Build types at a glance`, `## Build 1:` to `## Build 4:`, `## Rules for the bot` |
+| `builds/<build>.md` | One guide per build: `exhaust.md`, `self_damage.md`, `strength.md`, `barricade.md`, `strike.md`, plus `overview.md` (sections `## Build types at a glance` and `## Rules for the bot`). Only the committed build's file goes into a prompt, so keep each to 1 to 2 pages: what it is, key cards, support cards, what to skip, fitting relics, how to play a turn, when to commit. |
+| `ironclad_play_guide.md` (fallback) | used when `builds/` is missing: when `builds/` is missing) | Markdown with `## Build types at a glance`, `## Build 1:` to `## Build 4:`, `## Rules for the bot` |
 | `map_pathing_guide.md` | Markdown with numbered sections: `## 1.` core idea, `## 3.` fight types, `## 4.`/`## 7.`/`## 8.` Acts 1 to 3, `## 5.` shops, `## 6.` pivots, `## 11.` decision rules |
 
 The bot writes `what_i_learned.md` and `learned_rules.md` there itself after each run.

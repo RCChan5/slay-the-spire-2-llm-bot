@@ -152,14 +152,38 @@ BUILD_SECTIONS = {
 }
 
 
+# One guide file per build in context/builds/ (user's choice, 2026-11-13): only the committed build's file goes
+# into a prompt. overview.md holds the general rules. The single ironclad_play_guide.md is the fallback.
+BUILDS_DIR = CONTEXT / "builds"
+BUILD_FILES = {"Exhaust / infinite": "exhaust", "Self-damage": "self_damage", "Strength": "strength",
+               "Barricade": "barricade", "Strike": "strike"}
+
+
+def _builds_file(name: str) -> str:
+    p = BUILDS_DIR / f"{name}.md"
+    return p.read_text(encoding="utf-8") if p.exists() else ""
+
+
+def _section_of(text: str, title_start: str) -> str:
+    for part in re.split(r"(?m)^## ", text):
+        if part.lower().startswith(title_start.lower()):
+            return "## " + part.strip()
+    return ""
+
+
 def bot_rules() -> str:
-    return guide_section("Rules for the bot")
+    return _section_of(_builds_file("overview"), "Rules for the bot") or guide_section("Rules for the bot")
 
 
 def build_overview() -> str:
-    return guide_section("Build types at a glance")
+    return (_section_of(_builds_file("overview"), "Build types at a glance")
+            or guide_section("Build types at a glance"))
 
 
 def build_guide(build: str) -> str:
+    """The build's own guide: context/builds/<build>.md, else its section of the single guide."""
+    text = _builds_file(BUILD_FILES.get(build, ""))
+    if text:
+        return text.strip()
     key = BUILD_SECTIONS.get(build)
     return guide_section(key) if key else ""

@@ -256,7 +256,7 @@ def deck_stats(deck) -> str:
 def pick_prompt(offers, deck, floor: int, build: str, committed_at: int | None, can_skip: bool, hp: int, max_hp: int,
                 relics: list[str] = ()) -> str:
     guide = "\n\n".join(x for x in (cx.build_overview(), cx.bot_rules()) if x)
-    if build in cx.BUILD_SECTIONS:
+    if cx.build_guide(build):
         guide += "\n\n" + cx.build_guide(build)
     names = ", ".join(sorted(d.name for d in deck.cards))
     rules = learned_rules()
@@ -416,7 +416,7 @@ Reply with JSON only: {"pick": "<exact relic name>", "build": "<Exhaust / infini
 def relic_prompt(relics: list[tuple[str, str]], deck, floor: int, build: str, committed_at: int | None,
                  hp: int, max_hp: int, owned: list[str] = ()) -> str:
     guide = "\n\n".join(x for x in (cx.build_overview(), cx.bot_rules()) if x)
-    if build in cx.BUILD_SECTIONS:
+    if cx.build_guide(build):
         guide += "\n\n" + cx.build_guide(build)
     rules = learned_rules()
     if rules:
