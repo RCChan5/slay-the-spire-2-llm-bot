@@ -1677,7 +1677,10 @@ class Bot:
         if self.play:
             user32.SetForegroundWindow(self.win.hwnd)
             time.sleep(0.3)
-            self.move(*REST)
+            try:
+                self.move(*REST)
+            except (UserTookOver, inputs.NotInFront) as e:  # started while another window was in front
+                self.wait_until_free(str(e))
         self.last_summary = None
         self.idle_since = time.time()
         try:
