@@ -29,6 +29,7 @@
   header h1 { font-size: 18px; margin: 0; }
   .pill { padding: 3px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; color: #fff; background: var(--off); }
   .pill.on { background: var(--ok); }
+  .pill.wait { background: var(--warn); }
   main { display: grid; gap: 16px; padding: 16px 20px; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); max-width: 1300px; }
   section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
   section h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 10px; }
@@ -170,8 +171,12 @@ async function api(path, body) {
 async function refresh() {
   try {
     const s = await api("/api/status");
-    $("state").textContent = s.running ? "Running" : "Stopped";
-    $("state").className = "pill" + (s.running ? " on" : "");
+    const st = (s.state && s.state.state) || (s.running ? "playing" : "stopped");
+    const label = {playing: "Playing", advising: "Advising", paused: "Paused", stopped: "Stopped"}[st] || st;
+    $("state").textContent = label + (st === "paused" && s.state.why ? ": " + s.state.why.replace(/[<>&]/g, "") : "")
+                             + (s.state && s.state.since && st !== "stopped" ? ` (since ${s.state.since})` : "");
+    $("state").className = "pill" + (st === "playing" || st === "advising" ? " on" : st === "paused" ? " wait" : "");
+    document.title = label + " - StsBot";
     $("hp").textContent = s.max_hp ? `${s.hp}/${s.max_hp}` : "–";
     $("floor").textContent = s.floor || "–";
     $("asc").textContent = "A" + (s.ascension ?? 0);

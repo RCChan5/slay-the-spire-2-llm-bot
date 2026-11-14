@@ -82,6 +82,19 @@ TEXT_STATUSES = {"Strength", "Weak", "Frail", "Dexterity", "Vigor", "?"}
 KIND_WORDS = {"attack": "Attack", "skill": "Skill", "power": "Power", "curse": "Curse", "status": "Status"}
 
 
+STATE_FILE = ROOT / "data" / "bot_state.json"
+
+
+def set_state(state: str, why: str = "") -> None:
+    """What the bot is doing right now, for the dashboard's status badge: playing, paused (and why), stopped."""
+    try:
+        STATE_FILE.parent.mkdir(exist_ok=True)
+        STATE_FILE.write_text(json.dumps({"state": state, "why": why, "since": time.strftime("%H:%M:%S")}),
+                              encoding="utf-8")
+    except OSError:
+        pass
+
+
 def looks_like_event(lines, W, H) -> bool:
     """An event screen has its title top right and no health bars. (A card tooltip in a fight once looked
     like event options: "Unplayable. At the end of your turn ...".)"""
@@ -260,6 +273,7 @@ class Bot:
         self.say(f"paused: {why}. Resumes when the game is in front and the mouse is still for "
                  f"{self.still_secs:.0f} s (Ctrl+C to quit)")
         self.log(kind="pause", reason=why)
+        set_state("paused", why)
         last, still_since = self.pointer(), time.time()
         while True:
             time.sleep(0.25)
@@ -274,6 +288,7 @@ class Bot:
         self.intent_cache.clear()
         self.say("resumed")
         self.log(kind="resume")
+        set_state("playing")
         self.same_since, self.dinged = time.time(), False
 
     def remember_pointer(self):
@@ -1680,6 +1695,7 @@ class Bot:
         if self.win is None:
             sys.exit("Slay the Spire 2 is not running.")
         self.say(f"found {self.win.title!r} {self.win.width}x{self.win.height}; mode: {'PLAY' if self.play else 'advise'}")
+        set_state("playing" if self.play else "advising")
         if self.use_llm:
             # Load the model now, in the background, at the size the bot uses: the 35B takes 15 to 30 s to load
             # and would otherwise hold up the first decision.
@@ -1711,10 +1727,12 @@ class Bot:
                     self.wait_until_free(str(e))
                     self.idle_since = time.time()
         except (Stuck, UserTookOver, inputs.NotInFront) as e:
+            set_state("stopped", str(e))
             self.say(f"stopped: {e}")
             self.stuck_ding(f"stopped: {e}")
             self.log_unstuck_result("the bot stopped")
         except KeyboardInterrupt:
+            set_state("stopped", "Ctrl+C")
             self.say("stopped (Ctrl+C)")
 
     def step(self) -> bool:

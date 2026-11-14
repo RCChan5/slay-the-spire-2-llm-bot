@@ -78,6 +78,16 @@ def bot_running() -> bool:
         return False
 
 
+def bot_state(running: bool) -> dict:
+    """playing / paused (with why) / stopped, from the bot's own state file (stopped when no bot runs)."""
+    if not running:
+        return {"state": "stopped", "why": "", "since": ""}
+    try:
+        return json.loads((DATA / "bot_state.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"state": "playing", "why": "", "since": ""}
+
+
 def stop_bot():
     _ps("Get-CimInstance Win32_Process -Filter \"Name = 'python.exe'\" | "
         "Where-Object { $_.CommandLine -like '*-m stsbot --play*' } | "
@@ -184,7 +194,8 @@ def status():
 
     r = Run.load()
     return {
-        "running": bot_running(),
+        "running": (running := bot_running()),
+        "state": bot_state(running),
         "busy": _state["busy"],
         "message": _state["message"],
         "hp": r.hp, "max_hp": r.max_hp, "floor": r.floor, "ascension": r.ascension, "gold": r.gold,
