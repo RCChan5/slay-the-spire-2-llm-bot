@@ -101,7 +101,9 @@ def ask(system: str, user: str, model: str | None = None, kind: str = "", option
 
 MODELS = {  # the dashboard's choices (benchmarked 2026-11-13 on the bot's own decisions, tools/llmbench.py)
     "qwen3-vl:8b-instruct": "Fast: Qwen3-VL 8B (0.5 s a decision; right 6 of 15 in the benchmark)",
-    "qwen3.6:35b-a3b-q4_K_M": "Smart: Qwen3.6 35B-A3B (2.4 s a decision; right 11 of 15; part runs from system RAM)",
+    "qwen3:14b": "Balanced: Qwen3 14B (0.7 s a decision; right 9 of 15, every fight decision right; fits on the GPU)",
+    "qwen3.6:35b-a3b-q4_K_M": "Smart but slow while playing: Qwen3.6 35B-A3B (right 11 of 15; 10 to 20 s a decision "
+                              "with the game running, part runs from system RAM)",
 }
 
 
