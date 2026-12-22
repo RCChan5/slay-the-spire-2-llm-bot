@@ -86,6 +86,7 @@ STATUS_CAP = {"Vulnerable": 12, "Weak": 12, "Frail": 12, "Slippery": 15, "No Dra
 RELIC_X0, RELIC_DX, RELIC_Y, RELIC_MAX = 0.0235, 0.0352, 0.107, 20  # the relic bar (measured at 2560x1440)
 UNSTICK_TRIES = 6  # LLM attempts per stuck spell (choosing two cards and confirming takes three)
 STUCK_SECS = 90.0  # the same screen this long while playing: ding, and ask the LLM what to press
+REWARD_KINDS = ("loot", "card_choice", "campfire", "upgrade_select", "remove_select")  # a step here acts at once
 UNKNOWN_SECS = 12.0  # the same for a screen the bot has no step for: nothing else will move it on
 TEAM_WAIT = 15.0  # seconds to wait for a teammate's vote on the map
 TEAM_MIN = 120  # changed colourful pixels around a room that count as a vote mark
@@ -344,7 +345,8 @@ class Bot:
         unstick.log({**record, "worked": worked, "after": after[0]}, img)
         self.say("  the screen changed: carrying on" if worked else "  nothing changed")
         if worked:
-            self.same_since, self.dinged, self.map_tries = time.time(), False, 0
+            self.same_since = self.idle_since = time.time()
+            self.dinged, self.map_tries = False, 0
             self.unstick_tries, self.unstick_tried = 0, []
         return worked
 
@@ -370,6 +372,18 @@ class Bot:
             return
         if kind == "paused":
             self.same_sig, self.same_since = sig, now  # the user paused the game
+            return
+        # Small text is read a little differently each time, which looked like a change on a screen where every
+        # step found nothing to do (7.5 minutes, run 7). There the time since the last step that worked counts.
+        self.idle_since = getattr(self, "idle_since", now) + thought
+        if kind in REWARD_KINDS and now - self.idle_since > STUCK_SECS:
+            why = f"nothing worked on the {kind} screen for {now - self.idle_since:.0f} s"
+            self.stuck_ding(why)
+            if not self.try_unstick(why) and self.unstick_tries >= UNSTICK_TRIES:
+                self.idle_since = now  # another full wait before the next round of tries
+                self.unstick_tries, self.unstick_tried = 0, []
+            self.busy_seen = llm.busy
+            self.same_sig, self.same_since = sig, now
             return
         if sig != self.same_sig:
             self.same_sig, self.same_since, self.dinged = sig, now, False

@@ -116,11 +116,13 @@ def screen_kind(lines: list[Line], W: int, H: int) -> str:
         return "treasure_open"
     if re.search(r"what\s*shall", texts):  # "What shall I do?" (OCR sometimes drops the I)
         return "campfire"
-    if "card to upgrade" in texts:
+    # The lists say it at the very bottom; higher up it is an event's option ("Choose a card to Transform.", Symbiote).
+    bottom = " | ".join(l.text for l, fx, fy in _frac(lines, W, H) if fy > 0.85).lower()
+    if "card to upgrade" in bottom:
         return "upgrade_select"
-    if "card to remove" in texts:  # before "choose a card": this one takes a card away
+    if "card to remove" in bottom:  # this one takes a card away
         return "remove_select"
-    if "choose a card" in texts:
+    if re.search(r"choose a card(?!\s*to\b)", texts):
         return "card_choice"
     if "loot!" in texts or texts.startswith("loot") or " | loot" in texts:
         return "loot"
