@@ -157,7 +157,7 @@ def visit(game, choose=None, **state):
     b.ware_tooltip = lambda w: TIPS.get((w.kind, w.slot), ("", ""))
     botmod.inputs = type("I", (), {"click": game.click, "move": lambda *a: None, "wheel": lambda *a: None})
     if choose:
-        botmod.decide_shop = lambda shop, run: botmod_choice(choose(shop, run))
+        botmod.decide_shop = lambda shop, run, notes=(): botmod_choice(choose(shop, run))
     for _ in range(20):
         lines = game.lines()
         kind = "shop" if sr.wares_open(lines, W, H) else screen_kind(lines, W, H)

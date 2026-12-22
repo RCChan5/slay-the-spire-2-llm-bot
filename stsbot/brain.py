@@ -118,6 +118,19 @@ def lock_build(build: str, committed_at, new_build: str, deck) -> str:
 COMMIT_BY_FLOOR = 6
 
 
+# The rules (system text), the question, the thinking and the answer share the model's 8192 tokens. A question longer
+# than this many characters goes without notes: losing the start of the question would be worse. (The longest seen
+# on the Mac had 10900.)
+NOTES_ROOM = 14500
+
+
+def with_notes(lines: list[str], at: int, notes) -> list[str]:
+    """The question's lines with the run's notes (notes.py) put in before line `at`, if there is room."""
+    if not notes or sum(len(l) + 1 for l in lines) + sum(len(n) + 1 for n in notes) > NOTES_ROOM:
+        return lines
+    return lines[:at] + list(notes) + lines[at:]
+
+
 # ---------- fights
 FIGHT_SYSTEM = """You are playing Slay the Spire 2 as the Ironclad. Decide the order to play the cards in hand this turn.
 
@@ -247,7 +260,7 @@ def shown_now(card) -> str:
 
 
 def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[str], new_cards: list[str] = (),
-                 build_plan: str = "", potion_info: list[str] = ()) -> str:
+                 build_plan: str = "", potion_info: list[str] = (), notes: list[str] = ()) -> str:
     incoming = sum(e.incoming for e in c.enemies if e.hp > 0)
     lines = [f"Turn {c.turn}. HP {c.hp}/{c.max_hp}, block {c.block}, energy {c.energy}/{c.max_energy}."
              + (f" Your statuses: {', '.join(f'{k} {v}' for k, v in c.statuses.items())}." if c.statuses else ""),
@@ -282,6 +295,7 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
     rules = learned_rules()
     if rules:
         lines += ["", "Rules learned from past runs (follow them):"] + [f"- {r}" for r in rules]
+    at = len(lines)
     for p in options if incoming else []:
         d = describe(c, p)
         m = re.search(r"kill (\d+), take (\d+) of", d)
@@ -292,7 +306,7 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
     lines += ["", "Simulator's best orders:"]
     for k, p in enumerate(options[:4], 1):
         lines.append(f"{k}. {describe(c, p)}")
-    return "\n".join(lines)
+    return "\n".join(with_notes(lines, at, notes))
 
 
 @dataclass
@@ -351,12 +365,12 @@ def _wasted_block(c: Combat, e) -> bool:
 
 def decide_fight(c: Combat, options: list[Plan], names: list[str], relics: list[str], fallback: Plan,
                  new_cards: list[str] = (), build_plan: str = "", potions=(), reason: str = "", slots: int = 3,
-                 held: int = 0, nudge: bool = False) -> FightChoice:
+                 held: int = 0, nudge: bool = False, notes=()) -> FightChoice:
     """potions: the ones that may be used now, with the reason (potions.spend_reason); nudge: ask once more if
     the plan uses none of them."""
     info = potion_lines(c, potions, reason, slots, held or len(potions)) if potions else []
     system = FIGHT_SYSTEM + (POTION_RULES if potions else "")
-    user = fight_prompt(c, options, names, relics, new_cards, build_plan, info)
+    user = fight_prompt(c, options, names, relics, new_cards, build_plan, info, notes)
     kept: FightChoice | None = None  # a legal answer without a potion, while asking about potions once more
     attempts = 2
     attempt = 0
@@ -452,7 +466,7 @@ def deck_stats(deck) -> str:
 
 
 def pick_prompt(offers, deck, floor: int, build: str, committed_at: int | None, can_skip: bool, hp: int, max_hp: int,
-                relics: list[str] = ()) -> str:
+                relics: list[str] = (), notes: list[str] = ()) -> str:
     guide = guide_for(build, committed_at, deck)
     names = ", ".join(sorted(d.name for d in deck.cards))
     rules = learned_rules()
@@ -468,6 +482,7 @@ def pick_prompt(offers, deck, floor: int, build: str, committed_at: int | None, 
              + ", ".join(f"{b} {build_pieces(b, deck)}/{good_pieces(b, deck)}" for b in builds()[:-1])]
     if relics:
         lines.append("Relics: " + "; ".join(cx.relic_line(r) or r for r in relics))
+    at = len(lines)
     lines += ["", "Offered cards:"]
     for o in offers:
         lines.append(f"- {cx.card_line(o.name)}")
@@ -475,7 +490,7 @@ def pick_prompt(offers, deck, floor: int, build: str, committed_at: int | None, 
         lines.append("\nThis offer cannot be skipped: you must pick one card.")
     elif floor >= COMMIT_BY_FLOOR and build == "flexible":
         lines.append(f"\nIt is floor {floor}: commit to a build now.")
-    return "\n".join(lines)
+    return "\n".join(with_notes(lines, at, notes))
 
 
 @dataclass
@@ -487,8 +502,10 @@ class PickChoice:
 
 
 def decide_pick(offers, deck, floor: int, build: str, committed_at: int | None, can_skip: bool, hp: int,
-                max_hp: int, fallback_pick: int | None, relics: list[str] = ()) -> PickChoice:
-    ans = llm.ask(PICK_SYSTEM, pick_prompt(offers, deck, floor, build, committed_at, can_skip, hp, max_hp, relics),
+                max_hp: int, fallback_pick: int | None, relics: list[str] = (),
+                notes: list[str] = ()) -> PickChoice:
+    ans = llm.ask(PICK_SYSTEM, pick_prompt(offers, deck, floor, build, committed_at, can_skip, hp, max_hp, relics,
+                                             notes),
                   kind=f"card pick, floor {floor}")
     if isinstance(ans, dict):
         new_build = str(ans.get("build", build))
@@ -518,13 +535,15 @@ Reply with JSON only: {"pick": "<exact card name>", "reason": "<one short senten
 
 
 def decide_pile_pick(prompt: str, cards: list[str], c: Combat, names: list[str], fallback: int,
-                     texts: dict[str, str] | None = None) -> tuple[int, str, str]:
+                     texts: dict[str, str] | None = None, notes: list[str] = ()) -> tuple[int, str, str]:
     """texts: what the screen says of cards that are not in the card list."""
     incoming = sum(e.incoming for e in c.enemies if e.hp > 0)
     lines = [f"Prompt: {prompt}", f"HP {c.hp}/{c.max_hp}, incoming damage this enemy turn: {incoming}.", "",
-             "Enemies:"] + _enemy_lines(c, names) + ["", "Cards to choose from:"]
+             "Enemies:"] + _enemy_lines(c, names)
+    at = len(lines)
+    lines += ["", "Cards to choose from:"]
     lines += [f"- {cx.card_line(n)}" if cx.card(n) or n not in (texts or {}) else f"- {n}: {texts[n]}" for n in cards]
-    ans = llm.ask(PILE_SYSTEM, "\n".join(lines), kind="pile pick")
+    ans = llm.ask(PILE_SYSTEM, "\n".join(with_notes(lines, at, notes)), kind="pile pick")
     if isinstance(ans, dict):
         m = difflib.get_close_matches(str(ans.get("pick", "")).strip(), cards, n=1, cutoff=0.5)
         if m:
@@ -541,12 +560,12 @@ is gone for good, so keep the belt if they are about equal.
 Reply with JSON only: {"throw_out": "<exact name of the held potion>" or "none", "reason": "<one short sentence>"}."""
 
 
-def decide_swap(new, held: list, hp: int, max_hp: int, floor: int, build: str, fallback: int | None
-                ) -> tuple[int | None, str, str]:
+def decide_swap(new, held: list, hp: int, max_hp: int, floor: int, build: str, fallback: int | None,
+                notes: list[str] = ()) -> tuple[int | None, str, str]:
     """Which held potion (index) to throw out for the new one; None: leave the new one."""
     lines = [f"Floor {floor}. HP {hp}/{max_hp}. Build: {build}.", "", f"New potion: {new.name}: {new.text}", "", "Held:"]
     lines += [f"- {p.name}: {p.text or '(text not read)'}" for p in held]
-    ans = llm.ask(SWAP_SYSTEM, "\n".join(lines), kind="potion swap")
+    ans = llm.ask(SWAP_SYSTEM, "\n".join(with_notes(lines, 1, notes)), kind="potion swap")
     if isinstance(ans, dict) and ans.get("throw_out"):
         reason = str(ans.get("reason", ""))[:200]
         if str(ans["throw_out"]).strip().lower() == "none":
@@ -566,11 +585,14 @@ the best card for the build. Never pick a curse for a buff.
 Reply with JSON only: {"pick": "<exact card name>", "reason": "<one short sentence>"}."""
 
 
-def decide_deck_select(prompt: str, effect: str, cards: list[str], deck, build: str, fallback: int) -> tuple[int, str, str]:
+def decide_deck_select(prompt: str, effect: str, cards: list[str], deck, build: str, fallback: int,
+                       notes: list[str] = ()) -> tuple[int, str, str]:
     lines = [f"Prompt: {prompt}", f"What it does: {effect or '(not shown)'}", f"Build: {build}.",
-             "Deck summary: " + deck_stats(deck), "", "Cards to choose from:"]
+             "Deck summary: " + deck_stats(deck)]
+    at = len(lines)
+    lines += ["", "Cards to choose from:"]
     lines += [f"- {cx.card_line(n)}" for n in dict.fromkeys(cards)]
-    ans = llm.ask(DECK_SELECT_SYSTEM, "\n".join(lines), kind="deck select")
+    ans = llm.ask(DECK_SELECT_SYSTEM, "\n".join(with_notes(lines, at, notes)), kind="deck select")
     if isinstance(ans, dict):
         m = difflib.get_close_matches(str(ans.get("pick", "")).strip(), cards, n=1, cutoff=0.5)
         if m:
@@ -590,17 +612,18 @@ Reply with JSON only: {"option": <option number>, "reason": "<one short sentence
 
 
 def event_prompt(title: str, story: str, options: list[tuple[str, str]], deck, floor: int, build: str,
-                 hp: int, max_hp: int, gold: int) -> str:
+                 hp: int, max_hp: int, gold: int, notes: list[str] = ()) -> str:
     lines = [f"Event: {title}", f"Story: {story or '(no text read)'}", "",
              f"Floor {floor}. HP {hp}/{max_hp} ({hp_note(hp, max_hp)}), gold {gold}. Build: {build}.",
              "Deck: " + ", ".join(sorted(d.name for d in deck.cards)), "Deck summary: " + deck_stats(deck)]
     rules = learned_rules()
     if rules:
         lines += ["", "Rules learned from past runs:"] + [f"- {r}" for r in rules]
+    at = len(lines)
     lines += ["", "Options:"]
     for k, (t, txt) in enumerate(options, 1):
         lines.append(f"{k}. {t}: {txt}")
-    return "\n".join(lines)
+    return "\n".join(with_notes(lines, at, notes))
 
 
 @dataclass
@@ -630,8 +653,8 @@ def heal_only(text: str) -> bool:
 
 
 def decide_event(title: str, story: str, options: list[tuple[str, str]], deck, floor: int, build: str,
-                 hp: int, max_hp: int, gold: int, fallback: int) -> EventChoice:
-    user = event_prompt(title, story, options, deck, floor, build, hp, max_hp, gold)
+                 hp: int, max_hp: int, gold: int, fallback: int, notes: list[str] = ()) -> EventChoice:
+    user = event_prompt(title, story, options, deck, floor, build, hp, max_hp, gold, notes)
     for attempt in range(2):
         ans = llm.ask(EVENT_SYSTEM, user, kind=f"event: {title}")
         if not isinstance(ans, dict):
@@ -662,22 +685,23 @@ Reply with JSON only: {"pick": "<exact relic name>", "build": "<one of the build
 
 
 def relic_prompt(relics: list[tuple[str, str]], deck, floor: int, build: str, committed_at: int | None,
-                 hp: int, max_hp: int, owned: list[str] = (), place: str = "chest") -> str:
+                 hp: int, max_hp: int, owned: list[str] = (), place: str = "chest", notes: list[str] = ()) -> str:
     guide = guide_for(build, committed_at, deck)
     rules = learned_rules()
     if rules:
         guide += "\n\nRules learned from past runs (follow them):\n" + "\n".join(f"- {r}" for r in rules)
     lines = [guide, "", f"Floor {floor}. HP {hp}/{max_hp}.",
              f"Current build: {build}" + (f" (committed on floor {committed_at}; it stays)" if committed_at else ""),
-             "Deck: " + ", ".join(sorted(d.name for d in deck.cards)), "Deck summary: " + deck_stats(deck), "",
-             *(["Relics already owned: " + ", ".join(owned), ""] if owned else []),
-             f"Relics in the {place}:"]
+             "Deck: " + ", ".join(sorted(d.name for d in deck.cards)), "Deck summary: " + deck_stats(deck),
+             *(["", "Relics already owned: " + ", ".join(owned)] if owned else [])]
+    at = len(lines)
+    lines += ["", f"Relics in the {place}:"]
     for name, text in relics:
         known = cx.relic_line(name)
         lines.append(f"- {known or name + ': ' + text}")
     if len(relics) == 1:
         lines.append("\nThere is only this relic: take it, and say which build it points to.")
-    return "\n".join(lines)
+    return "\n".join(with_notes(lines, at, notes))
 
 
 @dataclass
@@ -689,10 +713,11 @@ class RelicChoice:
 
 
 def decide_relic(relics: list[tuple[str, str]], deck, floor: int, build: str, committed_at: int | None,
-                 hp: int, max_hp: int, owned: list[str] = (), place: str = "chest") -> RelicChoice:
+                 hp: int, max_hp: int, owned: list[str] = (), place: str = "chest",
+                 notes: list[str] = ()) -> RelicChoice:
     """place: "chest" (treasure room) or "shop"."""
     system = RELIC_SYSTEM if place == "chest" else RELIC_SYSTEM.replace("a treasure chest", f"a {place}")
-    ans = llm.ask(system, relic_prompt(relics, deck, floor, build, committed_at, hp, max_hp, owned, place),
+    ans = llm.ask(system, relic_prompt(relics, deck, floor, build, committed_at, hp, max_hp, owned, place, notes),
                   kind=f"relic, floor {floor}")
     if isinstance(ans, dict):
         new_build = str(ans.get("build", build))
@@ -721,7 +746,8 @@ List the purchases best first. Write "Card removal" to pay for removing a card (
 Reply with JSON only: {"buy": ["<exact name from the shop>", ...], "reason": "<one short sentence>"}. An empty list means buy nothing."""
 
 
-def shop_prompt(shop: sh.Shop, run: sh.ShopRun, rules: sh.ShopPlan, relic: str | None = None) -> str:
+def shop_prompt(shop: sh.Shop, run: sh.ShopRun, rules: sh.ShopPlan, relic: str | None = None,
+                notes: list[str] = ()) -> str:
     deck = run.deck
     guide = guide_for(run.build, run.committed_at, deck)
     shops = cx.map_guide_section("5.")  # the user's pathing guide on shops and gold
@@ -738,6 +764,7 @@ def shop_prompt(shop: sh.Shop, run: sh.ShopRun, rules: sh.ShopPlan, relic: str |
              + (f"you may buy at most {room}." if room else "buy none.")]
     if run.relics:
         lines.append("Relics owned: " + "; ".join(cx.relic_line(r) or r for r in run.relics))
+    at = len(lines)
     lines += ["", "For sale:"]
     for b in sh.wares(shop, run):
         if b.kind == "card":
@@ -753,7 +780,7 @@ def shop_prompt(shop: sh.Shop, run: sh.ShopRun, rules: sh.ShopPlan, relic: str |
     if relic:
         lines.append(f"\nOf the relics you can afford, {relic} fits this deck best.")
     lines.append("\nThe built-in rules would buy: " + (", ".join(b.name for b in rules.buys) or "nothing") + ".")
-    return "\n".join(lines)
+    return "\n".join(with_notes(lines, at, notes))
 
 
 @dataclass
@@ -785,7 +812,7 @@ def _match_buys(asked: list, shop: sh.Shop, run: sh.ShopRun) -> tuple[list[sh.Pu
     return buys, wrong
 
 
-def decide_shop(shop: sh.Shop, run: sh.ShopRun) -> ShopChoice:
+def decide_shop(shop: sh.Shop, run: sh.ShopRun, notes: list[str] = ()) -> ShopChoice:
     """What to buy, best first. The LLM decides; the rules (shop.plan) are the fallback. With two or more
     affordable relics decide_relic says which one fits; its build answer is not used here (a relic that is
     only looked at must not decide the build)."""
@@ -793,7 +820,7 @@ def decide_shop(shop: sh.Shop, run: sh.ShopRun) -> ShopChoice:
     can_pay = [(r.name, r.text) for r in shop.relics if r.price <= run.gold and r.name not in run.relics]
     if len(can_pay) > 1:
         rc = decide_relic(can_pay, run.deck, run.floor, run.build, run.committed_at, run.hp, run.max_hp, run.relics,
-                          place="shop")
+                          place="shop", notes=notes)
         relic = can_pay[rc.pick][0] if rc.source == "llm" else None
         if llm.last["error"].startswith("no answer"):  # Ollama is down or stuck: do not wait for it twice
             rules = sh.plan(shop, run)
@@ -801,7 +828,7 @@ def decide_shop(shop: sh.Shop, run: sh.ShopRun) -> ShopChoice:
     rules = sh.plan(shop, run, relic)
     if not any(b.price <= run.gold and (b.kind != "potion" or run.potion_room) for b in sh.wares(shop, run)):
         return ShopChoice([], "nothing here can be bought", "rules")
-    user = shop_prompt(shop, run, rules, relic)
+    user = shop_prompt(shop, run, rules, relic, notes)
     for attempt in range(2):
         ans = llm.ask(SHOP_SYSTEM, user, kind=f"shop, floor {run.floor}")
         asked = ans.get("buy") if isinstance(ans, dict) else None
