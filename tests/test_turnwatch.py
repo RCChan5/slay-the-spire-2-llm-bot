@@ -2,7 +2,7 @@
 
 import random
 
-from stsbot import lookahead as la
+from stsbot import context as cx, lookahead as la
 from stsbot.brain import fight_prompt
 from stsbot.cards import effects_for
 from stsbot.planner import plan_turn
@@ -148,6 +148,22 @@ check("played on: 10 + 5", (f.block, f.double_in), (15, 3))
 for _ in range(3):
     f.end_turn()
 check("awake again three turns later", f.double_in, 0)
+
+# ---------- relics and their fakes
+real_data = cx._data
+TABLE = {"anchor": {"name": "Anchor", "text": "Start each combat with 10 Block."},
+         "anchor?": {"name": "Anchor???", "text": "Start each combat with 4 Block."},
+         "vajra": {"name": "Vajra", "text": "Start each combat with 1 Strength."},
+         "merchantsrug?": {"name": "The Merchant's Rug???", "text": "Poor imitation. Does nothing."}}
+cx._data = lambda: ({}, {}, {}, TABLE, "")
+check("the real one, by name", cx.relic("Anchor")["name"], "Anchor")
+check("the fake one, by name", cx.relic("Anchor???")["name"], "Anchor???")
+check("run 5: the real one's description", cx.relic_in("Anchor Start each combat with 10 Block.")["name"], "Anchor")
+check("the ??? was not read", cx.relic_in("Anchor Start each combat with 4 Block.")["name"], "Anchor???")
+check("no twin", cx.relic_in("Vajra Start each combat with 1 Strength.")["name"], "Vajra")
+check("not in the list", cx.relic_in("Odd Thing Does something new."), None)
+check("its line for the LLM", cx.relic_line("Anchor"), "Anchor: Start each combat with 10 Block.")
+cx._data = real_data
 
 print(f"{passed} passed, {failed} failed")
 raise SystemExit(1 if failed else 0)

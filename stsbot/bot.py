@@ -1871,11 +1871,14 @@ class Bot:
         names = []
         for x in filled:
             text = self.tooltip(x, RELIC_Y, (x - 0.01, x + 0.3, RELIC_Y + 0.015, RELIC_Y + 0.22))
-            words = text.split()
-            name = next((" ".join(words[:k]) for k in (3, 2, 1) if len(words) >= k and cx.relic(" ".join(words[:k]))),
-                        None)
-            if name:
-                names.append(cx.relic(name)["name"])
+            known = cx.relic_in(text)
+            if known:
+                names.append(known["name"])
+            else:  # not in the list: the LLM gets its description as it was read
+                self.say(f"  relic not recognized: {text[:160] or 'no tooltip read'}")
+                self.log(kind="relic_unread", text=text[:300])
+                if text.strip():
+                    names.append(" ".join(text.split())[:200])
         self.move(*REST)
         self.relics, self.relic_slots = names, len(filled)
         self.say(f"  relics: {', '.join(names) or 'none read'}")
@@ -1889,7 +1892,7 @@ class Bot:
             self.chest_looks += 1
             x, y = CHEST_RELIC
             words = self.tooltip(x, y, (x - 0.03, x + 0.3, y - 0.05, y + 0.2)).split()
-            if any(cx.relic(" ".join(words[:k])) for k in (3, 2, 1) if len(words) >= k):
+            if cx.relic_in(" ".join(words)):
                 spots = [CHEST_RELIC]
             self.move(*REST)
         if not spots:
@@ -1898,10 +1901,8 @@ class Bot:
         for x, y in spots:
             text = self.tooltip(x, y, (x - 0.03, x + 0.3, y - 0.05, y + 0.2))
             words = text.split()
-            name = next((" ".join(words[:k]) for k in (3, 2, 1) if len(words) >= k and cx.relic(" ".join(words[:k]))),
-                        " ".join(words[:2]))
-            known = cx.relic(name)
-            relics.append((known["name"] if known else name, text))
+            known = cx.relic_in(text)
+            relics.append((known["name"] if known else " ".join(words[:2]), text))
         self.move(*REST)
         self.say("treasure: " + ", ".join(n for n, _ in relics))
         pick = self.pick_relic(relics, "chest", kind="treasure", step="relic")
@@ -2538,7 +2539,7 @@ class Bot:
                 if w.price > gold or (w.kind == "potion" and not run.potion_room):
                     continue  # cannot be bought: not worth a hover
                 w.name, w.text = self.ware_tooltip(w)
-                known = cx.relic(w.name) if w.kind == "relic" and w.name else None
+                known = cx.relic(w.name, w.text) if w.kind == "relic" and w.name else None
                 w.name = known["name"] if known else w.name
             if w.name or w.kind == "removal":
                 offered[w.kind].append(w)
