@@ -226,6 +226,14 @@ try:
 except inputs.NotInFront:
     check("nothing is sent with another window in front", sent, [])
 
+# ---------- health numbers
+from stsbot.ocr import Ocr as RealOcr  # noqa: E402
+
+o = RealOcr("onnx")
+o._ocr = lambda img: SimpleNamespace(txts=("80%80", "50% more"), scores=(1, 1), boxes=([[0, 0], [9, 0], [9, 9], [0, 9]],) * 2)
+check("80%80 is a health number, 50% more is not", [l.text for l in o.read(np.zeros((50, 50, 3), np.uint8))],
+      ["80/80", "50% more"])
+
 # ---------- waits that end on time although macOS stretches sleeps
 from stsbot import pause as pausemod  # noqa: E402
 
