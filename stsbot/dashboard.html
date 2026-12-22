@@ -30,7 +30,7 @@
   .pill { padding: 3px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; color: #fff; background: var(--off); }
   .pill.on { background: var(--ok); }
   .pill.wait { background: var(--warn); }
-  main { display: grid; gap: 16px; padding: 16px 20px; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); max-width: 1300px; }
+  main { display: grid; gap: 16px; padding: 16px 20px; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); max-width: 1300px; }
   section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
   section h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 10px; }
   .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
@@ -68,6 +68,30 @@
   details pre { margin-top: 6px; max-height: 260px; }
   .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent);
          animation: pulse 1s infinite; }
+  #now { border-left: 6px solid var(--off); }
+  #now .title { font-size: 24px; font-weight: 700; line-height: 1.25; }
+  #now.ok { border-left-color: var(--ok); } #now.ok .title { color: var(--ok); }
+  #now.wait { border-left-color: var(--warn); } #now.wait .title { color: var(--warn); }
+  #now.bad { border-left-color: var(--accent); } #now.bad .title { color: var(--accent); }
+  .pill.bad { background: var(--accent); }
+  .viewonly .control { display: none; }
+  #viewonly { margin: 0; }
+  @media (max-width: 700px) {  /* a phone: what is happening first, bigger things to tap, no zooming into fields */
+    header { padding: 12px; flex-wrap: wrap; }
+    main { padding: 12px; gap: 12px; }
+    section { padding: 12px; min-width: 0; order: 2; }
+    #now { order: 0; }
+    #run, #bot, #thinking, #logbox { order: 1; }
+    button { min-height: 44px; }
+    label { min-height: 40px; max-width: 100%; }
+    label select { flex: 1; }
+    input[type=checkbox], input[type=radio] { width: 22px; height: 22px; flex: none; }
+    input[type=number], select { font-size: 16px; min-height: 40px; min-width: 0; max-width: 100%; }
+    #start, #stop { flex: 1; }
+    .stat { padding: 8px 6px; }
+    .stat b { font-size: 17px; }
+    .think .head { flex-wrap: wrap; }
+  }
   @keyframes pulse { 50% { opacity: .25; } }
 </style>
 </head>
@@ -78,7 +102,13 @@
   <span id="msg"></span>
 </header>
 <main>
-  <section>
+  <section id="now" class="wide" aria-live="polite">
+    <div class="title" id="nowtitle">…</div>
+    <div id="nowdetail"></div>
+    <div class="muted" id="nowmeta"></div>
+  </section>
+
+  <section id="run">
     <h2>Run</h2>
     <div class="stats">
       <div class="stat"><b id="hp">–</b><span>HP</span></div>
@@ -90,7 +120,9 @@
     <div class="deck" id="deck"></div>
   </section>
 
-  <section>
+  <p id="viewonly" class="muted wide" hidden>View only on this device. Start, Stop, settings and drawing work on the Mac itself.</p>
+
+  <section id="bot" class="control">
     <h2>Bot</h2>
     <div class="row">
       <button class="primary" id="start">Start</button>
@@ -108,7 +140,7 @@
     <p class="muted">Settings apply the next time the bot starts.</p>
   </section>
 
-  <section>
+  <section class="control">
     <h2>Mapping</h2>
     <p class="muted">How the bot chooses its way through each act's map.</p>
     <div class="row"><label><input type="radio" name="mapping" value="plan"> Plan with the guide: read the whole map,
@@ -125,14 +157,14 @@
     <p class="muted">Applies the next time the bot starts.</p>
   </section>
 
-  <section class="wide">
+  <section class="wide control">
     <h2>Images</h2>
     <div class="row">
       <button class="primary" id="random">Draw random</button>
       <span class="muted">Draws on the map (opens it if needed). A running bot is stopped for it and started again.</span>
     </div>
     <div class="gallery" id="gallery"></div>
-    <p class="muted" id="noimages" hidden>No pictures yet: put png or jpg files in C:\stsbot\images.</p>
+    <p class="muted" id="noimages" hidden>No pictures yet: put png or jpg files in the bot's images folder.</p>
   </section>
 
   <section class="wide">
@@ -144,7 +176,7 @@
     <details><summary>Latest run's review</summary><pre id="latest"></pre></details>
   </section>
 
-  <section class="wide">
+  <section class="wide" id="thinking">
     <h2>LLM thinking</h2>
     <p class="muted">Each question the LLM is asked, its answer as it comes in, and the reason it gave. Plays that
       follow a plan already made are not asked again, so they do not show here.</p>
@@ -152,14 +184,14 @@
     <div id="llmhist"></div>
   </section>
 
-  <section class="wide">
+  <section class="wide" id="logbox">
     <h2>Log</h2>
     <pre id="log"></pre>
   </section>
 </main>
 <script>
 const $ = id => document.getElementById(id);
-let settingsLoaded = false, busy = "";
+let settingsLoaded = false, busy = "", running = false, atHome = false;
 
 async function api(path, body) {
   const r = await fetch(path, body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"},
@@ -169,14 +201,18 @@ async function api(path, body) {
 }
 
 async function refresh() {
+  if (document.hidden) return;  // a page nobody looks at must not keep the dashboard awake
   try {
     const s = await api("/api/status");
-    const st = (s.state && s.state.state) || (s.running ? "playing" : "stopped");
-    const label = {playing: "Playing", advising: "Advising", paused: "Paused", stopped: "Stopped"}[st] || st;
-    $("state").textContent = label + (st === "paused" && s.state.why ? ": " + s.state.why.replace(/[<>&]/g, "") : "")
-                             + (s.state && s.state.since && st !== "stopped" ? ` (since ${s.state.since})` : "");
-    $("state").className = "pill" + (st === "playing" || st === "advising" ? " on" : st === "paused" ? " wait" : "");
-    document.title = label + " - StsBot";
+    const label = {ok: "Playing", wait: "Normal pause", bad: "Needs a look", off: "Not running"}[s.now.level];
+    $("state").textContent = label;
+    $("state").className = "pill " + ({ok: "on", wait: "wait", bad: "bad"}[s.now.level] || "");
+    $("now").className = "wide " + s.now.level;
+    $("nowtitle").textContent = s.now.title;
+    $("nowdetail").textContent = s.now.detail;
+    $("nowmeta").textContent = [s.floor ? `Act ${s.act}, floor ${s.floor}` : "", s.max_hp ? `${s.hp}/${s.max_hp} HP` : "",
+      s.now.quiet == null ? "" : `last sign of life ${s.now.quiet} s ago`].filter(Boolean).join(" · ");
+    document.title = s.now.title + " - StsBot";
     $("hp").textContent = s.max_hp ? `${s.hp}/${s.max_hp}` : "–";
     $("floor").textContent = s.floor || "–";
     $("asc").textContent = "A" + (s.ascension ?? 0);
@@ -186,7 +222,7 @@ async function refresh() {
     $("log").textContent = s.log.join("\n");
     $("log").scrollTop = $("log").scrollHeight;
     $("msg").textContent = s.busy ? `${s.busy}: ${s.message}` : s.message;
-    busy = s.busy;
+    busy = s.busy; running = s.running;
     document.querySelectorAll(".drawbtn, #random").forEach(b => b.disabled = !!busy);
     $("start").disabled = s.running; $("stop").disabled = !s.running;
     if (!settingsLoaded) {
@@ -198,7 +234,15 @@ async function refresh() {
       document.querySelectorAll("input[name=mapping]").forEach(r => r.checked = r.value === (s.settings.mapping || "plan")); $("still").value = s.settings.still; $("runs").value = s.settings.runs || 0;
       settingsLoaded = true;
     }
-  } catch (e) { $("msg").textContent = "dashboard: " + e.message; }
+  } catch (e) {
+    $("state").textContent = "No connection"; $("state").className = "pill";
+    $("now").className = "wide"; $("nowtitle").textContent = "No connection to the dashboard";
+    $("nowdetail").textContent = "This page can't tell what the bot is doing."; $("nowmeta").textContent = "";
+    if (atHome && e instanceof TypeError) {  // no answer at all: it was stopped because nobody used it
+      $("msg").innerHTML = "The dashboard is asleep. <a>Open it again from the home page</a>";
+      $("msg").querySelector("a").href = `http://${location.hostname}/`;
+    } else $("msg").textContent = "dashboard: " + e.message;
+  }
 }
 
 async function loadImages() {
@@ -213,12 +257,15 @@ async function loadImages() {
 }
 
 async function draw(name) {
+  if (running && !confirm("The bot is playing. Stop it, draw, and start it again?")) return;
   try { await api("/api/draw", {name}); $("msg").textContent = "drawing…"; } catch (e) { $("msg").textContent = e.message; }
   refresh();
 }
 
 $("start").onclick = async () => { await api("/api/start", {}); setTimeout(refresh, 1500); };
-$("stop").onclick = async () => { await api("/api/stop", {}); refresh(); };
+$("stop").onclick = async () => {
+  if (!confirm("Stop the bot?")) return;
+  await api("/api/stop", {}); refresh(); };
 $("random").onclick = () => draw(null);
 async function saveSettings(note) {
   const runs = parseInt($("runs").value || "0", 10);
@@ -273,6 +320,7 @@ async function refreshLlm() {
 }
 
 async function loadLessons() {
+  if (document.hidden) return;
   try {
     const d = await api("/api/lessons");
     $("rules").innerHTML = d.rules.length ? d.rules.map(r => `<li>${esc(r)}</li>`).join("")
@@ -281,10 +329,21 @@ async function loadLessons() {
   } catch (e) {}
 }
 
-refresh(); loadImages(); refreshLlm(); loadLessons();
+async function loadAccess() {
+  try {
+    const a = await api("/api/access");
+    atHome = a.home;
+    document.body.classList.toggle("viewonly", !a.control);
+    $("viewonly").hidden = a.control;
+    if (a.control) loadImages();
+  } catch (e) {}
+}
+
+loadAccess(); refresh(); refreshLlm(); loadLessons();
+document.addEventListener("visibilitychange", () => { refresh(); refreshLlm(); loadLessons(); });
 setInterval(loadLessons, 30000);
 setInterval(refresh, 2500);
-setInterval(refreshLlm, 700);
+setInterval(refreshLlm, matchMedia("(max-width: 700px)").matches ? 2000 : 700);  // a phone on Wi-Fi: less often
 </script>
 </body>
 </html>

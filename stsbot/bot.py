@@ -25,6 +25,7 @@ import cv2
 import numpy as np
 
 from . import inputs
+from . import now as doing
 from .cards import effects_for, fill_from_known
 from .ocr import Ocr
 from .draft import choose
@@ -227,6 +228,7 @@ class Bot:
         self.choice_until = 0.0  # a potion was just used that shows cards to choose from
         self.choice_tries = 0
         self.swaps: set[str] = set()  # potion rewards a held potion was thrown out for, on this loot screen
+        self.said: list[str] = []  # its latest messages, for the dashboard
         LOGS.mkdir(exist_ok=True)
         self.log_path = LOGS / time.strftime("%Y%m%d.jsonl")
 
@@ -238,6 +240,7 @@ class Bot:
 
     def say(self, msg: str):
         print(time.strftime("%H:%M:%S"), msg, flush=True)
+        doing.add_line(self.said, msg)
 
     def pointer(self) -> tuple[int, int]:
         return inputs.cursor_pos()
@@ -2506,6 +2509,7 @@ class Bot:
             sys.exit("Slay the Spire 2 is not running.")
         self.say(f"found {self.win.title!r} {self.win.width}x{self.win.height}; mode: {'PLAY' if self.play else 'advise'}")
         set_state("playing" if self.play else "advising")
+        doing.clear_note()  # "installing a fix" is over
         if self.use_llm:
             # Load the model now, in the background, at the size the bot uses: the 35B takes 15 to 30 s to load
             # and would otherwise hold up the first decision.
