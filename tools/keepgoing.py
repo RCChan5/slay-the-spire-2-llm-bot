@@ -46,7 +46,8 @@ TRIES = 24  # in a row without anything new, then it ends
 NOTE = 30 * MIN  # an "installing a fix" older than this was left behind
 GAME_GONE = 10 * MIN
 WEEK = 7 * 24 * 60 * MIN
-DISK_GB, MEMORY = 15.0, 45.0  # free GB; free memory in percent, below which the model is unloaded
+DISK_GB = 15.0  # free
+MEMORY, TO_START = 50.0, 60.0  # percent free: below the first the bot is stopped, and it is started only above the second
 MEMORY_AGAIN = 20 * MIN
 NO_NEWS = re.compile(r"unstick|nothing changed|ding|saved shots/|screen: |paused|stopped|the screen changed|found |main menu|"
                      r"note: |this screen needs|the game is paused|status icon|enemy: ")
@@ -172,10 +173,9 @@ def facts(now: float) -> Facts:
         from stsbot.window_mac import is_game_name
         game = any(is_game_name(p.info["name"]) for p in psutil.process_iter(["name"]))
     locked, allowed = mac_session() if sys.platform == "darwin" else (False, True)
-    v = psutil.virtual_memory()
     return Facts(running, state.get("state", ""), state.get("why", ""), (read_says(running) or {}).get("lines", []),
                  _json(DATA / "run.json").get("floor") or 0, pointer, game, held(now), locked, allowed,
-                 shutil.disk_usage(ROOT).free / 1e9, 100 * v.available / v.total)
+                 shutil.disk_usage(ROOT).free / 1e9, free_memory())
 
 
 def mac_session() -> tuple[bool, bool]:
@@ -205,15 +205,33 @@ def start_bot() -> None:
                          stdin=subprocess.DEVNULL, start_new_session=sys.platform != "win32")
 
 
-def do(what: str) -> None:
+def free_memory() -> float:
+    import psutil
+    v = psutil.virtual_memory()
+    return 100 * v.available / v.total
+
+
+def room_to_start(free=free_memory, sleep=time.sleep) -> bool:
+    """Whether there is memory for the model; what it holds now is given back first if there is not."""
     from stsbot import llm
+    if free() >= TO_START:
+        return True
+    llm.unload()
+    for _ in range(12):  # the system takes a while to count it as free
+        sleep(5)
+        if free() >= TO_START:
+            return True
+    return False
+
+
+def do(what: str) -> None:
     stop_bot()
     if what == "reopen":
         r = subprocess.run([sys.executable, "-m", "stsbot.reopen"], cwd=str(ROOT), capture_output=True, text=True, timeout=180)
         say("  " + (r.stdout.strip().replace("\n", "; ") or r.stderr.strip()[-300:]))
-    elif what == "memory":
-        llm.unload()
-        time.sleep(30)
+    if not room_to_start():
+        say(f"  only {free_memory():.0f}% of memory free; not started, trying again later")
+        return
     start_bot()
 
 

@@ -80,6 +80,14 @@ tmp = Path(tempfile.mkdtemp())
 (tmp / "installing.json").write_text(json.dumps({"t": 2000}))
 check("a hold and a note, until they are old", [kg.held(t, tmp) for t in (900, 1100 + kg.NOTE + 2000, 2100)], [True, False, True])
 
+from stsbot import llm
+
+calls, free = [], [40, 40, 55, 70]
+llm.unload = lambda: calls.append("unload")
+check("the model is unloaded until there is room", (kg.room_to_start(lambda: free.pop(0), lambda s: None), calls, free), (True, ["unload"], []))
+check("no room: not started", kg.room_to_start(lambda: 40, lambda s: None), False)
+check("room enough: the model stays", (kg.room_to_start(lambda: 80), calls), (True, ["unload"] * 2))
+
 # ---------- loading the room again
 W, H = 1867, 1050
 ro.pause = lambda s: None
