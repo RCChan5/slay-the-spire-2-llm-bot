@@ -1,4 +1,7 @@
-"""Local OCR: PaddleOCR (PP-OCRv5) on the GPU. Adapted from the author's screen assistant.
+"""Local OCR: PaddleOCR (PP-OCRv5) on the GPU. On a Mac, where PaddleOCR takes about 11 s a screen on the CPU,
+the same family of models (PP-OCRv6 small, inside the rapidocr package) through ONNX Runtime, with a second
+look for single digits in fights (ocr_digits.py).
+Adapted from the author's screen assistant.
 
     engine = Ocr()
     for line in engine.read(image):          # BGR image or crop
@@ -8,6 +11,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass
 
 import cv2
@@ -30,14 +34,35 @@ class Line:
         return x + w / 2, y + h / 2
 
 
+WHOLE_SCREEN = 1200  # pixels; pictures at least this wide are the whole window, not a crop
+
+
+def default_device() -> str:
+    return "onnx" if sys.platform == "darwin" else "gpu:0"
+
+
 class Ocr:
-    def __init__(self, device: str = "gpu:0", models: str = "server"):
-        self.device = device
+    def __init__(self, device: str | None = None, models: str = "server"):
+        self.device = device or default_device()
         self.models = models
         self._ocr = None
         self._rec = None
 
+    def _load_onnx(self):
+        from rapidocr import RapidOCR
+
+        self._ocr = RapidOCR(params={
+            "Global.log_level": "error",
+            "Global.use_cls": False,  # all text is upright
+            "Global.text_score": 0.0,
+            "Global.max_side_len": 2560,
+            "Det.limit_type": "max",
+            "Det.limit_side_len": 2560,
+        })
+
     def _load(self):
+        if self.device == "onnx":
+            return self._load_onnx()
         from paddleocr import PaddleOCR
 
         self._ocr = PaddleOCR(
@@ -52,18 +77,35 @@ class Ocr:
             device=self.device,
         )
 
+    def _results(self, img: np.ndarray):
+        """(text, score, corner points) of every line found."""
+        if self.device == "onnx":
+            r = self._ocr(img)
+            return [] if r.txts is None else zip(r.txts, r.scores, r.boxes)
+        return [found for res in self._ocr.predict(img)
+                for found in zip(res["rec_texts"], res["rec_scores"], res["rec_polys"])]
+
+    def _recognize(self, crops: list[np.ndarray]) -> list[tuple[str, float]]:
+        """(text, confidence) of crops that hold one text each (ONNX only)."""
+        from rapidocr.ch_ppocr_rec.typings import TextRecInput
+
+        r = self._ocr._load_rec_model()(TextRecInput(img=crops, return_word_box=False))
+        return list(zip(r.txts, r.scores))
+
     def read(self, image: np.ndarray, scale: float = 1.0) -> list[Line]:
         """Detect and read every text line. `scale` > 1 enlarges small crops first."""
         if self._ocr is None:
             self._load()
         img = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC) if scale != 1 else image
         out: list[Line] = []
-        for res in self._ocr.predict(img):
-            for text, score, poly in zip(res["rec_texts"], res["rec_scores"], res["rec_polys"]):
-                if not text.strip():
-                    continue
-                pts = np.asarray(poly, dtype=np.float32).reshape(-1, 2) / scale
-                x0, y0 = np.floor(pts.min(axis=0)).astype(int)
-                x1, y1 = np.ceil(pts.max(axis=0)).astype(int)
-                out.append(Line(text.strip(), (int(x0), int(y0), int(x1 - x0), int(y1 - y0)), float(score)))
+        for text, score, poly in self._results(img):
+            if not text.strip():
+                continue
+            pts = np.asarray(poly, dtype=np.float32).reshape(-1, 2) / scale
+            x0, y0 = np.floor(pts.min(axis=0)).astype(int)
+            x1, y1 = np.ceil(pts.max(axis=0)).astype(int)
+            out.append(Line(text.strip(), (int(x0), int(y0), int(x1 - x0), int(y1 - y0)), float(score)))
+        if self.device == "onnx" and scale == 1 and img.shape[1] >= WHOLE_SCREEN:
+            from .ocr_digits import add_numbers
+            out = add_numbers(self._recognize, img, out)
         return sorted(out, key=lambda l: (l.box[1], l.box[0]))

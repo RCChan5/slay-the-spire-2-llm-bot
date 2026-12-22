@@ -7,13 +7,13 @@ import time
 
 from stsbot.bot import Bot
 from stsbot.run import read_top_bar
-from stsbot.window import find_game, user32
+from stsbot.window import bring_to_front, find_game
 
 
 def main():
     b = Bot(play=True)
     b.win = find_game()
-    user32.SetForegroundWindow(b.win.hwnd)
+    bring_to_front(b.win)
     time.sleep(0.3)
     b.move(0.5, 0.3)
     img = b.frame()

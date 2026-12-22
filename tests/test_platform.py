@@ -1,0 +1,220 @@
+"""Windows and Mac parts: which one is picked, and the Mac's window and mouse arithmetic, with stand-ins for the
+system calls (run: python -m tests.test_platform). Needs no game and runs on any system."""
+
+import ctypes
+import importlib
+import sys
+import types
+from types import SimpleNamespace
+
+import numpy as np
+
+import mss  # noqa: F401  (loaded before sys.platform is faked: it looks at it too)
+import psutil  # noqa: F401
+import stsbot.ocr as ocr
+
+passed = failed = 0
+
+
+def check(what, got, want):
+    global passed, failed
+    if got == want:
+        passed += 1
+    else:
+        failed += 1
+        print(f"FAIL {what}: got {got!r}, want {want!r}")
+
+
+# ---------- which system's code is used
+class AnyDll:
+    def __init__(self, *a, **k):
+        pass
+
+    def __getattr__(self, name):
+        return lambda *a: 0
+
+
+real_platform = sys.platform
+real_ctypes = {n: getattr(ctypes, n, None) for n in ("WinDLL", "WINFUNCTYPE")}
+
+
+def load(platform):
+    """stsbot.window and stsbot.inputs as they come out on that system."""
+    for m in [m for m in sys.modules if m.startswith(("stsbot.window", "stsbot.inputs"))]:
+        del sys.modules[m]
+    sys.platform = platform
+    try:
+        return importlib.import_module("stsbot.window"), importlib.import_module("stsbot.inputs")
+    finally:
+        sys.platform = real_platform
+
+
+if real_platform != "win32":
+    ctypes.WinDLL, ctypes.WINFUNCTYPE = AnyDll, ctypes.CFUNCTYPE
+window, inputs = load("win32")
+check("Windows: window code", window._system.__name__, "stsbot.window_win")
+check("Windows: mouse code", inputs._system.__name__, "stsbot.inputs_win")
+if real_platform != "win32":
+    for n, v in real_ctypes.items():
+        setattr(ctypes, n, v) if v else delattr(ctypes, n)
+
+window, inputs = load("darwin")
+check("Mac: window code", window._system.__name__, "stsbot.window_mac")
+check("Mac: mouse code", inputs._system.__name__, "stsbot.inputs_mac")
+for name in ("find_game", "is_foreground", "bring_to_front", "grab", "GameWindow"):
+    check(f"window.{name} is there", hasattr(window, name), True)
+for name in ("move", "move_px", "click", "drag", "polyline", "wheel", "key", "cursor_pos", "NotInFront"):
+    check(f"inputs.{name} is there", hasattr(inputs, name), True)
+
+try:
+    sys.platform = "darwin"
+    check("Mac: text is read through ONNX Runtime", ocr.Ocr().device, "onnx")
+    sys.platform = "win32"
+    check("Windows: text is read on the GPU", ocr.Ocr().device, "gpu:0")
+finally:
+    sys.platform = real_platform
+check("a chosen device is kept", ocr.Ocr(device="gpu:1").device, "gpu:1")
+
+# Results of both kinds of reader come out as the same lines, back in the size before `scale`.
+corners = [[20, 40], [220, 40], [220, 80], [20, 80]]
+onnx, paddle = ocr.Ocr(device="onnx"), ocr.Ocr(device="gpu:0")
+onnx._ocr = lambda img: SimpleNamespace(txts=("Strike", " "), scores=(0.9, 0.1), boxes=np.array([corners, corners]))
+paddle._ocr = SimpleNamespace(predict=lambda img: [{"rec_texts": ["Strike", " "], "rec_scores": [0.9, 0.1],
+                                                    "rec_polys": [corners, corners]}])
+for name, reader in (("Mac", onnx), ("Windows", paddle)):
+    check(f"{name}: a line read from a picture enlarged twice",
+          reader.read(np.zeros((100, 200, 3), np.uint8), scale=2.0), [ocr.Line("Strike", (10, 20, 100, 20), 0.9)])
+onnx._ocr = lambda img: SimpleNamespace(txts=None, scores=None, boxes=None)
+check("Mac: a picture without text", onnx.read(np.zeros((100, 200, 3), np.uint8)), [])
+
+# The second look for single digits, with a stand-in recognizer that knows a digit by the color of its crop.
+from stsbot.ocr_digits import add_numbers  # noqa: E402
+from stsbot.screen import read_combat  # noqa: E402
+
+fight = np.full((1440, 2560, 3), 40, np.uint8)
+fight[1130:1170, 1080:1115] = (0, 255, 0)  # where the cost of a card named at (0.484, 0.808) is
+texts = [ocr.Line("64/80", (230, 30, 140, 40), 1.0), ocr.Line("3/3", (150, 1160, 100, 50), 1.0),
+         ocr.Line("Strike", (1190, 1148, 100, 30), 1.0)]
+asked = []
+
+
+def recognize(crops):
+    asked.append(len(crops))
+    return [("1", 0.99) if c.max(2).mean() > 128 else ("7", 0.5) for c in crops]
+
+
+c = read_combat(add_numbers(recognize, fight, list(texts)), 2560, 1440)
+check("a cost found by the second look goes to its card", [(k.name, k.cost) for k in c.hand], [("Strike", 1)])
+c = read_combat(add_numbers(lambda crops: [("7", 0.5)] * len(crops), fight, list(texts)), 2560, 1440)
+check("an unsure digit is left out", [k.cost for k in c.hand], [None])
+asked.clear()
+check("no energy count: not a fight, no second look", (add_numbers(recognize, fight, texts[2:]), asked), (texts[2:], []))
+
+# ---------- finding the game and its picture on a Mac
+mac = window._system
+check("the names the game may go by", [mac.is_game_name(n) for n in ("SlayTheSpire2", "Slay the Spire 2")], [True] * 2)
+check("other programs", [mac.is_game_name(n) for n in ("Slay the Spire", "SlayTheSpire2 Wiki - Safari", "", None)],
+      [False] * 4)
+
+DISPLAYS = [(0, 0, 2560, 1440), (2560, 0, 1512, 982)]
+check("title bar left out (28 points)", mac.content_rect((100, 50, 1280, 748), DISPLAYS, 28), (100, 78, 1280, 720))
+check("a taller title bar than the system says", mac.content_rect((100, 50, 1280, 752), DISPLAYS, 28),
+      (100, 82, 1280, 720))
+check("full screen: no title bar", mac.content_rect((0, 0, 2560, 1440), DISPLAYS, 28), (0, 0, 2560, 1440))
+check("full screen on a screen that is not 16:9", mac.content_rect((2560, 0, 1512, 982), DISPLAYS, 28),
+      (2560, 0, 1512, 982))
+check("borderless 16:9: no title bar", mac.content_rect((10, 10, 1920, 1080), DISPLAYS, 28), (10, 10, 1920, 1080))
+check("another shape: the system's title bar", mac.content_rect((0, 40, 1200, 828), DISPLAYS, 28), (0, 68, 1200, 800))
+
+retina = np.zeros((2880, 5120, 3), np.uint8)
+check("a Retina picture is shrunk to the measured size", mac.fit_width(retina).shape, (1440, 2560, 3))
+check("a smaller picture stays as it is", mac.fit_width(retina[:1440, :2560]).shape, (1440, 2560, 3))
+
+# A button seen at a pixel of the 2x picture is pressed at the matching point: same fraction of the window.
+win = window.GameWindow(1, "Slay the Spire 2", 100, 78, 1280, 720, pid=7)
+px, py = 1920, 360  # in a 2560x1440 picture of this 1280x720-point window
+check("picture pixel to mouse point", win.to_screen(px / 2560 * win.width, py / 1440 * win.height), (1060, 258))
+
+
+def listed(pid, layer=0, alpha=1.0, size=(800, 600)):
+    return {"kCGWindowOwnerPID": pid, "kCGWindowLayer": layer, "kCGWindowAlpha": alpha,
+            "kCGWindowBounds": {"X": 0, "Y": 0, "Width": size[0], "Height": size[1]}}
+
+
+check("menu bar, invisible and tiny windows do not count as in front",
+      mac.top_app([listed(1, layer=25), listed(2, alpha=0), listed(3, size=(1, 1)), listed(7), listed(4)]), 7)
+check("another window over the game", mac.top_app([listed(4), listed(7)]), 4)
+check("no windows", mac.top_app([]), None)
+
+# ---------- mouse and keys on a Mac, on a stand-in for Quartz that records the events
+pointer, sent = [0, 0], []
+
+
+class Quartz(types.ModuleType):
+    def __getattr__(self, name):  # constants: their own name
+        if name.startswith("kCG"):
+            return name
+        raise AttributeError(name)
+
+
+Q = Quartz("Quartz")
+Q.CGPreflightPostEventAccess = lambda: True
+Q.CGEventCreate = lambda src: None
+Q.CGEventGetLocation = lambda e: SimpleNamespace(x=pointer[0], y=pointer[1])
+Q.CGEventCreateMouseEvent = lambda src, kind, pos, which: (kind, tuple(pos), which)
+Q.CGEventCreateScrollWheelEvent = lambda src, unit, axes, n: ("wheel", n)
+Q.CGEventCreateKeyboardEvent = lambda src, code, down: ("key", code, down)
+Q.CGEventSetIntegerValueField = lambda *a: None
+
+
+def post(tap, event):
+    sent.append(event)
+    if event[0].startswith("kCGEvent"):
+        pointer[:] = event[1]
+
+
+Q.CGEventPost = post
+inputs._system.frameworks = lambda: (Q, None)
+inputs.is_foreground = lambda w: True
+
+inputs.click(win, 0.75, 0.25)
+check("a click lands on the point", sent[-2:], [("kCGEventLeftMouseDown", (1060, 258), "kCGMouseButtonLeft"),
+                                                ("kCGEventLeftMouseUp", (1060, 258), "kCGMouseButtonLeft")])
+check("the way there is plain moves", {e[0] for e in sent[:-2]}, {"kCGEventMouseMoved"})
+
+sent.clear()
+inputs.polyline(win, [(0.1, 0.1), (0.2, 0.2), (0.3, 0.2)], step_time=0, right=True)
+check("a pen stroke is a right drag", [e[0] for e in sent],
+      ["kCGEventMouseMoved", "kCGEventRightMouseDown", "kCGEventRightMouseDragged", "kCGEventRightMouseDragged",
+       "kCGEventRightMouseUp"])
+
+sent.clear()
+inputs.drag(win, (0.5, 0.9), (0.5, 0.4))
+i = [e[0] for e in sent].index("kCGEventLeftMouseDown")
+check("a card is dragged with the left button", {e[0] for e in sent[i + 1:-1]}, {"kCGEventLeftMouseDragged"})
+check("and dropped at the end", sent[-1][:2], ("kCGEventLeftMouseUp", win.to_screen(640, 288)))
+
+sent.clear()
+inputs.wheel(win, -3)
+inputs.key(win, "esc")
+check("wheel down three notches, then Escape", sent, [("wheel", -1)] * 3 + [("key", 53, True), ("key", 53, False)])
+
+inputs.is_foreground = lambda w: False
+sent.clear()
+try:
+    inputs.click(win, 0.5, 0.5)
+    check("a click with another window in front is refused", False, True)
+except inputs.NotInFront:
+    check("nothing is sent with another window in front", sent, [])
+
+# ---------- finding the bot's own process
+from stsbot.procs import is_bot  # noqa: E402
+
+PY = "/Library/Frameworks/Python.framework/Versions/3.12/Resources/Python.app/Contents/MacOS/Python"
+check("the playing bot", is_bot([PY, "-u", "-m", "stsbot", "--play", "--still", "5.0"], playing=True), True)
+check("advise mode is a bot, not a playing one", [is_bot([PY, "-m", "stsbot"], p) for p in (False, True)], [True, False])
+check("the dashboard, a folder called stsbot, no command line",
+      [is_bot(c) for c in ([PY, "-m", "stsbot.dashboard"], ["vim", "/Users/me/stsbot/README.md"], [], None)], [False] * 4)
+
+print(f"test_platform: {passed} passed, {failed} failed")
+sys.exit(1 if failed else 0)

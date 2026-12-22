@@ -15,12 +15,12 @@ from stsbot import inputs, llm, mapfull, pathplan as pp
 from stsbot.builds import deck_builds
 from stsbot.route import deck_power
 from stsbot.run import Run
-from stsbot.window import find_game, grab, user32
+from stsbot.window import bring_to_front, find_game, grab
 
 win = find_game()
 if win is None:
     sys.exit("Slay the Spire 2 is not running.")
-user32.SetForegroundWindow(win.hwnd)
+bring_to_front(win)
 time.sleep(0.3)
 s = Run.load()
 p = deck_power(s.deck, s.floor)

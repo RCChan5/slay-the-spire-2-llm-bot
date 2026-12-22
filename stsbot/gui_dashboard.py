@@ -16,7 +16,6 @@ from typing import Dict, Any
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 import psutil  # for process detection (optional fallback)
-import requests
 import os
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -209,6 +208,9 @@ class DashboardGUI:
     
     def is_bot_running(self) -> bool:
         """Check if the bot is currently running."""
+        if sys.platform != "win32":
+            from .procs import bots
+            return bool(bots(playing=True))
         # Try using PowerShell command (original method)
         try:
             result = subprocess.run(
@@ -337,7 +339,7 @@ class DashboardGUI:
         try:
             # Use Start StsBot.cmd script
             cmd_script = ROOT / "Start StsBot.cmd"
-            if cmd_script.exists():
+            if sys.platform == "win32" and cmd_script.exists():
                 subprocess.Popen(
                     ['cmd', '/c', str(cmd_script)],
                     cwd=ROOT,
@@ -355,8 +357,11 @@ class DashboardGUI:
         try:
             # Try to find and kill bot processes
             killed = False
+            if sys.platform != "win32":
+                from .procs import stop_bots
+                killed = stop_bots(playing=True) > 0
             
-            for proc in psutil.process_iter(['pid', 'name', 'cmdline']):
+            for proc in psutil.process_iter(['pid', 'name', 'cmdline']) if sys.platform == "win32" else ():
                 if ('python' in proc.info['name'] or 'python.exe' in proc.info['name']) and \
                    'stsbot --play' in ' '.join(proc.info['cmdline'] or []) if proc.info['cmdline'] else False:
                     try:

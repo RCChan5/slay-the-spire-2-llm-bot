@@ -58,6 +58,9 @@ def _ps(command: str) -> str:
 
 
 def bot_running() -> bool:
+    if sys.platform != "win32":
+        from .procs import bots
+        return bool(bots(playing=True))
     # Check if any python process is running with the stsbot --play command
     out = _ps("@(Get-CimInstance Win32_Process -Filter \"Name = 'python.exe'\" | "
               "Where-Object { $_.CommandLine -like '*stsbot --play*' }).Count")
@@ -89,6 +92,10 @@ def bot_state(running: bool) -> dict:
 
 
 def stop_bot():
+    if sys.platform != "win32":
+        from .procs import stop_bots
+        stop_bots(playing=True)
+        return
     _ps("Get-CimInstance Win32_Process -Filter \"Name = 'python.exe'\" | "
         "Where-Object { $_.CommandLine -like '*-m stsbot --play*' } | "
         "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }")
@@ -117,7 +124,8 @@ def start_bot():
     log = open(LOGS / time.strftime("dash_%Y%m%d_%H%M%S.txt"), "w", encoding="utf-8")
     subprocess.Popen(args, cwd=str(ROOT), stdout=log, stderr=subprocess.STDOUT,
                      env={**__import__("os").environ, "PYTHONIOENCODING": "utf-8"},
-                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                     start_new_session=sys.platform != "win32")  # Ctrl+C on the dashboard leaves the bot running
 
 
 def latest_log_lines(n: int = 40) -> list[str]:
@@ -135,7 +143,7 @@ def _draw(name: str | None):
     from .mapdraw import IMAGES, draw_on_map, pick_picture
     from .ocr import Ocr
     from .screen import screen_kind
-    from .window import find_game, grab, user32
+    from .window import bring_to_front, find_game, grab
 
     was_running = bot_running()
     try:
@@ -145,7 +153,7 @@ def _draw(name: str | None):
         win = find_game()
         if win is None:
             raise RuntimeError("Slay the Spire 2 is not running")
-        user32.SetForegroundWindow(win.hwnd)
+        bring_to_front(win)
         time.sleep(0.4)
         pic = (IMAGES / name) if name else pick_picture([])
         if pic is None or not pic.exists():

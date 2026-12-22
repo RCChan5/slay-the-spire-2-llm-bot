@@ -12,14 +12,14 @@ from pathlib import Path
 import cv2
 
 from stsbot import inputs
-from stsbot.window import find_game, grab, user32
+from stsbot.window import bring_to_front, find_game, grab
 
 win = find_game()
 if win is None:
     sys.exit("Slay the Spire 2 is not running.")
 cmd = sys.argv[1]
 if cmd == "front":
-    user32.SetForegroundWindow(win.hwnd)
+    bring_to_front(win)
     time.sleep(0.3)
     print("in front:", inputs.is_foreground(win))
     sys.exit()

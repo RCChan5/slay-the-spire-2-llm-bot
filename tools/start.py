@@ -34,7 +34,8 @@ def open_dashboard():
         subprocess.Popen([sys.executable, "-m", "stsbot.dashboard"], cwd=str(ROOT), stdout=log,
                          stderr=subprocess.STDOUT,
                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
-                         | getattr(subprocess, "DETACHED_PROCESS", 0))
+                         | getattr(subprocess, "DETACHED_PROCESS", 0),
+                         start_new_session=sys.platform != "win32")  # Ctrl+C here stops the bot only
         for _ in range(40):
             time.sleep(0.25)
             if dashboard_up():
