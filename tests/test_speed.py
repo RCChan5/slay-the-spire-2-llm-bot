@@ -231,6 +231,38 @@ check("the last campfire: on to the boss", map_choice([fire, Room("rest", 0.4, 0
 check("the boss click did nothing: back to the campfire", map_choice([fire], tries=1), ["back"])
 check("rooms above that cannot be entered: back to the campfire", map_choice([fire, Room("elite", 0.5, 0.4, 0.9)]), ["back"])
 
+# "Choose 2 cards to Remove." (the Amalgamator event), as read on the Mac.
+def card_at(x, name):
+    return [Line(name, (int(x * 1867) - 40, 295, 80, 24), 1.0), Line("Attack", (int(x * 1867) - 30, 448, 60, 24), 1.0)]
+
+
+ask2 = Line("Choose 2 cards to Remove.", (830, 1000, 200, 24), 1.0)
+grid4 = [l for x in (0.194, 0.341, 0.487, 0.632) for l in card_at(x, "Strike")] + [ask2]
+check("two cards asked for", (botmod.many_prompt(grid4, 1050), botmod.many_prompt(
+    [Line("Choose a card to Remove.", (830, 1000, 200, 24), 1.0)], 1050)), (("Choose 2 cards to Remove.", 2, "remove"), None))
+
+
+def choose_two(confirms_needed):
+    b, clicks = Bot.__new__(Bot), []
+    b.play, b.win, b.use_llm, b.grid_tries = True, None, False, (-1, "", 0)
+    b.state = NS(floor=20, deck=Deck.starter(), build="flexible", save=lambda: None)
+    b.say, b.log, b.move, b.save_shot = lambda m: None, lambda **k: None, lambda *a: None, lambda *a: None
+    b.guard = b.remember_pointer = b.frame = lambda: None
+    b.read = lambda img: (grid4 if clicks.count(botmod.CONFIRM) < confirms_needed else [], 1867, 1050)
+    real, botmod.inputs = botmod.inputs, NS(click=lambda win, x, y: clicks.append((x, y)))
+    real_pause, botmod.pause = botmod.pause, lambda s: None
+    try:
+        done = b.many_select_step(grid4, 1867, 1050, "Choose 2 cards to Remove.", 2, "remove")
+    except botmod.Stuck:
+        done = "stuck"
+    botmod.inputs, botmod.pause = real, real_pause
+    cards = [c for c in clicks if c != botmod.CONFIRM]
+    return done, len(cards), len(set(cards)), sum(c.name == "Strike" for c in b.state.deck.cards)
+
+
+check("two different Strikes, then the check mark", choose_two(1), (True, 2, 2, 3))
+check("it does not go away: stop, the cards are not clicked again", choose_two(99), ("stuck", 2, 2, 5))
+
 from stsbot.status import name_from_tooltip
 check("status tooltips: the title, not a status in the text", [name_from_tooltip(t, ["Reattach"]) for t in (
     "Rupture Whenever you lose HP on your turn, gain 1 Strength.", "Strength Increases attack damage by 3.",

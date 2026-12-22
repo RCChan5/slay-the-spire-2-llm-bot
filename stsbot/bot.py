@@ -125,6 +125,15 @@ def looks_like_event(lines, W, H) -> bool:
                for l in lines)
 
 
+def many_prompt(lines, H) -> tuple[str, int, str] | None:
+    """(prompt, how many, what for) of a "Choose 2 cards to Remove." screen."""
+    for l in lines:
+        m = re.search(r"choose\s*(\d+)\s*cards\s*to\s*(\w+)", l.text, re.I) if l.center[1] / H > 0.9 else None
+        if m and int(m.group(1)) > 1:
+            return l.text, int(m.group(1)), m.group(2).lower()
+    return None
+
+
 class UserTookOver(Exception):
     pass
 
@@ -647,6 +656,59 @@ class Bot:
         self.remember_pointer()
         self.move(*shopread.PARK)
         pause(1.0)
+        return True
+
+    def many_select_step(self, lines, W, H, prompt: str, n: int, action: str) -> bool:
+        """'Choose 2 cards to Remove.' (an event): click that many different cards, then the check mark until the
+        screen is gone. The clicks are never repeated, because a second click would take a card back."""
+        self.move(*shopread.PARK)
+        pause(0.4)
+        lines, W, H = self.read(self.frame())
+        grid = [g for g in read_grid(lines, W, H) if clean_name(g.name) != "Unknown card" and g.y < 0.85]
+        if len(grid) < n:
+            self.count_grid_try(prompt)
+            self.say(f"card choice: {prompt} -> only {len(grid)} cards read; looking again")
+            return False
+        st, picks = self.state, []
+        while len(picks) < n:
+            left = [g for g in grid if g not in picks]
+            names = [clean_name(g.name) for g in left]
+            if action in ("remove", "transform"):
+                i, _ = best_removal(left, st.deck, st.floor)
+            elif action == "upgrade":
+                i, _ = best_upgrade(left, st.deck, st.floor)
+            else:
+                i = decide_deck_select(prompt, "", names, st.deck, st.build, 0)[0] if self.use_llm else 0
+            picks.append(left[i or 0])
+        chosen = [clean_name(g.name) for g in picks]
+        self.say(f"card choice: {prompt} -> {', '.join(chosen)}")
+        self.log(kind="many_select", prompt=prompt, picks=chosen)
+        for g in picks:
+            self.guard()
+            inputs.click(self.win, g.x, g.y)
+            self.remember_pointer()
+            self.move(*shopread.PARK)
+            pause(1.0)
+        for _ in range(4):
+            img = self.frame()
+            self.save_shot(img, "many_select")  # to check the layout
+            lines, W, H = self.read(img)
+            if not many_prompt(lines, H) and not any(l.text.strip().lower() in KIND_WORDS for l in lines):
+                break
+            self.guard()
+            inputs.click(self.win, *CONFIRM)
+            self.remember_pointer()
+            self.move(*shopread.PARK)
+            pause(1.5)
+        else:
+            raise Stuck(f"the '{prompt}' screen did not go away after {n} cards and the check mark")
+        for name in chosen:
+            card = next((c for c in st.deck.cards if same_card(c.name, name)), None)
+            if card is not None and action in ("remove", "transform"):
+                st.deck.cards.remove(card)
+            elif card is not None and action == "upgrade":
+                card.name += "+"
+        st.save()
         return True
 
     def count_grid_try(self, what: str) -> None:
@@ -1605,8 +1667,10 @@ class Bot:
         self.say(f"  whole map: {len(fm.rooms)} rooms in {len(fm.rows)} rows")
         return fm
 
-    def plan_route(self, st, here, why):
+    def plan_route(self, st, here, why, again: bool = False):
         s = self.state
+        kept = {k: getattr(s, k) for k in ("route", "route_pos", "route_map", "act_fights", "act_elites")}
+        came_from = here
         self.say(f"route: planning ({why}); act {st.act}, HP {st.hp}/{st.max_hp}, gold {st.gold}, "
                  f"deck {'strong' if st.strong else 'weak'}")
         fm = self.read_whole_map(from_bottom=why == "a fresh act map")
@@ -1638,6 +1702,20 @@ class Bot:
         if not routes:
             self.say("  no route found on the map; using the step-by-step route")
             return None
+        # Every route goes up to the last row, below the boss. If none does, paths were missed on this read.
+        # (One row less is fine: a stray icon can make a row too many.)
+        if self.mapping == "plan" and max(nodes[r.nodes[-1]].row for r in routes) < len(fm.rows) - 2:
+            self.save_shot(self.frame(), "route_short")
+            old_left = kept["route_pos"] < len(kept["route"])
+            if not again or old_left:
+                for k, v in kept.items():
+                    setattr(s, k, v)
+            if not again:
+                self.say("  the routes end halfway up the map: paths were missed; reading it once more")
+                return self.plan_route(st, came_from, why, again=True)
+            if old_left:
+                self.say("  the routes still end halfway; keeping the old route")
+                return None
         for k, r in enumerate(routes, 1):
             self.say(f"  {k}. [{r.score}] {r.summary()}".replace("\n", " "))
         if self.mapping == "random":
@@ -2445,6 +2523,11 @@ class Bot:
             self.remember_pointer()
             self.move(*REST)
             pause(1.5)
+            return False
+        many = many_prompt(lines, H) if self.play and kind not in ("combat", "enemy_turn") else None
+        if many is not None:
+            if self.many_select_step(lines, W, H, *many):
+                self.idle_since = time.time()
             return False
         if kind == "remove_select":
             if self.play or kind != self.last_summary:
