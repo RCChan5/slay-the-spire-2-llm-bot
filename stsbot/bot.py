@@ -56,7 +56,7 @@ from .builds import deck_builds
 from .handpick import discard_pick, read_prompt, upgrade_pick
 from .deckview import DECK_ICON, clean_name, merge_pages, page_names, preview_names, same_card
 from .campfire import CONFIRM, best_removal, best_upgrade, campfire_options, read_grid, should_rest
-from .events import best_option, read_options
+from .events import CURSE_GIVEN, best_option, read_options
 from .ocr import Line
 from .route import RunInfo, choose_room
 from .run import Run, read_top_bar
@@ -2124,7 +2124,8 @@ class Bot:
     def track_event_card(self, title: str, option) -> None:
         """"Remove 2 Strikes. Add Ultimate Strike to your Deck.": the named card goes into the tracked deck, once
         also when the option has to be clicked again."""
-        m = re.search(r"\bAdd\s+(?:an?\s+|(\d)\s+)?(?:additional\s+)?([A-Z][A-Za-z' !-]+?)\s+to\s+your\s+Deck", option.text)
+        m = re.search(r"\bAdd\s+(?:an?\s+|(\d)\s+)?(?:additional\s+)?([A-Z][A-Za-z' !-]+?)\s+to\s+your\s+Deck", option.text) or (
+            CURSE_GIVEN.search(option.text))  # Sunken Treasury: "Gain 356 Gold. Receive Greed."
         what = (self.state.floor, title, option.title)
         if m and what != self.event_added:
             self.event_added = what

@@ -297,6 +297,11 @@ b6.track_event_card("Neow", NS(title="Large Capsule", text="Obtain 2 random Reli
                                "to your Deck. | Obtain 2 random Relics. Add an additional Strike and Defend to your Deck."))
 check("Large Capsule's Strike and Defend are tracked as cards the deck knows",
       [(c.name, bool(c.text)) for c in b6.state.deck.cards][-2:], [("Strike", True), ("Defend", True)])
+b6.state = Run(floor=4)
+b6.state.save = lambda: None
+b6.track_event_card("Sunken Treasury", NS(title="Second Chest", text="Gain 356 Gold. Receive Greed."))
+b6.track_event_card("Other", NS(title="Curse", text="Obtain a random Curse. Gain 60 Gold."))
+check("a curse an event gives is tracked", [c.name for c in b6.state.deck.cards][len(Deck.starter().cards):], ["Greed"])
 left = []
 for act, act_floor, floor in ((1, 0, 1), (1, 0, 16), (2, 18, 18), (2, 18, 20), (2, 18, 33)):
     b6.state = NS(act=act, act_floor=act_floor, floor=floor)
