@@ -136,8 +136,13 @@ def screen_kind(lines: list[Line], W: int, H: int) -> str:
     if words & {"ironclad", "silent", "defect", "regent", "necrobinder", "the ironclad", "the silent",
                 "the defect", "the regent", "the necrobinder"}:  # the big name, read as one or two lines
         return "char_select"
-    if re.search(r"\b(vanquished|consciousness fades|defeat|victory|game over|you died|slain|conquered|"
-                 r"inadequately prepared)\b", texts) or any(re.fullmatch(r"defeated\W*", w) for w in words):
+    end = re.compile(r"\b(vanquished|consciousness fades|defeat|victory|game over|you died|slain|conquered|"
+                     r"inadequately prepared)\b")
+    # With HP left only a short line of its own counts: an event told of insects "sensing defeat" (Bugslayer).
+    alive = any((m := FRAC.match(l.text.strip())) and int(m.group(1)) > 0 for l, fx, fy in _frac(lines, W, H)
+                if fy < 0.06 and fx < 0.2)
+    if any(end.search(w) and (not alive or len(w.split()) <= 3) for w in words | ({texts} if not alive else set())) or any(
+            re.fullmatch(r"defeated\W*", w) for w in words):
         return "game_over"
     # The title changes ("Desecrated", "Defeated!"), the buttons do not. An event's options stand further right.
     # "Main Menu" comes with the run's points, so with many lines; "Continue" could be a button of something else then.

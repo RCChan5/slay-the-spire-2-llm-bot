@@ -572,6 +572,7 @@ class Bot:
         hovered = self.intent_details(img, c)
         for x, who in owners:
             powers = self.monster_powers(who) if who is not c else []
+            titles = [*powers, *cx.power_names()]  # Plow's text names Strength, and its icon was saved as Strength
             steam = who is not c and self.name_cache.get((round(x, 2), who.max_hp)) == giant.NAME
             for fx, fy, n in who.status_slots:
                 if steam and n >= giant.MIN_STEAM and giant.POWER not in who.statuses:
@@ -583,13 +584,13 @@ class Bot:
                     where = (ix - 0.3, ix + 0.3, iy - 0.35, iy + 0.12)
                     text = self.tooltip(ix, iy, where)
                     hovered = True
-                    name = name_from_tooltip(text, powers)
+                    name = name_from_tooltip(text, titles)
                     if name is None and who is not c and c.turn > 1:
                         # Run 5: no tooltip on the picture of a big boss, most likely because it moves and looked "changed".
                         self.move(*REST)
                         pause(0.2)
                         text = self.tooltip(ix, iy, where, 0.8)
-                        name = name_from_tooltip(text, powers)
+                        name = name_from_tooltip(text, titles)
                     left = [p for p in powers if p not in who.statuses]
                     if name is None and not text.strip() and c.turn == 1 and len(left) == 1:
                         # No tooltip read: the monster data says which power it starts with (Vantom: Slippery 9).
