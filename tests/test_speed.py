@@ -231,6 +231,22 @@ check("the last campfire: on to the boss", map_choice([fire, Room("rest", 0.4, 0
 check("the boss click did nothing: back to the campfire", map_choice([fire], tries=1), ["back"])
 check("rooms above that cannot be entered: back to the campfire", map_choice([fire, Room("elite", 0.5, 0.4, 0.9)]), ["back"])
 
+def asks_llm(kind, secs, in_fight=False):
+    """Has the LLM been asked what to press after this many seconds on one screen?"""
+    b, asked = Bot.__new__(Bot), []
+    b.play, b.use_ding, b.dinged, b.unstick_tries, b.unstick_tried = True, False, False, 0, []
+    b.name_cache = {1: "Rock"} if in_fight else {}
+    b.say, b.log = lambda m: None, lambda **k: None
+    b.try_unstick = lambda why: asked.append(why) or True
+    b.same_sig, b.same_since = (kind, ()), time.time() - secs
+    b.watch_progress([], 1050, kind)
+    return bool(asked)
+
+
+check("an unknown screen goes to the LLM soon, others later", [asks_llm(*a) for a in (
+    ("unknown", 13), ("unknown", 5), ("event", 13), ("event", 91), ("unknown", 13, True), ("unknown", 37, True))],
+      [True, False, False, True, False, True])
+
 # "Choose 2 cards to Remove." (the Amalgamator event), as read on the Mac.
 def card_at(x, name):
     return [Line(name, (int(x * 1867) - 40, 295, 80, 24), 1.0), Line("Attack", (int(x * 1867) - 30, 448, 60, 24), 1.0)]
@@ -262,6 +278,21 @@ def choose_two(confirms_needed):
 
 check("two different Strikes, then the check mark", choose_two(1), (True, 2, 2, 3))
 check("it does not go away: stop, the cards are not clicked again", choose_two(99), ("stuck", 2, 2, 5))
+
+b6 = Bot.__new__(Bot)
+from stsbot.run import Run
+b6.state, b6.event_added, b6.say = Run(floor=20), None, lambda m: None
+b6.state.save = lambda: None
+for _ in range(2):  # clicked twice
+    b6.track_event_card("Amalgamator", NS(title="Combine Strikes", text="Remove 2 Strikes. Add Ultimate Strike to your Deck."))
+b6.track_event_card("Other", NS(title="Gamble", text="Add a random card to your Deck."))
+check("an event's card is tracked once", [c.name for c in b6.state.deck.cards][-1:] + [len(b6.state.deck.cards)],
+      ["Ultimate Strike", len(Deck.starter().cards) + 1])
+left = []
+for act, act_floor, floor in ((1, 0, 1), (1, 0, 16), (2, 18, 18), (2, 18, 20), (2, 18, 33)):
+    b6.state = NS(act=act, act_floor=act_floor, floor=floor)
+    left.append(b6.rooms_left())
+check("rooms left before the boss", left, [15, 0, 14, 12, 0])
 
 from stsbot.status import name_from_tooltip
 check("status tooltips: the title, not a status in the text", [name_from_tooltip(t, ["Reattach"]) for t in (

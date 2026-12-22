@@ -33,7 +33,8 @@ SYSTEM = """You help a bot that plays Slay the Spire 2 through the mouse. It is 
 for a while, or its last clicks did nothing. Look at the screenshot and the list of things it can press, and
 choose the one most likely to move the game on (a confirm or proceed button, the choice the screen asks for,
 closing an open window). If the screen asks to choose a card ("Choose a card to ..."), press one of the cards
-(its name), not End Turn or Skip: the game waits for the choice. Do not choose anything that would end or
+(its name), not End Turn or Skip: the game waits for the choice. If it asks for several ("Choose 2 cards to ..."),
+press different cards one after the other, never one already pressed (that takes it back), then the check mark. Do not choose anything that would end or
 abandon the run.
 
 Reply with JSON only: {"choice": <number from the list>, "reason": "<one short sentence>"}."""
@@ -67,7 +68,7 @@ def ask(img, lines, why: str, tried: list[str], kind: str = "") -> tuple[tuple[f
     ok, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 80])
     pic = base64.b64encode(buf.tobytes()).decode() if ok else None
     user = (f"Why it seems stuck: {why}\n"
-            + (f"Already tried without effect: {'; '.join(tried)}\n" if tried else "")
+            + (f"Already pressed, and the screen is still there: {'; '.join(tried)}\n" if tried else "")
             + "\nThings it can press:\n" + "\n".join(f"{k}. {d}" for k, (d, _) in enumerate(cands, 1)))
     ans = llm.ask(SYSTEM, user, kind="unstick", images=[pic] if pic else None,
                   options={**llm.OPTIONS, "num_predict": 150})
