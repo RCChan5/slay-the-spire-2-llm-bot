@@ -73,8 +73,9 @@ MAPPING_MODES = ("plan", "random", "teammates", "off")
 # Debuff stacks above these are misreads of the small stack number (seen: "Vulnerable 79").
 STATUS_CAP = {"Vulnerable": 12, "Weak": 12, "Frail": 12, "Slippery": 15, "No Draw": 5, "Entangled": 5}
 RELIC_X0, RELIC_DX, RELIC_Y, RELIC_MAX = 0.0235, 0.0352, 0.107, 20  # the relic bar (measured at 2560x1440)
-UNSTICK_TRIES = 3  # LLM attempts per stuck spell
-STUCK_SECS = 90.0  # the same screen this long while playing: ding
+UNSTICK_TRIES = 6  # LLM attempts per stuck spell (choosing two cards and confirming takes three)
+STUCK_SECS = 90.0  # the same screen this long while playing: ding, and ask the LLM what to press
+UNKNOWN_SECS = 12.0  # the same for a screen the bot has no step for: nothing else will move it on
 TEAM_WAIT = 15.0  # seconds to wait for a teammate's vote on the map
 TEAM_MIN = 120  # changed colourful pixels around a room that count as a vote mark
 REST = (0.5, 0.3)  # where the pointer waits, away from cards and tooltips
@@ -272,7 +273,10 @@ class Bot:
         if after[0] == "paused" and what == "esc":  # it closed nothing and opened the pause menu: back to the game
             self.click_line(lines2, W2, H2, ["resume"])
             worked = False
-        self.unstick_tried.append(desc)
+        # A card that gets marked as chosen changes the picture, not the text: worth telling the model.
+        marked = not worked and img2.shape == img.shape and float(
+            (cv2.absdiff(img2, img)[int(0.07 * H):].max(axis=2) > 40).mean()) > 0.002
+        self.unstick_tried.append(desc + (" (the text stayed, but the picture changed: it may be chosen now)" if marked else ""))
         unstick.log({**record, "worked": worked, "after": after[0]}, img)
         self.say("  the screen changed: carrying on" if worked else "  nothing changed")
         if worked:
@@ -304,11 +308,15 @@ class Bot:
             return
         if sig != self.same_sig:
             self.same_sig, self.same_since, self.dinged = sig, now, False
-        elif now - self.same_since > STUCK_SECS:
+            return
+        limit = STUCK_SECS
+        if kind == "unknown":  # in a fight it may just be a long animation: more patience there
+            limit = UNKNOWN_SECS * (3 if getattr(self, "name_cache", None) else 1)
+        if now - self.same_since > limit:
             why = f"the {kind} screen has not changed for {now - self.same_since:.0f} s"
             self.stuck_ding(why)
             if not self.try_unstick(why) and self.unstick_tries >= UNSTICK_TRIES:
-                self.same_since = now  # give it another full wait before the next round of tries
+                self.same_since = now + STUCK_SECS - limit  # another full wait before the next round of tries
                 self.unstick_tries, self.unstick_tried = 0, []
 
     def wait_until_free(self, why: str):

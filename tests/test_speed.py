@@ -231,6 +231,22 @@ check("the last campfire: on to the boss", map_choice([fire, Room("rest", 0.4, 0
 check("the boss click did nothing: back to the campfire", map_choice([fire], tries=1), ["back"])
 check("rooms above that cannot be entered: back to the campfire", map_choice([fire, Room("elite", 0.5, 0.4, 0.9)]), ["back"])
 
+def asks_llm(kind, secs, in_fight=False):
+    """Has the LLM been asked what to press after this many seconds on one screen?"""
+    b, asked = Bot.__new__(Bot), []
+    b.play, b.use_ding, b.dinged, b.unstick_tries, b.unstick_tried = True, False, False, 0, []
+    b.name_cache = {1: "Rock"} if in_fight else {}
+    b.say, b.log = lambda m: None, lambda **k: None
+    b.try_unstick = lambda why: asked.append(why) or True
+    b.same_sig, b.same_since = (kind, ()), time.time() - secs
+    b.watch_progress([], 1050, kind)
+    return bool(asked)
+
+
+check("an unknown screen goes to the LLM soon, others later", [asks_llm(*a) for a in (
+    ("unknown", 13), ("unknown", 5), ("event", 13), ("event", 91), ("unknown", 13, True), ("unknown", 37, True))],
+      [True, False, False, True, False, True])
+
 # "Choose 2 cards to Remove." (the Amalgamator event), as read on the Mac.
 def card_at(x, name):
     return [Line(name, (int(x * 1867) - 40, 295, 80, 24), 1.0), Line("Attack", (int(x * 1867) - 30, 448, 60, 24), 1.0)]
