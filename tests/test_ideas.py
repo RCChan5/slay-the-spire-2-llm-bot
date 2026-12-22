@@ -200,6 +200,69 @@ check("a card pick gets the draft's", review.learned_rules(None, "cards"), [stor
 check("without a kind: all", review.learned_rules(), stored)
 review.stored_rules = real_stored
 
+# ---------- run 7 of 2026-12-22: Thorns, Vital Spark, and what monsters put on the player
+CARDS["Twin Strike"] = (1, "Deal 5 damage twice.", "Attack")
+
+
+def fight7(hand, foe_hp=60, damage=0, hits=1, block=0, mine=None, played=0, **its):
+    c = combat(hand, foe_hp, damage, 55)
+    c.block, c.statuses, c.played = block, mine or {}, played
+    c.enemies[0].intent_hits, c.enemies[0].statuses = hits, {k.replace("_", " "): n for k, n in its.items()}
+    return c
+
+
+def plays(c):
+    return sorted(c.hand[a.card].name for a in plan_turn(c).actions)
+
+
+check("no attack into Thorns that cost more than they bring", plays(fight7(["Twin Strike", "Strike"], Thorns=5)), [])
+check("a kill is paid for with every hit", (plays(fight7(["Twin Strike"], 10, 20, Thorns=5)),
+      "pay 10 HP" in plan_turn(fight7(["Twin Strike"], 10, 20, Thorns=5)).why), (["Twin Strike"], True))
+check("block takes the Thorns", "pay" in plan_turn(fight7(["Strike"], 60, block=8, Thorns=5)).why, False)
+low = fight7(["Strike"], 6, 20, Thorns=5)
+low.hp = 5
+check("never to death", plays(low), [])
+check("Vital Spark: a Defend against three hits costs more than it blocks",
+      [plays(fight7(["Defend"], 60, 5, 3, Vital_Spark=n)) for n in (0, 2)], [["Defend"], []])
+check("against one hit it is still worth it", plays(fight7(["Defend"], 60, 15, Vital_Spark=2)), ["Defend"])
+check("Sloth: three cards a turn", [len(plays(fight7(["Strike"] * 3, mine={"Sloth": 3}, played=n))) for n in (0, 1, 3)], [3, 2, 0])
+check("and Qwen4 cannot pick a fourth", brain._match_card("Strike", fight7(["Strike"], mine={"Sloth": 3}, played=3), 3), None)
+told = brain.fight_prompt(fight7(["Strike"], 60, 5, 3, mine={"Sloth": 3}, played=1, Thorns=5, Vital_Spark=2), [], ["Test Ogre"], [])
+check("it is told", [w in told for w in ("only 2 more card(s)", "THORNS 5", "VITAL SPARK 2")], [True] * 3)
+
+
+def goes_on(c, *cards, end=False):
+    f = la.from_screen(c, deck + [types.SimpleNamespace(name="Twin Strike", kind="Attack", text="Deal 5 damage twice.")],
+                       [{"smash"}], ["Test Ogre"], random.Random(1))
+    for n in cards:
+        f.play(f.hand.index(n), 0)
+    if end:
+        f.end_turn()
+    return f
+
+
+check("Thorns in the turns ahead", goes_on(fight7(["Twin Strike"], Thorns=5), "Twin Strike").hp, 45)
+f = goes_on(fight7(["Defend"], 60, 5, 3, Vital_Spark=2), "Defend")
+check("Vital Spark there", (f.attack(f.foes[0]), f.view().enemies[0].incoming), ((7, 3), 21))
+f.end_turn()
+check("it is gone the next turn", (f.hp, f.taint), (55 - 16, 0))
+f = goes_on(fight7([], mine={"Mind Rot": 1, "Disintegration": 6, "Sloth": 3}), end=True)
+check("a card fewer, 6 damage, and three cards", (len(f.hand), f.hp, f.view().plays_left), (4, 49, 3))
+
+DEMON = {"name": "Demon", "moves": [move("ponder", 11), move("curse"), move("slap", 17)],
+         "state_machine": {"initial": "ponder", "states": {
+             "ponder": {"type": "move", "next": "which"}, "which": {"type": "conditional", "branches": [{"to": "curse"}, {"to": "slap"}]},
+             "curse": {"type": "move", "next": "slap"}, "slap": {"type": "move", "next": "ponder"}}}}
+
+
+def reads(*damages):
+    fs = Foresight({"Demon": DEMON}.get)
+    fs.look(1, [Seen("Demon", 379, 379, 11)], 60, 0)
+    return [len(fs.look(2, [Seen("Demon", 379, 300, d)], 50, 0)) for d in damages][-1]
+
+
+check("15 after an impossible 82, then nothing: no attack; a plain 17 is kept", [reads(82, 15, 0), reads(17, 0)], [0, 1])
+
 # ---------- which card to upgrade
 answers = []
 real_ask, llm.ask = llm.ask, lambda *a, **k: answers.pop(0)

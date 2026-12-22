@@ -91,6 +91,12 @@ class Combat:
     played: int = 0
     powers: int = 0
 
+    @property
+    def plays_left(self) -> int:
+        """How many more cards the game lets the player play this turn (99: any number)."""
+        most = [n for n in (self.relics.most_cards, self.statuses.get("Sloth", 0)) if n]
+        return max(0, min(most) - self.played) if most else 99
+
     def summary(self) -> str:
         hand = ", ".join(f"{c.name}({c.cost})" for c in self.hand)
 
