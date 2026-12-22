@@ -55,6 +55,10 @@ check("a stuck run: the bot is started again, then the run is given up at 15 min
                                 (75, "give up"), (84, "start"), (92, "start"), (100, "start")])
 talk = lambda m: Facts(lines=[f"event: at the well chose Drink, thought {int(m * 2)}", "ding: stuck (the event screen)"], floor=7)
 check("new words in a loop with the model are no progress", play(Keeper(0), 17, talk), [(10, "start"), (16, "give up")])
+brew = lambda m: Facts(lines=[f"turn 4  HP 77/91 block 0  energy 3/3  hand [Strike({int(m * 7) % 5}), Spore Mind(1)]  enemies "
+                              f"[81/127 intent 13]", f"fight choice: end the turn, thought {int(m * 3)}"], floor=8, run=(77, 99))
+check("run 6: the same turn again and again, with other hands and words", play(Keeper(0), 17, brew), [(10, "start"), (16, "give up")])
+check("damage done in a long turn is progress", kg.fight_state("turn 4  HP 1/2 hand [] enemies [81/127 intent 13; 0/9]"), (4, "81", "0"))
 fight = lambda m: Facts(lines=[f"turn {int(m / 2)}  HP 40/80 block 0"], floor=17, run=(40, 99))
 check("a boss fight of 40 minutes with the same HP is not stuck", play(Keeper(0), 40, fight), [])
 check("a stuck screen after a good start of the run", play(Keeper(0), 60, lambda m: busy(m) if m < 30 else Facts(

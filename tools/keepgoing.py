@@ -79,6 +79,16 @@ class Facts:
     free_memory: float = 100.0
 
 
+def fight_state(text: str) -> tuple | None:
+    """(turn, the enemies' HP) of a line like "turn 3  HP 60/80 ... enemies [12/40 intent 5]"; None for other lines. The
+    hand is left out: a loop that moved cards about looked like new turns (run 6 of 2026-12-22, stuck for an hour)."""
+    m = re.match(r"turn (\d+)", text)
+    if not m:
+        return None
+    foes = text.partition("enemies [")[2]
+    return (int(m[1]), *re.findall(r"(\d+)/\d+", foes))
+
+
 class Keeper:
     """Decides; does nothing itself."""
 
@@ -88,6 +98,7 @@ class Keeper:
         self.tries, self.last_try = 0, float("-inf")
         self.floor, self.pointer = None, None
         self.seen: deque = deque(maxlen=400)
+        self.turns: deque = deque(maxlen=60)
         self.run = None
         self.given_up: float | None = None  # when the last run was given up, until the next one has got somewhere
 
@@ -97,13 +108,15 @@ class Keeper:
         self.run = (f.floor, f.run)
         for line in f.lines:
             text = re.sub(r"\d+\.\d+|^\d\d:\d\d:\d\d ", "", line).strip()  # times differ in a loop, the rest does not
+            # A new turn of a fight, or damage done in it, is progress. Other words can differ each time in a loop.
+            # Right after a start the same turn may just be read a little differently.
+            if (t := fight_state(text)) and t not in self.turns:
+                self.turns.append(t)
+                moved_on |= now - self.last_try > 3 * MIN
             if text not in self.seen:
                 self.seen.append(text)
                 if not NO_NEWS.match(text):
                     self.news = now
-                    # A new turn of a fight is progress; other words can differ each time in a loop with the model.
-                    # Right after a start the same turn may just be read a little differently.
-                    moved_on |= bool(re.match(r"turn \d", text)) and now - self.last_try > 3 * MIN
         if moved_on:
             self.progress, self.tries = now, 0
             if (f.floor or 0) > 2:
@@ -140,7 +153,7 @@ class Keeper:
         elif (now - self.progress >= STUCK and self.tries and now - self.last_try >= AT_LEAST
               and (self.given_up is None or now - self.given_up >= NEXT)
               and (f.running or now - self.moved >= STOPPED)  # someone at the mouse, with the bot stopped
-              and any(TROUBLE.search(l) for l in f.lines[-15:])):
+              and (f.running or f.why.startswith("watchdog") or any(TROUBLE.search(l) for l in f.lines[-15:]))):
             self.given_up = self.last_try = self.news = self.floor_since = self.progress = self.moved = now
             self.stopped, self.tries = None if f.running else now, 0
             return "give up", f"floor {f.floor}: no progress for 15 minutes, also after a new start of the bot"
@@ -235,6 +248,11 @@ def start_bot() -> None:
 
 
 def free_memory() -> float:
+    """Percent. On a Mac psutil counts what the system could give back at once as used: 36 where macOS itself said 70."""
+    if sys.platform == "darwin":
+        r = subprocess.run(["/usr/sbin/sysctl", "-n", "kern.memorystatus_level"], capture_output=True, text=True, timeout=5)
+        if r.stdout.strip().isdigit():
+            return float(r.stdout)
     import psutil
     v = psutil.virtual_memory()
     return 100 * v.available / v.total
