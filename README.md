@@ -224,6 +224,13 @@ The bot writes `what_i_learned.md` and the `learned_rules/` folder there itself 
     - Card picks: it leans toward a build early, commits by floor 4-6 using the guide's build rules
       (saved with the run, it then sticks), and skips off-build cards, watching the deck's counts of
       damage, block, AoE, draw and scaling to fill real gaps.
+    - Notes within a run (`stsbot/notes.py`): every question starts from nothing, so the bot adds short notes of what
+      it saw. In a fight: the cards already played this turn, the last three turns with the HP lost in each,
+      earlier fights with the same enemies, and what fights against one enemy, groups and elites have cost so
+      far. For card picks, relics, shops, events, routes and potion swaps: the same totals, the last fights, and
+      the last picks, relics and purchases. At most about 700 characters a question; saved in `data/run.json`, so
+      a restart keeps them, and cleared by a new run. The end of each fight prints a `notes:` line, and the log's
+      `prompt_tokens` says how long each fight question was.
     - `--no-llm` (or the dashboard switch) uses the built-in rules instead. The built-in card values now
       use the tier list in `context/` too.
 21. **Speed** (measured in a 4-player fight: about 13 s per card, the LLM about 1 s of it). The bot now
@@ -353,6 +360,7 @@ Every decision is logged to `logs/YYYYMMDD.jsonl` (state, plan, score, card text
 .venv\Scripts\python -m tests.test_pathplan  # act route planning on a made-up map
 .venv\Scripts\python -m tests.test_review    # run review (stand-in model); --live for the real one
 .venv\Scripts\python -m tests.test_speed     # hover wait, unnamed icons
+.venv\Scripts\python -m tests.test_notes     # the notes about the current fight and run
 .venv\Scripts\python -m tests.test_unstick   # which model gets the screenshot (stand-in Ollama)
 .venv\Scripts\python -m tests.test_brain     # the LLM layer (stand-in model); add --live for the real one
 .venv\Scripts\python -m tests.test_fights   # small numbers on saved fights (limits set for the Mac's reader)

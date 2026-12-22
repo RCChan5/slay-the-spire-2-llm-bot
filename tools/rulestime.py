@@ -50,7 +50,7 @@ def main():
                 if ans is None:
                     failed[n].append(llm.last["error"])
                 else:
-                    tokens[n].append(llm.last["prompt_tokens"])
+                    tokens[n].append(llm.last["tokens"])
     for n in sizes:
         print(f"{n} rules: median {statistics.median(seconds[n]):.1f} s, mean {statistics.mean(seconds[n]):.1f} s, slowest "
               f"{max(seconds[n]):.1f} s, {len(failed[n])} of {len(seconds[n])} without an answer, "

@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .draft import Deck, DeckCard
+from .notes import Notes
 from .ocr import Line
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -76,6 +77,7 @@ class Run:
     act_fights: int = 0  # normal fights and elites entered this act before the current plan
     act_elites: int = 0
     act_floor: int = 0  # the floor the act was counted up on
+    notes: Notes = field(default_factory=Notes)  # what the LLM is told about the run so far
     floor_ahead: int = 0  # a floor read too far ahead to believe yet (not saved)
     just_started: bool = False  # the bot started this run and has not seen its floor yet (not saved)
 
@@ -89,7 +91,7 @@ class Run:
                                         "route_pos": self.route_pos, "route_hp": self.route_hp,
                                         "route_gold": self.route_gold, "route_map": self.route_map,
                                         "act_fights": self.act_fights, "act_elites": self.act_elites,
-                                        "act_floor": self.act_floor,
+                                        "act_floor": self.act_floor, "notes": self.notes.to_json(),
                                         "deck": self.deck.to_json()}, indent=1), encoding="utf-8")
 
     @classmethod
@@ -106,6 +108,7 @@ class Run:
             r.route_hp, r.route_gold = d.get("route_hp", 0), d.get("route_gold", 0)
             r.route_map = d.get("route_map", [])
             r.act_floor = d.get("act_floor", 0)
+            r.notes = Notes(d.get("notes"))
             r.act_fights, r.act_elites = d.get("act_fights", 0), d.get("act_elites", 0)
             return r
         except (OSError, ValueError, KeyError):
@@ -147,6 +150,7 @@ class Run:
                 self.drawn_images, self.drawn_floors = [], []
                 self.build, self.build_floor = "flexible", None
                 self.reviewed = False
+                self.notes = Notes()
                 self.act, self.act_floor, self.route, self.route_pos = 1, 0, [], 0
                 note = f"new run (floor {bar.floor} after {self.floor}); deck reset to the starter deck"
             if bar.floor != self.floor:
@@ -164,6 +168,7 @@ class Run:
         self.drawn_images, self.drawn_floors = [], []
         self.build, self.build_floor = "flexible", None
         self.reviewed = False
+        self.notes = Notes()
         self.act, self.act_floor, self.route, self.route_pos = 1, 0, [], 0
         self.save()
 
