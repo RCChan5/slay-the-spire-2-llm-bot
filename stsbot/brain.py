@@ -23,6 +23,7 @@ from . import llm
 from .cards import parse
 from .planner import Action, Plan, describe
 from .screen import Combat
+from . import shop as sh
 
 OLD_BUILDS = ["Exhaust / infinite", "Self-damage", "Strength", "Barricade", "Strike"]
 
@@ -499,7 +500,7 @@ Reply with JSON only: {"pick": "<exact relic name>", "build": "<one of the build
 
 
 def relic_prompt(relics: list[tuple[str, str]], deck, floor: int, build: str, committed_at: int | None,
-                 hp: int, max_hp: int, owned: list[str] = ()) -> str:
+                 hp: int, max_hp: int, owned: list[str] = (), place: str = "chest") -> str:
     guide = guide_for(build, committed_at, deck)
     rules = learned_rules()
     if rules:
@@ -508,7 +509,7 @@ def relic_prompt(relics: list[tuple[str, str]], deck, floor: int, build: str, co
              f"Current build: {build}" + (f" (committed on floor {committed_at}; it stays)" if committed_at else ""),
              "Deck: " + ", ".join(sorted(d.name for d in deck.cards)), "Deck summary: " + deck_stats(deck), "",
              *(["Relics already owned: " + ", ".join(owned), ""] if owned else []),
-             "Relics in the chest:"]
+             f"Relics in the {place}:"]
     for name, text in relics:
         known = cx.relic_line(name)
         lines.append(f"- {known or name + ': ' + text}")
@@ -526,8 +527,10 @@ class RelicChoice:
 
 
 def decide_relic(relics: list[tuple[str, str]], deck, floor: int, build: str, committed_at: int | None,
-                 hp: int, max_hp: int, owned: list[str] = ()) -> RelicChoice:
-    ans = llm.ask(RELIC_SYSTEM, relic_prompt(relics, deck, floor, build, committed_at, hp, max_hp, owned),
+                 hp: int, max_hp: int, owned: list[str] = (), place: str = "chest") -> RelicChoice:
+    """place: "chest" (treasure room) or "shop"."""
+    system = RELIC_SYSTEM if place == "chest" else RELIC_SYSTEM.replace("a treasure chest", f"a {place}")
+    ans = llm.ask(system, relic_prompt(relics, deck, floor, build, committed_at, hp, max_hp, owned, place),
                   kind=f"relic, floor {floor}")
     if isinstance(ans, dict):
         new_build = str(ans.get("build", build))
@@ -538,6 +541,115 @@ def decide_relic(relics: list[tuple[str, str]], deck, floor: int, build: str, co
         return RelicChoice(names.index(m[0]) if m else 0, new_build, str(ans.get("reason", ""))[:200],
                            "llm" if m else "rules")
     return RelicChoice(0, build, "the first relic (the LLM gave no usable answer)", "rules")
+
+
+# ---------- shops
+SHOP_SYSTEM = """You decide what to buy in a Slay the Spire 2 shop for a bot playing the Ironclad, following the play
+guide below. You may buy several things, one, or nothing: gold can be kept for the next shop.
+
+Rules, in priority order:
+1. The prices of everything you buy must add up to no more than the gold.
+2. A key card of the deck's build comes first. Never buy a card that neither serves the build nor fills a gap the deck
+   shows (damage, block, AoE, draw): every extra card makes the deck slower.
+3. Card removal is strong while the deck has curses, Strikes or Defends.
+4. A relic helps in every fight: buy one that fits the build or fixes a gap.
+5. Potions are for gold nothing better needs, more so when HP is low. One potion slot always stays free.
+
+List the purchases best first. Write "Card removal" to pay for removing a card (the bot picks which).
+Reply with JSON only: {"buy": ["<exact name from the shop>", ...], "reason": "<one short sentence>"}. An empty list means buy nothing."""
+
+
+def shop_prompt(shop: sh.Shop, run: sh.ShopRun, rules: sh.ShopPlan, relic: str | None = None) -> str:
+    deck = run.deck
+    guide = guide_for(run.build, run.committed_at, deck)
+    shops = cx.map_guide_section("5.")  # the user's pathing guide on shops and gold
+    if shops:
+        guide += "\n\n" + shops
+    learned = learned_rules()
+    if learned:
+        guide += "\n\nRules learned from past runs (follow them):\n" + "\n".join(f"- {r}" for r in learned)
+    room = run.potion_room
+    lines = [guide, "", f"Floor {run.floor}. HP {run.hp}/{run.max_hp} ({hp_note(run.hp, run.max_hp)}). GOLD {run.gold}.",
+             f"Current build: {run.build}" + (f" (committed on floor {run.committed_at})" if run.committed_at else ""),
+             "Deck: " + ", ".join(sorted(d.name for d in deck.cards)), "Deck summary: " + deck_stats(deck),
+             f"Potions: {run.potions_held} held, {run.potion_slots} slots: "
+             + (f"you may buy at most {room}." if room else "buy none.")]
+    if run.relics:
+        lines.append("Relics owned: " + "; ".join(cx.relic_line(r) or r for r in run.relics))
+    lines += ["", "For sale:"]
+    for b in sh.wares(shop, run):
+        if b.kind == "card":
+            o = shop.cards[b.index]
+            known = cx.card_line(o.name) if cx.card(o.name) else f"{o.name}: cost {o.cost}, {o.kind}. {o.text}"
+        elif b.kind == "relic":
+            known = "Relic " + (cx.relic_line(b.name) or f"{b.name}: {shop.relics[b.index].text}")
+        elif b.kind == "potion":
+            known = f"Potion {b.name}: {shop.potions[b.index].text}"
+        else:
+            known = f"{sh.REMOVAL}: removes {b.target} from the deck"
+        lines.append(f"- {known} PRICE {b.price}" + ("" if b.price <= run.gold else " (too expensive)"))
+    if relic:
+        lines.append(f"\nOf the relics you can afford, {relic} fits this deck best.")
+    lines.append("\nThe built-in rules would buy: " + (", ".join(b.name for b in rules.buys) or "nothing") + ".")
+    return "\n".join(lines)
+
+
+@dataclass
+class ShopChoice:
+    buys: list[sh.Purchase]  # in the order to buy them; empty: leave without buying
+    reason: str
+    source: str  # "llm" or "rules"
+
+
+def _match_buys(asked: list, shop: sh.Shop, run: sh.ShopRun) -> tuple[list[sh.Purchase], list[str]]:
+    """The asked purchases that can really be made, in order, and what was wrong with the others."""
+    left = sh.wares(shop, run)
+    gold, room = run.gold, run.potion_room
+    buys, wrong = [], []
+    for a in asked:
+        m = difflib.get_close_matches(str(a).strip().lower(), [b.name.lower() for b in left], n=1, cutoff=0.75)
+        b = next((b for b in left if m and b.name.lower() == m[0]), None)
+        if b is None:
+            wrong.append(f"{a} is not for sale (or listed twice)")
+        elif b.price > gold:
+            wrong.append(f"{b.name} costs {b.price} but only {gold} gold is left at that point")
+        elif b.kind == "potion" and room <= 0:
+            wrong.append(f"no potion slot to spare for {b.name}")
+        else:
+            left.remove(b)
+            buys.append(b)
+            gold -= b.price
+            room -= b.kind == "potion"
+    return buys, wrong
+
+
+def decide_shop(shop: sh.Shop, run: sh.ShopRun) -> ShopChoice:
+    """What to buy, best first. The LLM decides; the rules (shop.plan) are the fallback. With two or more
+    affordable relics decide_relic says which one fits; its build answer is not used here (a relic that is
+    only looked at must not decide the build)."""
+    relic = None
+    can_pay = [(r.name, r.text) for r in shop.relics if r.price <= run.gold and r.name not in run.relics]
+    if len(can_pay) > 1:
+        rc = decide_relic(can_pay, run.deck, run.floor, run.build, run.committed_at, run.hp, run.max_hp, run.relics,
+                          place="shop")
+        relic = can_pay[rc.pick][0] if rc.source == "llm" else None
+        if llm.last["error"].startswith("no answer"):  # Ollama is down or stuck: do not wait for it twice
+            rules = sh.plan(shop, run)
+            return ShopChoice(rules.buys, f"rules (the LLM did not answer): {rules.why}", "rules")
+    rules = sh.plan(shop, run, relic)
+    if not any(b.price <= run.gold and (b.kind != "potion" or run.potion_room) for b in sh.wares(shop, run)):
+        return ShopChoice([], "nothing here can be bought", "rules")
+    user = shop_prompt(shop, run, rules, relic)
+    for attempt in range(2):
+        ans = llm.ask(SHOP_SYSTEM, user, kind=f"shop, floor {run.floor}")
+        asked = ans.get("buy") if isinstance(ans, dict) else None
+        if not isinstance(asked, list):
+            break
+        buys, wrong = _match_buys(asked, shop, run)
+        if not wrong or (attempt and buys):  # after a second bad answer, what is legal in it stands
+            return ShopChoice(buys, str(ans.get("reason", ""))[:200], "llm")
+        user += "\n\nYour last answer cannot be bought: " + "; ".join(wrong) + ". Choose again within the gold."
+    return ShopChoice(rules.buys, f"rules (the LLM gave no usable answer): {rules.why}", "rules")
 
 
 def next_queued(c: Combat, queued: tuple) -> Action | None:
