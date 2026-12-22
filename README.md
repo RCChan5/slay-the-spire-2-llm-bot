@@ -25,8 +25,7 @@ Highlights:
 
 ## Setup
 
-**On a Mac, follow [MAC_SETUP.md](MAC_SETUP.md)** (new: not yet tried in a real game, and reading the screen is
-still too slow there). On Windows:
+**On a Mac, follow [MAC_SETUP.md](MAC_SETUP.md)** (new, not yet tried in a real game). On Windows:
 
 Windows, Python 3.12, an NVIDIA GPU (PaddleOCR GPU), and [Ollama](https://ollama.com) with
 `qwen3-vl:8b-instruct` (any fast JSON-capable model works; set `MODEL` in `stsbot/llm.py`). The game runs in
@@ -317,6 +316,7 @@ Every decision is logged to `logs/YYYYMMDD.jsonl` (state, plan, score, card text
 .venv\Scripts\python -m tests.test_review    # run review (stand-in model); --live for the real one
 .venv\Scripts\python -m tests.test_speed     # hover wait, unnamed icons
 .venv\Scripts\python -m tests.test_brain     # the LLM layer (stand-in model); add --live for the real one
+.venv\Scripts\python -m tests.test_fights   # small numbers on saved fights (limits set for the Mac's reader)
 .venv\Scripts\python -m tests.test_screen    # saved screenshots in shots/ (skipped if missing)
 ```
 
