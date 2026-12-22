@@ -5,7 +5,7 @@ context/learned_rules.md. Those rules go into every fight and card-pick prompt (
     python -m stsbot.review            # review the last run in the logs now (also how the bot calls it)
     python -m stsbot.review --story    # only print the run story, no LLM
 
-The full log is far too long for an 8B model, so code writes the story first: each fight with its enemies,
+The full log is far too long for a local model, so code writes the story first: each fight with its enemies,
 HP lost and the turns where more was lost than the plan predicted, the card picks and skips with their
 reasons, campfires, events, potions, and what killed the bot.
 """

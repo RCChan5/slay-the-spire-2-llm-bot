@@ -1696,6 +1696,8 @@ class Bot:
             # Load the model now, in the background, at the size the bot uses: the 35B takes 15 to 30 s to load
             # and would otherwise hold up the first decision.
             import threading
+            if trouble := llm.problem():
+                self.say(trouble)
             threading.Thread(target=llm.warm_up, daemon=True).start()
         if self.play:
             bring_to_front(self.win)
@@ -1976,7 +1978,8 @@ def main(argv=None):
                     help="plan (whole map, guide, LLM), random, teammates (multiplayer votes), off (room by room)")
     ap.add_argument("--no-route-line", action="store_true", help="do not draw the planned route in red")
     ap.add_argument("--no-ding", action="store_true", help="no ding when the bot gets stuck")
-    ap.add_argument("--model", default=None, help="the local Ollama model for decisions (default: qwen3-vl:8b-instruct)")
+    ap.add_argument("--model", default=None, choices=list(llm.MODELS),
+                    help=f"the local Ollama model for decisions (default: {llm.MODEL})")
     ap.add_argument("--capture-shop", action="store_true",
                     help="at the next shop, wait and save screenshots while you browse it (for building the shop step)")
     args = ap.parse_args(argv)

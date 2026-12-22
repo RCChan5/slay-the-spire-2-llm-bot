@@ -225,7 +225,7 @@ async function saveSettings(note) {
   const mode = (document.querySelector("input[name=mapping]:checked") || {}).value || "plan";
   await api("/api/settings", {llm: $("llm").checked, draw: $("draw").checked, still: parseFloat($("still").value || "5"),
                               runs: runs > 0 ? runs : null, mapping: mode, route_line: $("route_line").checked,
-                              ding: $("ding").checked, model: $("model").value || "qwen3-vl:8b-instruct"});
+                              ding: $("ding").checked, model: $("model").value || undefined});
   $(note).textContent = "saved"; setTimeout(() => $(note).textContent = "", 2000);
 }
 $("save").onclick = () => saveSettings("saved");

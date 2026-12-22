@@ -28,14 +28,15 @@ Highlights:
 **On a Mac, follow [MAC_SETUP.md](MAC_SETUP.md)** (new, not yet tried in a real game). On Windows:
 
 Windows, Python 3.12, an NVIDIA GPU (PaddleOCR GPU), and [Ollama](https://ollama.com) with
-`qwen3-vl:8b-instruct` (any fast JSON-capable model works; set `MODEL` in `stsbot/llm.py`). The game runs in
+Qwen4 35B, the only model the bot uses (37 GB; not tried on Windows yet, and most graphics cards cannot hold all
+of it, so decisions may be slow; after 20 s without an answer the built-in rules play). The game runs in
 a 16:9 window (measured at 2560x1440).
 
 ```
 python -m venv .venv
 .venv\Scripts\pip install -r requirements.txt
 # then paddlepaddle-gpu for your CUDA version from PaddlePaddle's index
-ollama pull qwen3-vl:8b-instruct
+ollama pull qwen4:35b-a3b-q4_K_M
 ```
 
 The launchers use `.venv` in this folder (or the `STSBOT_PYTHON` environment variable, else `python`).
@@ -193,8 +194,8 @@ The bot writes `what_i_learned.md` and `learned_rules.md` there itself after eac
     costs the game nothing (measured: a fight decision still takes about 1.1 s).
 
 20. **LLM decisions** (`stsbot/brain.py`, `stsbot/llm.py`, `stsbot/context.py`): a local model in Ollama
-    (`qwen3-vl:8b-instruct`, the user's choice of a fast 8B model; answers in well under a second once
-    loaded) makes the fight and card-pick decisions, with the final say. It reads the user's game knowledge
+    (Qwen4 35B with light thinking, the only one used; 2 to 3 s a decision on an M5 Ultra Mac, measured
+    without the game running) makes the fight and card-pick decisions, with the final say. It reads the user's game knowledge
     in `context/`: all cards, relics and monsters, the card tier list, and the Ironclad play guide (with its
     "Rules for the bot"). Only the entries each decision needs go into the prompt.
     - Fights: after every play the hand is read again and the LLM gets HP, block, energy, the whole hand
@@ -274,13 +275,12 @@ The bot writes `what_i_learned.md` and `learned_rules.md` there itself after eac
     relics go into the fight, card-pick and treasure prompts. The screen counts as settled once the hand,
     energy and End Turn stop moving, so enemies' idle animations no longer delay each turn's first read.
 29. **Getting unstuck with the LLM** (`stsbot/unstick.py`): when the screen has not changed for 90 s, or the
-    bot is about to stop, a local vision model gets the screenshot and a numbered list of things
+    bot is about to stop, the local model gets the screenshot and a numbered list of things
     to press (every text on screen, the check mark, Proceed, Skip, End Turn, the middle, Escape; never
     abandon, quit or the main menu) and picks one. Up to 3 tries per stuck spell, each told what already
     failed; the bot checks whether the screen changed. Every attempt is logged to `logs/unstuck.jsonl` with
     its screenshot in `shots/stuck_*.png`, to fix the real cause later. A ding still sounds when it is stuck.
-    The selected model does this itself if Ollama lists it as able to read pictures; otherwise (`qwen3:14b`)
-    `qwen3-vl:8b-instruct` does, so keep that one pulled too. If it is missing, the log says how to get it.
+    Qwen4 does this too, since it can read pictures. If it is not installed, the log says how to get it.
 
 30. **Shop decisions** (`stsbot/shop.py`, `brain.decide_shop`): **not connected to the game yet**: the bot still
     walks in and out of shops, because reading the shop screen has to be built from screenshots
@@ -342,8 +342,8 @@ prints every OCR line with its position, `python -m tools.poke click 0.5 0.5 nam
 
 Plays full Ironclad runs unattended in single player (multiplayer works too, waiting while teammates act).
 Measured: about 2 to 3 seconds per card once a turn is planned, 6 to 8 seconds for a turn's first card,
-about 1 second per LLM answer on an RTX 5080. Known gaps: enemy powers such as Slippery are not simulated,
-and the 8B model's stated reasons are sometimes wrong even when its move is reasonable.
+about 1 second per LLM answer on an RTX 5080 (all with the earlier 8B model, not Qwen4). Known gaps: enemy powers such as Slippery are not simulated,
+and the model's stated reasons are sometimes wrong even when its move is reasonable.
 
 ## License
 
