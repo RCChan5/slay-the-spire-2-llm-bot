@@ -178,9 +178,12 @@ class Keeper:
         self.stopped = None if f.running else now
         return "start", why
 
-    def not_given_up(self, now: float) -> None:
-        """The game did not go along: try again in an hour, and only start the bot until then."""
-        self.tries, self.last_try, self.given_up = 3, now, now
+    def result(self, now: float, what: str) -> None:
+        """How it went (see do)."""
+        if what == "not given up":  # try again in an hour, and only start the bot until then
+            self.tries, self.last_try, self.given_up = 3, now, now
+        elif what == "no memory":  # not the run's fault: its 15 minutes begin when the bot plays
+            self.tries, self.progress = 0, now
 
 
 # ---------- the machine
@@ -271,19 +274,19 @@ def room_to_start(free=free_memory, sleep=time.sleep) -> bool:
     return False
 
 
-def do(what: str, why: str) -> bool:
-    """False if a run should have been given up and was not."""
+def do(what: str, why: str) -> str:
+    """"" if it worked, "not given up" if the game did not go along, "no memory" if the bot could not be started."""
     stop_bot()
-    done = True
+    result = ""
     if what == "give up":
         r = subprocess.run([sys.executable, "-m", "stsbot.giveup", why], cwd=str(ROOT), capture_output=True, text=True, timeout=240)
         say("  " + (r.stdout.strip().replace("\n", "; ") or r.stderr.strip()[-300:]))
-        done = r.returncode == 0
+        result = "" if r.returncode == 0 else "not given up"
     if not room_to_start():
         say(f"  only {free_memory():.0f}% of memory free; not started, trying again later")
-        return done
+        return result or "no memory"
     start_bot()
-    return done
+    return result
 
 
 def watch() -> None:
@@ -304,8 +307,7 @@ def watch() -> None:
                 if what == "end":
                     return
                 if what:
-                    if not do(what, why):
-                        k.not_given_up(time.time())
+                    k.result(time.time(), do(what, why))
                 errors = 0
             except Exception as e:  # one failed look must not end the night
                 errors += 1

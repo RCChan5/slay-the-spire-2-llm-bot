@@ -74,10 +74,17 @@ check("the next run may be given up too once it has got somewhere", [w for _, w 
       ["start", "give up", "start", "start", "give up"])
 k = Keeper(0)
 play(k, 16, loop)
-k.not_given_up(15 * MIN)
+k.result(15 * MIN, "not given up")
 check("the game did not go along: an hour of peace", play(k, 70, loop, start=16)[0], (75, "give up"))
 
 # not a stuck run
+k, did = Keeper(0), []
+for m in range(100):
+    what, _ = k.look(m * MIN, Facts(running=False, why="watchdog: silent", floor=8, lines=["ding: stuck (x)"]))
+    if what:
+        did.append(what)
+        k.result(m * MIN, "no memory")
+check("no memory to start the bot: tried again and again, the run is kept", (set(did), len(did) > 5), ({"start"}, True))
 wake = lambda m: Facts(running=False, lines=["found the game", "Traceback"], floor=4)
 check("a bot that crashes: started again, the run is kept", {w for _, w in play(Keeper(0), 100, wake)}, {"start"})
 check("a pop-up in front of the game: the run is kept", {w for _, w in play(Keeper(0), 100, lambda m: Facts(
