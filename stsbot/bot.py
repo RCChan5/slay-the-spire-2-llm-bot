@@ -2284,7 +2284,8 @@ class Bot:
                 self.move(*REST)
                 pause(1.0)
                 return False
-        if kind == "unknown" and looks_like_event(lines, W, H):
+        # An event option can promise a "card reward" (Brain Leech).
+        if kind in ("unknown", "reward") and looks_like_event(lines, W, H):
             sig = "event|" + "|".join(sorted(o.title for o in read_options(lines, W, H, EVENT_REGION)))
             if sig != "event|" and (self.play or sig != self.last_summary):
                 self.last_summary = sig
