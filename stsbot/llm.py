@@ -148,6 +148,30 @@ def problem() -> str:
     return ""
 
 
+GROWN = 1.6  # times its size on disk
+
+
+def free_memory() -> str:
+    """Unload the model once it holds much more memory than its own size, and load it again; what was done, or "".
+    Ollama keeps pieces of old questions and never lets go of them on Apple Silicon: 24 GB became 55 GB in 40 minutes
+    of play (2026-12-22, github.com/ollama/ollama/issues/17875)."""
+    def size(what: str) -> int:
+        with urllib.request.urlopen(OLLAMA.replace("/api/chat", what), timeout=3) as r:
+            return next((m.get("size", 0) for m in json.loads(r.read())["models"] if m.get("name") == MODEL), 0)
+    try:
+        now, own = size("/api/ps"), size("/api/tags")
+        if not own or now < own * GROWN:
+            return ""
+        body = json.dumps({"model": MODEL, "keep_alive": 0}).encode()
+        with urllib.request.urlopen(urllib.request.Request(OLLAMA.replace("/api/chat", "/api/generate"), data=body,
+                                                           headers={"Content-Type": "application/json"}), timeout=10):
+            pass
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+    warm_up()
+    return f"{MODEL} had grown to {now / 1e9:.0f} GB (its own size: {own / 1e9:.0f} GB); loaded again"
+
+
 def warm_up():
     """Load the model before the first real decision (the first call is slow)."""
     ask("Answer in JSON.", 'Reply with {"ok": true}.', kind="warm up")

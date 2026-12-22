@@ -14,6 +14,7 @@ import json
 import random
 import re
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -941,6 +942,11 @@ class Bot:
         if self.play:
             self.move(*REST)
         return names
+
+    def free_memory(self):
+        done = llm.free_memory()
+        if done:
+            self.say("  " + done)
 
     def watch_giant(self, c: Combat, names: list[str]) -> list[str]:
         """Remember the Waterfall Giant's Steam Eruption; once it is at 0 HP, put it back into the fight as the
@@ -2259,7 +2265,6 @@ class Bot:
         if self.use_llm:
             # Load the model now, in the background, at the size the bot uses: the 35B takes 15 to 30 s to load
             # and would otherwise hold up the first decision.
-            import threading
             if trouble := llm.problem():
                 self.say(trouble)
             threading.Thread(target=llm.warm_up, daemon=True).start()
@@ -2352,6 +2357,8 @@ class Bot:
         if kind != "treasure_open":
             self.chest_looks = 0
         if kind not in ("combat", "enemy_turn", "unknown"):
+            if self.name_cache and self.play and self.use_llm:  # a fight just ended
+                threading.Thread(target=self.free_memory, daemon=True).start()
             self.name_cache.clear()  # out of the fight: the next fight's enemies are read fresh
             self.intent_cache.clear()  # keyed by turn: the last fight's must not answer for this one
             self.clear_intents.clear()
