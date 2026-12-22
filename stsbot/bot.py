@@ -42,7 +42,7 @@ from .review import review_last_run
 from .mapfull import team_mark
 from .ding import ding
 from .devshots import ShopCapture
-from . import giant, ideas, lookahead, unstick
+from . import giant, ideas, lookahead, solo, unstick
 from . import runlog
 from .foresee import Foresight, Seen
 from .runlog import VERSION
@@ -199,6 +199,8 @@ class Bot:
         self.busy_seen = llm.busy  # the LLM's thinking time that same_since already allows for
         self.dinged = False
         self.unstick_tries = 0  # LLM unstick attempts in this stuck spell
+        self.solo = solo.Solo()  # whether this is surely a solo run: only such a run may be given up
+        self.single = False  # the bot has just clicked "Singleplayer"
         self.unstick_tried: list[str] = []
         self.last_stop = ""
         # Mapping (dashboard, user's choice 2026-11-13): "plan" (whole map, guide rules, the LLM picks),
@@ -417,6 +419,8 @@ class Bot:
             if time.time() - still_since >= self.still_secs:
                 break
         self.remember_pointer()
+        self.solo.doubt(time.time())  # or have opened another run
+        self.single = False
         self.text_cache.clear()  # the user may have played cards meanwhile
         self.intent_cache.clear()
         self.clear_intents.clear()
@@ -2147,6 +2151,8 @@ class Bot:
         if kind == "main_menu":
             if any(l.text.strip().lower() == "continue" for l in lines):
                 self.say("main menu: continuing the saved run")
+                self.solo.doubt(time.time())
+                self.single = False
                 self.click_line(lines, W, H, ["continue"])
                 return True
             if self.max_runs is not None and self.runs_started >= self.max_runs:
@@ -2154,7 +2160,7 @@ class Bot:
                 self.finished = True
                 return False
             self.say("main menu: starting a new run")
-            self.click_line(lines, W, H, ["singleplayer"])
+            self.single = self.click_line(lines, W, H, ["singleplayer"]) is not None
             return True
         if kind == "mode_select":
             self.say("mode: Standard")
@@ -2182,12 +2188,18 @@ class Bot:
                 self.state.ascension = int(asc)
             self.review_unreviewed()
             self.state.new_run()  # a new deck from the start, not only when the floor number drops
+            if self.single and self.mapping != "teammates":
+                self.solo.begin(time.time())
+            else:  # someone else opened this screen: it may be a co-op lobby
+                self.solo.end()
+            self.single = False
             self.event_added = None
             self.say(f"  new run: tracked deck reset to the starter deck ({len(self.state.deck.cards)} cards)")
             self.log(kind="new_run", ascension=asc, version=VERSION, off=sorted(ideas.off))
             pause(2.5)
             return True
         if kind == "game_over":
+            self.solo.end()
             text = " ".join(l.text for l in lines)
             self.say(f"game over screen: {text[:120]}")
             won = bool(re.search(r"\bvictory\b", text, re.I))
@@ -2844,6 +2856,8 @@ class Bot:
             bar.floor = got[0] if got and got[0] >= self.state.floor else None  # a new run needs the clear read
         else:
             self.floor_x = bar.floor_x
+        if self.play and kind not in ("main_menu", "mode_select", "char_select", "game_over"):
+            self.solo.look(bar, time.time())
         note = self.state.see(bar)
         pile = next((l.text for l in lines if l.center[1] / H > 0.9
                      and re.search(r"choose\s*(a|\d+)\s*cards?\s*to\s*(put|add|return|place)", l.text, re.I)), None)

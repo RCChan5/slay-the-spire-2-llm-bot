@@ -8,7 +8,8 @@ keep running the bot to collect data").
 
 It starts the bot again when it has stopped, also when it has played the runs it was asked to, and helps when nothing
 new has happened for a while. A run that is still stuck after 15 minutes is written down in stuck_runs/ and given up, and
-a fresh one starts (the user's rule, see stsbot/giveup.py). Stuck means: the bot was started again, and since then
+a fresh one starts (the user's rule, see stsbot/giveup.py). Only a run that is surely a solo one is given up; any other is
+written down, and the bot is started again. Stuck means: the bot was started again, and since then
 floor, HP, gold and the enemies' HP are the same. A pause, a hold, a locked screen, a bot that
 crashes or low memory is not a stuck run. If a fresh run gets stuck at once too, the fault is hardly in the run: then it
 gives up at most one an hour. It leaves the bot alone
