@@ -2,6 +2,7 @@
 
 import sys
 
+from stsbot.giant import NAME, Eruption, prompt_line
 from stsbot.cards import effects_for, parse
 from stsbot.planner import plan_turn
 from stsbot.screen import Card, Combat, Enemy
@@ -204,6 +205,24 @@ c = Combat(50, 80, 0, 0, 3, 2, hand(B, D, D), [Enemy(60, 60, 0.75, 0.7, 20, 1, i
 check("3 HP paid to block 10", sorted(c.hand[a.card].name for a in plan_turn(c).actions), ["Bloodletting", "Defend", "Defend"])
 c.hp = 3
 check("never when it would kill", plan_turn(c).actions, [])
+
+# The Waterfall Giant explodes one turn after it is at 0 HP (run 2 of 2026-12-22 ended both turns without block).
+BOSS = Enemy(12, 240, 0.75, 0.7, 13, 1, intent_attack=True, statuses={"Steam Eruption": 36})
+er = Eruption()
+check("no other fight gets a stand-in", er.stand_in(Combat(37, 80, 0, 3, 3, 10, [], [])), None)
+er.see(BOSS, 10)
+check("Steam Eruption: the higher of the number read and 15 + 3 a turn", er.steam, 39)
+check("20 at the start from Ascension 9", Eruption.expected(10, 9), 44)
+check("while it lives nothing changes", er.stand_in(Combat(37, 80, 0, 3, 3, 10, [], [BOSS])), None)
+dying = Combat(37, 80, 0, 1, 3, 10, hand(S, D), [])
+dying.enemies = [er.stand_in(dying)]
+check("the turn it falls: nothing comes", (dying.enemies[0].incoming, plan_turn(dying).actions), (0, []))
+last = Combat(37, 80, 0, 3, 3, 11, hand(S, D, S, D), [])
+last.enemies = [er.stand_in(last)]
+check("the next turn: the explosion", last.enemies[0].incoming, 39)
+check("all block, no attacks", [last.hand[a.card].name for a in plan_turn(last).actions], ["Defend", "Defend"])
+check("it is told as such", ("EXPLODES FOR 39" in prompt_line(last.enemies[0], NAME), "at 0 HP" in prompt_line(BOSS, NAME),
+                             prompt_line(BOSS, "Vantom")), (True, True, ""))
 
 print(f"test_planner: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

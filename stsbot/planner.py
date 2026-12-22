@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from .giant import ERUPTING
 from .screen import Combat
 
 UPGRADE_HAND_VALUE = 1.5  # Armaments: a card in hand gets better for the rest of the fight
@@ -72,7 +73,7 @@ def plan_turn(c: Combat, options: list | None = None) -> Plan:
     """The best plan. If options is a list, it is filled with the best plan for each different first
     play (for the LLM to choose from), best first."""
     start = [_Foe(e.hp, e.incoming, e.statuses.get("Vulnerable", 0), 0, e.block, e.statuses.get("Slippery", 0),
-                  e.statuses.get("Hardened Shell"), e.statuses.get("Hard to Kill", 0))
+                  0 if ERUPTING in e.statuses else e.statuses.get("Hardened Shell"), e.statuses.get("Hard to Kill", 0))
              for e in c.enemies]
     from .handpick import BAD_CARDS
     bad_in_hand = sum(1 for card in c.hand if card.name.rstrip("+") in BAD_CARDS
