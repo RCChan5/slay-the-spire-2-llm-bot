@@ -22,9 +22,19 @@ THINK = {MAC_MODEL: "low", PC_MODEL: "low"}  # think a little first (better answ
 THINK_TOKENS = 2600  # extra room for them: thinking counts towards num_predict
 TIMEOUT = 20.0  # seconds; the user allows about 10 per decision, this is the hard stop
 REVIEW_TIMEOUT = 120.0  # a run review writes much more
-OPTIONS = {"temperature": 0.2, "num_ctx": 8192, "num_predict": 400}
+# Elite and boss fights, card picks and routes get more thought (user's request, 2026-12-22): ask(..., careful=True).
+# If it is not done in time, the question is asked again with light thinking. Both limits together stay below the
+# 90 s of silence that the dashboard (now.py) calls stuck.
+CAREFUL_THINK = "high"  # Qwen4's own default level; Ollama 0.40.21 treats "medium" the same
+CAREFUL_TOKENS = 7000
+CAREFUL_TIMEOUT = 45.0
+# One window size for every question: another size would make Ollama load the model again.
+OPTIONS = {"temperature": 0.2, "num_ctx": 16384, "num_predict": 400}
 
-last = {"seconds": 0.0, "error": "", "raw": "", "tokens": 0}  # the last call, for the log; tokens: the question's length
+last = {"seconds": 0.0, "error": "", "raw": "", "tokens": 0,  # the last call, for the log; tokens: the question's length
+        "think": "", "gave_up": False}  # how it thought, and whether careful thinking ran out of time or room
+tell = None  # a function for the log (Bot.say), called before each longer think, so the bot does not look stuck
+busy = 0.0  # seconds spent waiting for the model so far: the screen does not change meanwhile, which is not "stuck"
 
 # What the dashboard shows as the LLM thinks: the call in progress (its answer as it streams in) and
 # the recent calls. Written to small files at most every LIVE_EVERY seconds, so the bot is not slowed.
@@ -55,12 +65,38 @@ def _add_history(entry: dict):
 
 
 def ask(system: str, user: str, model: str | None = None, kind: str = "", options: dict | None = None,
-        images: list[str] | None = None) -> dict | None:
-    """Ask the model; the answer streams in (shown live on the dashboard) and is parsed as JSON at the end."""
+        images: list[str] | None = None, careful: bool = False) -> dict | None:
+    """Ask the model; the answer streams in (shown live on the dashboard) and is parsed as JSON at the end.
+    careful: think longer first; if that does not end in an answer, ask again with light thinking."""
+    global busy
     model = model or MODEL  # the dashboard's choice, set at start (--model)
+    t = time.time()
+    last["gave_up"] = False
+    try:
+        if careful and model in THINK:
+            if tell:
+                tell(f"  thinking longer: {kind}")
+            ans, thinking = _ask(system, user, model, kind + ", thinking longer", options, images, CAREFUL_THINK,
+                                 CAREFUL_TOKENS, CAREFUL_TIMEOUT)
+            if ans is not None or not thinking:  # not thinking: Ollama is down or stuck, so do not wait for it twice
+                return ans
+            last["gave_up"] = True
+            if tell:
+                tell(f"  no answer after {time.time() - t:.0f} s: asking again with light thinking")
+        limit = REVIEW_TIMEOUT if options and options.get("num_predict", 0) > OPTIONS["num_predict"] else TIMEOUT
+        return _ask(system, user, model, kind, options, images, THINK.get(model), THINK_TOKENS, limit)[0]
+    finally:
+        last["seconds"] = time.time() - t  # both tries
+        busy += last["seconds"]
+
+
+def _ask(system: str, user: str, model: str, kind: str, options: dict | None, images: list[str] | None,
+         think: str | None, think_tokens: int, limit: float) -> tuple[dict | None, bool]:
+    """One call: (the answer or None, whether the model had begun to think or answer)."""
+    began = False
     opts = dict(options or OPTIONS)
-    if model in THINK:
-        opts["num_predict"] = opts.get("num_predict", OPTIONS["num_predict"]) + THINK_TOKENS
+    if think:
+        opts["num_predict"] = opts.get("num_predict", OPTIONS["num_predict"]) + think_tokens
     body = json.dumps({
         "model": model,
         "messages": [{"role": "system", "content": system},
@@ -68,7 +104,7 @@ def ask(system: str, user: str, model: str | None = None, kind: str = "", option
         "format": "json",
         "stream": True,
         "keep_alive": "30m",  # stay loaded between decisions
-        **({"think": THINK[model]} if model in THINK else {}),
+        **({"think": think} if think else {}),
         "options": opts,
     }).encode()
     req = urllib.request.Request(OLLAMA, data=body, headers={"Content-Type": "application/json"})
@@ -78,15 +114,16 @@ def ask(system: str, user: str, model: str | None = None, kind: str = "", option
     _write_live(entry)
     parts: list[str] = []
     shown = t
-    last["tokens"] = 0
+    last.update(tokens=0, think=think or "")
     try:
-        limit = REVIEW_TIMEOUT if options and options.get("num_predict", 0) > OPTIONS["num_predict"] else TIMEOUT
         with urllib.request.urlopen(req, timeout=limit) as r:
             for raw in r:
                 if not raw.strip():
                     continue
                 chunk = json.loads(raw.decode())
-                parts.append(chunk.get("message", {}).get("content", ""))
+                message = chunk.get("message", {})
+                parts.append(message.get("content", ""))
+                began = began or bool(message.get("thinking") or message.get("content"))
                 if time.time() - shown > LIVE_EVERY:
                     shown = time.time()
                     entry.update(text="".join(parts), seconds=round(shown - t, 1))
@@ -98,7 +135,7 @@ def ask(system: str, user: str, model: str | None = None, kind: str = "", option
                     raise TimeoutError("took too long")
         text = "".join(parts)
         last.update(seconds=time.time() - t, error="", raw=text)
-        return json.loads(text)
+        return json.loads(text), began
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         last.update(seconds=time.time() - t, error=f"no answer: {e}", raw="")
     except ValueError as e:
@@ -107,7 +144,7 @@ def ask(system: str, user: str, model: str | None = None, kind: str = "", option
         entry.update(text="".join(parts), done=True, seconds=round(time.time() - t, 1), error=last["error"])
         _write_live(entry)
         _add_history(entry)
-    return None
+    return None, began
 
 
 def capabilities(model: str) -> set[str] | None:

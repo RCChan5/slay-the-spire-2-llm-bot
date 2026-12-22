@@ -154,6 +154,7 @@ class Bot:
         self.use_ding = use_ding  # ding when stuck (user's request, 2026-11-13)
         self.same_sig: tuple | None = None  # what the screen showed, to notice when nothing changes
         self.same_since = time.time()
+        self.busy_seen = llm.busy  # the LLM's thinking time that same_since already allows for
         self.dinged = False
         self.unstick_tries = 0  # LLM unstick attempts in this stuck spell
         self.unstick_tried: list[str] = []
@@ -315,6 +316,7 @@ class Bot:
         clock is left out). Any change ends the episode."""
         sig = (kind, tuple(sorted(l.text for l in lines if l.center[1] / H > 0.07)))
         now = time.time()
+        thought, self.busy_seen = llm.busy - getattr(self, "busy_seen", llm.busy), llm.busy
         if getattr(self, "shop_capture", None) is not None and self.shop_capture.running:
             self.same_sig, self.same_since = sig, now  # waiting in the shop on purpose: not stuck
             return
@@ -324,6 +326,7 @@ class Bot:
         if sig != self.same_sig:
             self.same_sig, self.same_since, self.dinged = sig, now, False
             return
+        self.same_since += thought  # nothing changes while the LLM thinks: that is not stuck
         limit = STUCK_SECS
         if kind == "unknown":  # in a fight it may just be a long animation: more patience there
             limit = UNKNOWN_SECS * (3 if getattr(self, "name_cache", None) else 1)
@@ -333,6 +336,7 @@ class Bot:
             if not self.try_unstick(why) and self.unstick_tries >= UNSTICK_TRIES:
                 self.same_since = now + STUCK_SECS - limit  # another full wait before the next round of tries
                 self.unstick_tries, self.unstick_tried = 0, []
+            self.busy_seen = llm.busy  # its answers are part of getting unstuck, not of a decision
 
     def wait_until_free(self, why: str):
         """Paused because the user took the mouse: carry on once the game is in front and the mouse has
@@ -1225,7 +1229,7 @@ class Bot:
                     self.potion_nudges.add(c.turn)
                 ch = decide_fight(c, options, names, self.relics, plan, new_cards, self.fight_build_plan(),
                                   potions, spend, belt_slots(img, self.state.ascension), len(belt), nudge,
-                                  self.state.notes.fight_lines())
+                                  self.state.notes.fight_lines(), self.fight_kind(c))
             if potions and ch.potion is None and rule.potion is not None and (
                     ch.source == "simulator"
                     or (spend == "emergency" and not any(isinstance(s, PotionStep) for s in ch.rest))):
@@ -1253,7 +1257,7 @@ class Bot:
             self.say(f"  {ch.source}: {what} ({ch.reason}){secs}")
             self.log(kind="llm_fight", choice=what, reason=ch.reason, source=ch.source, enemies=list(self.name_cache.values()),
                      seconds=round(llm.last["seconds"], 2), error=llm.last["error"],
-                     prompt_tokens=llm.last["tokens"])
+                     thinking=llm.last["think"], gave_up=llm.last["gave_up"], prompt_tokens=llm.last["tokens"])
         self.times["think"] = time.time() - t0
         t0 = time.time()
         if first is not None:
@@ -2476,6 +2480,7 @@ class Bot:
         set_state("playing" if self.play else "advising")
         doing.clear_note()  # "installing a fix" is over
         if self.use_llm:
+            llm.tell = self.say
             # Load the model now, in the background, at the size the bot uses: the 35B takes 15 to 30 s to load
             # and would otherwise hold up the first decision.
             import threading

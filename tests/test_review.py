@@ -70,7 +70,7 @@ answers = []
 real_ask = llm.ask
 
 
-def fake_ask(system, user, model=None, kind="", options=None):
+def fake_ask(system, user, model=None, kind="", options=None, careful=False):
     llm.last.update(seconds=0.0, error="", raw="")
     return answers.pop(0) if answers else None
 

@@ -147,7 +147,7 @@ check("a run saved before there were notes loads", (Run.load().floor, Run.load()
 asked = []
 
 
-def fake_ask(system, user, model=None, kind="", options=None, images=None):
+def fake_ask(system, user, model=None, kind="", options=None, images=None, careful=False):
     llm.last.update(seconds=0.0, error="", raw="")
     asked.append(user)
     return None
