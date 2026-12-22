@@ -51,6 +51,7 @@ from .brain import (committed_build, decide_deck_select, decide_event, decide_pi
                     decide_upgrade)
 from . import shop as sh
 from . import shopread
+from .cards import is_minus, parse
 from . import mapfull, pathplan as pp
 from .route import deck_power
 from .brain import (FightChoice, PotionStep, decide_fight, decide_pick, decide_swap, match_potion, next_queued,
@@ -232,6 +233,7 @@ class Bot:
         self.shell_seen: tuple | None = None  # (turn, enemy x) whose Hardened Shell showed a number
         self.event_added: tuple | None = None  # the event option whose card was put into the tracked deck
         self.floor_x = 0.443  # where the floor number was last read (this is with 3 potion slots)
+        self.minus: dict[str, bool] = {}  # is this fight's Strength or Dexterity below 0?
         self.chest_looks = 0  # how often the middle of an open chest was pointed at
         self.synced_floor = -1
         self.last_room = ""  # the kind of room last chosen on the map (a treasure room needs its chest clicked)
@@ -1157,6 +1159,26 @@ class Bot:
         if done:
             self.say("  " + done)
 
+    def fix_signs(self, c: Combat) -> None:
+        """Give a Strength or Dexterity below 0 its minus: Qwen4 once counted on 21 block when its cards gave 9."""
+        for name, attr, less in (("Dexterity", "block", "Frail"), ("Strength", "damage", "Weak")):
+            n = c.statuses.get(name, 0)
+            if n <= 0:
+                self.minus.pop(name, None)
+                continue
+            pairs = []
+            for card in c.hand:
+                known = cx.card(card.name) if cx.available() else None
+                base = getattr(parse(known.get("text_upgraded" if card.name.endswith("+") else "text") or "",
+                                     str(known.get("type", "")).title()), attr) if known else 0
+                if base and card.effects:
+                    pairs.append((getattr(card.effects, attr), base))
+            found = is_minus(n, pairs, 0.75 if less in c.statuses else 1.0)
+            if found is not None:
+                self.minus[name] = found
+            if self.minus.get(name):
+                c.statuses[name] = -n
+
     def watch_giant(self, c: Combat, names: list[str]) -> list[str]:
         """Remember the Waterfall Giant's Steam Eruption; once it is at 0 HP, put it back into the fight as the
         explosion to block (see giant.py). Returns the enemies' names."""
@@ -1284,6 +1306,7 @@ class Bot:
                 card.cost = costs[card.name]
             if (c.turn, card.name) in self.blocked:
                 card.effects.unplayable = True
+        self.fix_signs(c)
         if self.play and c.hand:
             self.move(*REST)
             pause(0.1)
@@ -2769,6 +2792,7 @@ class Bot:
             self.intent_cache.clear()  # keyed by turn: the last fight's must not answer for this one
             self.clear_intents.clear()
             self.shell_seen = None
+            self.minus.clear()
             self.eruption = giant.Eruption()
             self.foresight = Foresight(cx.monster)
             self.intent_places.clear()

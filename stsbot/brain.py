@@ -260,6 +260,16 @@ def _enemy_lines(c: Combat, names: list[str]) -> list[str]:
     return out
 
 
+def shown_now(card) -> str:
+    """The damage and block printed on the card in this fight, where Strength and the like changed them."""
+    d, e = cx.card(card.name), card.effects
+    if d is None or e is None or not e.known:
+        return ""
+    base = parse(d.get("text_upgraded" if card.name.endswith("+") else "text") or "", str(d.get("type", "")).title())
+    now = [f"{getattr(e, a)} {a}" for a in ("damage", "block") if getattr(base, a) and getattr(e, a) != getattr(base, a)]
+    return f" (RIGHT NOW it gives {' and '.join(now)}, with your statuses counted)" if now else ""
+
+
 def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[str], new_cards: list[str] = (),
                  build_plan: str = "", potion_info: list[str] = (), notes: list[str] = (),
                  build: str | None = None) -> str:
@@ -274,6 +284,7 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
         line = cx.card_line(card.name)
         if cx.card(card.name) is None and card.effects is not None and card.effects.text:
             line = f"{card.name}: (not in the card list; its text read on screen) {card.effects.text}"
+        line += shown_now(card)
         if card.x_cost:
             line += " (X cost: spends ALL energy left; its effect repeats once per energy spent)"
         e = card.effects

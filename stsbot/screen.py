@@ -137,7 +137,7 @@ def screen_kind(lines: list[Line], W: int, H: int) -> str:
                 "the defect", "the regent", "the necrobinder"}:  # the big name, read as one or two lines
         return "char_select"
     if re.search(r"\b(vanquished|consciousness fades|defeat|victory|game over|you died|slain|conquered|"
-                 r"inadequately prepared)\b", texts):
+                 r"inadequately prepared)\b", texts) or any(re.fullmatch(r"defeated\W*", w) for w in words):
         return "game_over"
     if "neow" in texts and not re.search(r"\bproceed\b", texts):
         return "neow"

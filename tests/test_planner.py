@@ -224,5 +224,39 @@ check("all block, no attacks", [last.hand[a.card].name for a in plan_turn(last).
 check("it is told as such", ("EXPLODES FOR 39" in prompt_line(last.enemies[0], NAME), "at 0 HP" in prompt_line(BOSS, NAME),
                              prompt_line(BOSS, "Vantom")), (True, True, ""))
 
+# Lagavulin Matriarch, run 3 of 2026-12-22: "Dexterity 4" on screen was -4.
+from types import SimpleNamespace  # noqa: E402
+
+from stsbot import bot, brain, context as cx  # noqa: E402
+from stsbot.cards import is_minus  # noqa: E402
+from stsbot.ocr import Line  # noqa: E402
+from stsbot.screen import screen_kind  # noqa: E402
+
+check("Dexterity -4: Defend shows 1", is_minus(4, [(1, 5), (4, 8)]), True)
+check("Dexterity +4: Defend shows 9", is_minus(4, [(9, 5)]), False)
+check("with Frail: 5 + 4 gives 6", is_minus(4, [(6, 5)], 0.75), False)
+check("a card whose number was not read says nothing", is_minus(4, [(5, 5)]), None)
+cx.available = lambda: True
+cx.card = lambda n: {"Defend": {"type": "Skill", "text": "Gain 5 Block."}, "Strike": {"type": "Attack", "text": "Deal 6 damage."}}.get(n)
+b = SimpleNamespace(minus={})
+c = Combat(29, 80, 0, 3, 3, 10, hand(("Defend", 1, "Gain 1 Block.", "Skill"), ("Strike", 1, "Deal 4 damage.", "Attack")), [],
+           statuses={"Dexterity": 4, "Strength": 2})
+bot.Bot.fix_signs(b, c)
+check("both get their minus", c.statuses, {"Dexterity": -4, "Strength": -2})
+c2 = Combat(29, 80, 0, 0, 3, 10, [], [], statuses={"Dexterity": 4})
+bot.Bot.fix_signs(b, c2)
+check("and keep it with no card in hand to tell", c2.statuses, {"Dexterity": -4})
+check("Qwen4 is told what the card gives now", "gives 1 block," in brain.shown_now(c.hand[0]), True)
+check("nothing is added when the card is unchanged", brain.shown_now(hand(D)[0]), "")
+
+
+def screen_of(*texts):
+    return screen_kind([Line(t, (900, 200 + 90 * i, 200, 40), 1.0) for i, t in enumerate(texts)], 1920, 1080)
+
+
+check("both end screens of a lost run", (screen_of("Defeated!", "Death is whimsical today.", "Continue"),
+      screen_of("Defeated!", "The Ironclad was cut in half by the Lagavulin Matriarch.", "Main Menu")), ("game_over", "game_over"))
+check("a story about someone defeated is none", screen_of("It was defeated long ago.", "Leave"), "unknown")
+
 print(f"test_planner: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
