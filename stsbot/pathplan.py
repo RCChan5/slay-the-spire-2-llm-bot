@@ -278,7 +278,7 @@ def pick_route(routes: list[Route], st: State, deck_note: str, notes: list[str] 
     if len(routes) == 1:
         return RoutePick(routes[0], "the only route", "rules")
     ans = llm.ask(ROUTE_SYSTEM, route_prompt(routes, st, deck_note, notes), kind=f"route, act {st.act}",
-                  options={**llm.OPTIONS, "num_predict": 200}, careful=True)
+                  options={**llm.OPTIONS, "num_predict": 200}, careful="route" in llm.CAREFUL_FOR)
     if isinstance(ans, dict):
         try:
             k = int(ans.get("route"))

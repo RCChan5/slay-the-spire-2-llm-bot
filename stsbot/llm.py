@@ -25,6 +25,7 @@ REVIEW_TIMEOUT = 120.0  # a run review writes much more
 # Elite and boss fights, card picks and routes get more thought (user's request, 2026-12-22): ask(..., careful=True).
 # If it is not done in time, the question is asked again with light thinking. Both limits together stay below the
 # 90 s of silence that the dashboard (now.py) calls stuck.
+CAREFUL_FOR = ("fight", "pick", "route")  # which of them do; () is light thinking everywhere
 CAREFUL_THINK = "high"  # Qwen4's own default level; Ollama 0.40.21 treats "medium" the same
 CAREFUL_TOKENS = 7000
 CAREFUL_TIMEOUT = 45.0

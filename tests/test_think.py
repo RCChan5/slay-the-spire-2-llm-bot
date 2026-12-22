@@ -95,6 +95,7 @@ llm.urllib.request.urlopen, llm.CAREFUL_TIMEOUT = real, keep
 
 # ---------- which decisions get it
 asked, answers = [], []
+llm.CAREFUL_FOR = ("fight", "pick", "route")  # whatever the bot plays with
 
 
 def fake_ask(system, user, model=None, kind="", options=None, careful=False):
@@ -126,6 +127,12 @@ st = pp.State(1, 70, 80, 99, False)
 nodes = [pp.Node(k, 0, 0.0, u) for k, u in (("enemy", [2]), ("unknown", [2]), ("rest", []))]
 pp.pick_route(pp.top_routes(nodes, [0, 1], st), st, "starter")
 check("card picks and routes", asked, [("card pick, floor 3", True), ("route, act 1", True)])
+llm.CAREFUL_FOR = ()
+asked.clear()
+brain.decide_fight(c, options, [""], [], best, room="boss")
+brain.decide_pick([Offer("Bash", 2, "Attack", "Deal 8 damage.", 0.3, 0.4)], Deck.starter(), 3, "flexible", None, True, 60, 80, 0)
+pp.pick_route(pp.top_routes(nodes, [0, 1], st), st, "starter")
+check("set aside: light thinking everywhere", [a[1] for a in asked], [False, False, False])
 
 print(f"test_think: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

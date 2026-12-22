@@ -373,7 +373,7 @@ def decide_fight(c: Combat, options: list[Plan], names: list[str], relics: list[
     attempts = 2
     attempt = 0
     kind = ("" if room == "normal" else room + " ") + f"fight, turn {c.turn}" + (", new cards" if new_cards else "")
-    careful = room in CAREFUL_FIGHTS
+    careful = "fight" in llm.CAREFUL_FOR and room in CAREFUL_FIGHTS
     while attempt < attempts:
         ans = llm.ask(system, user, kind=kind, careful=careful)
         careful = careful and not llm.last["gave_up"]  # it ran out of time once: no second long wait this turn
@@ -507,7 +507,7 @@ def decide_pick(offers, deck, floor: int, build: str, committed_at: int | None, 
                 notes: list[str] = ()) -> PickChoice:
     ans = llm.ask(PICK_SYSTEM, pick_prompt(offers, deck, floor, build, committed_at, can_skip, hp, max_hp, relics,
                                              notes),
-                  kind=f"card pick, floor {floor}", careful=True)
+                  kind=f"card pick, floor {floor}", careful="pick" in llm.CAREFUL_FOR)
     if isinstance(ans, dict):
         new_build = str(ans.get("build", build))
         new_build = canonical_build(new_build, build)
