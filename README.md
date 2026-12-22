@@ -251,7 +251,13 @@ The bot writes `what_i_learned.md` and the `learned_rules/` folder there itself 
     prompt gets 15 of these rules: general ones until the deck commits to a build, then up to 10 of that build's
     own first and general ones after them (more general ones if the build has fewer). `MAX_RULES` in
     `stsbot/review.py` is the 15; `python -m tools.rulestime` times other numbers (stop the bot first). An
-    older single `learned_rules.md` is used as the general list until `general.md` exists. Lessons and rules must fit the play guide's strategy
+    older single `learned_rules.md` is used as the general list until `general.md` exists.
+    Before anything is kept, `stsbot/rulecheck.py` compares it with the logs, the card data and the build guides:
+    an event option blamed for HP it does not cost, a card called an attack, skill, Power, block or AoE card that it
+    is not, a build told to skip its own key card. A wrong statement goes back to the LLM with the fact and is
+    dropped if it stays wrong. The log also says how the bot died; if a boss at 0 HP still killed it and the review
+    leaves that out, the rule is added. Rules that were already in a file are never dropped by this check, and it
+    cannot tell whether a rule is good advice. `python -m stsbot.rulecheck` checks the stored rules by hand. Lessons and rules must fit the play guide's strategy
     (commit to a build, skip what does not serve it). It takes about 5 to 10 seconds, once per run (a restart
     on the game-over screen does not review again). `python -m stsbot.review` reviews the last run by hand;
     `--story` only prints the story. The dashboard shows the rules in use, all lists and the latest review. These files are
@@ -350,6 +356,7 @@ Every decision is logged to `logs/YYYYMMDD.jsonl` (state, plan, score, card text
 .venv\Scripts\python -m tests.test_draft     # card reward choices, no game needed
 .venv\Scripts\python -m tests.test_route     # route choices (made-up maps + saved map shots)
 .venv\Scripts\python -m tests.test_potions   # potion rules
+.venv\Scripts\python -m tests.test_rulecheck # learned rules against the facts
 .venv\Scripts\python -m tests.test_potionplay   # potions in play: a stand-in model and game
 .venv\Scripts\python -m tests.test_shop      # what to buy, on made-up shops
 .venv\Scripts\python -m tests.test_shopread  # reading the shop and buying, with a stand-in game
