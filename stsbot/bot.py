@@ -192,6 +192,7 @@ class Bot:
         self.relic_slots = -1  # how many relic icons were there when last read
         self.map_tries = 0
         self.room_unfinished = (-1, 0)  # (floor, how often its map opened before the room was finished)
+        self.event_added: tuple | None = None  # the event option whose card was put into the tracked deck
         self.floor_x = 0.443  # where the floor number was last read (this is with 3 potion slots)
         self.chest_looks = 0  # how often the middle of an open chest was pointed at
         self.synced_floor = -1
@@ -1298,6 +1299,8 @@ class Bot:
         last = pp.State(s.act, s.route_hp, s.max_hp, s.route_gold, st.strong) if s.route else None
         why = ("a fresh act map" if fresh else "the plan did not match the map" if self.force_replan
                else "no plan for this act yet" if not s.route else None)
+        if not why and self.mapping == "plan" and s.route_pos >= len(s.route) and self.rooms_left() > 3:
+            why = "the last plan ended well before the boss"
         self.force_replan = False
         if not why and here is not None and s.route_pos < len(s.route) and self.mapping != "random":
             why = pp.should_replan(st, last, here["kind"])  # a random route is kept for the whole act
@@ -1460,6 +1463,12 @@ class Bot:
         self.say(f"  whole map: {len(fm.rooms)} rooms in {len(fm.rows)} rows")
         return fm
 
+    def rooms_left(self) -> int:
+        """About how many rooms are left before the act's boss (seen: act 1's last campfire is floor 16; act 2 had
+        14 rooms after the Ancient)."""
+        s = self.state
+        return max(0, (16 if s.act == 1 else s.act_floor + 14) - s.floor)
+
     def plan_route(self, st, here, why, again: bool = False):
         s = self.state
         kept = {k: getattr(s, k) for k in ("route", "route_pos", "route_map", "act_fights", "act_elites")}
@@ -1497,7 +1506,10 @@ class Bot:
             return None
         # Every route goes up to the last row, below the boss. If none does, paths were missed on this read.
         # (One row less is fine: a stray icon can make a row too many.)
-        if self.mapping == "plan" and max(nodes[r.nodes[-1]].row for r in routes) < len(fm.rows) - 2:
+        # And a map read only in part has too few rows itself: the floor says how many rooms must be left.
+        longest = max(len(r.nodes) for r in routes)
+        if self.mapping == "plan" and (max(nodes[r.nodes[-1]].row for r in routes) < len(fm.rows) - 2
+                                       or longest < self.rooms_left() - 3):
             self.save_shot(self.frame(), "route_short")
             old_left = kept["route_pos"] < len(kept["route"])
             if not again or old_left:
@@ -1771,12 +1783,25 @@ class Bot:
                  values=[v for v, _ in vals], pick=opts[i].title, source=source, reason=reason, play=self.play)
         if not self.play:
             return False
+        self.track_event_card(title, opts[i])
         self.guard()
         inputs.click(self.win, opts[i].x, opts[i].y)
         self.remember_pointer()
         self.move(*REST)
         pause(1.5)
         return True
+
+    def track_event_card(self, title: str, option) -> None:
+        """"Remove 2 Strikes. Add Ultimate Strike to your Deck.": the named card goes into the tracked deck, once
+        also when the option has to be clicked again."""
+        m = re.search(r"\bAdd\s+(?:an?\s+|(\d)\s+)?([A-Z][A-Za-z' !-]+?)\s+to\s+your\s+Deck", option.text)
+        what = (self.state.floor, title, option.title)
+        if m and what != self.event_added:
+            self.event_added = what
+            for _ in range(int(m.group(1) or 1)):
+                self.state.add(clean_name(m.group(2)), "", "", None)
+            self.state.save()
+            self.say(f"  deck: added {m.group(2)}")
 
     def event_story(self, img, title: str) -> str:
         """The event's story text, between its title and the option boxes (right half). It is faint grey on

@@ -279,6 +279,21 @@ def choose_two(confirms_needed):
 check("two different Strikes, then the check mark", choose_two(1), (True, 2, 2, 3))
 check("it does not go away: stop, the cards are not clicked again", choose_two(99), ("stuck", 2, 2, 5))
 
+b6 = Bot.__new__(Bot)
+from stsbot.run import Run
+b6.state, b6.event_added, b6.say = Run(floor=20), None, lambda m: None
+b6.state.save = lambda: None
+for _ in range(2):  # clicked twice
+    b6.track_event_card("Amalgamator", NS(title="Combine Strikes", text="Remove 2 Strikes. Add Ultimate Strike to your Deck."))
+b6.track_event_card("Other", NS(title="Gamble", text="Add a random card to your Deck."))
+check("an event's card is tracked once", [c.name for c in b6.state.deck.cards][-1:] + [len(b6.state.deck.cards)],
+      ["Ultimate Strike", len(Deck.starter().cards) + 1])
+left = []
+for act, act_floor, floor in ((1, 0, 1), (1, 0, 16), (2, 18, 18), (2, 18, 20), (2, 18, 33)):
+    b6.state = NS(act=act, act_floor=act_floor, floor=floor)
+    left.append(b6.rooms_left())
+check("rooms left before the boss", left, [15, 0, 14, 12, 0])
+
 from stsbot.status import name_from_tooltip
 check("status tooltips: the title, not a status in the text", [name_from_tooltip(t, ["Reattach"]) for t in (
     "Rupture Whenever you lose HP on your turn, gain 1 Strength.", "Strength Increases attack damage by 3.",
