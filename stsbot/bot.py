@@ -2188,14 +2188,14 @@ class Bot:
                 self.state.ascension = int(asc)
             self.review_unreviewed()
             self.state.new_run()  # a new deck from the start, not only when the floor number drops
+            self.event_added = None
+            self.say(f"  new run: tracked deck reset to the starter deck ({len(self.state.deck.cards)} cards)")
+            self.log(kind="new_run", ascension=asc, version=VERSION, off=sorted(ideas.off))
             if self.single and self.mapping != "teammates":
                 self.solo.begin(time.time())
             else:  # someone else opened this screen: it may be a co-op lobby
                 self.solo.end()
             self.single = False
-            self.event_added = None
-            self.say(f"  new run: tracked deck reset to the starter deck ({len(self.state.deck.cards)} cards)")
-            self.log(kind="new_run", ascension=asc, version=VERSION, off=sorted(ideas.off))
             pause(2.5)
             return True
         if kind == "game_over":
