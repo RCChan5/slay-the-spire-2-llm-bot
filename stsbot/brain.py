@@ -93,6 +93,11 @@ def committed_build(build: str, committed_at) -> str | None:
     return cx.find_build(build) or (build if build in OLD_BUILDS else None)
 
 
+def rules_for(build: str, committed_at) -> list[str]:
+    """The learned rules for a prompt: the committed build's own first, only general ones before that."""
+    return learned_rules(committed_build(build, committed_at))
+
+
 def guide_for(build: str, committed_at, deck) -> str:
     """The user's rule (2026-11-14): overview.md until a build is committed, then only that build's file."""
     b = committed_build(build, committed_at)
@@ -234,7 +239,8 @@ def _enemy_lines(c: Combat, names: list[str]) -> list[str]:
 
 
 def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[str], new_cards: list[str] = (),
-                 build_plan: str = "", potion_info: list[str] = ()) -> str:
+                 build_plan: str = "", potion_info: list[str] = (), build: str | None = None) -> str:
+    """build: the committed build (its learned rules are used), None while flexible."""
     incoming = sum(e.incoming for e in c.enemies if e.hp > 0)
     lines = [f"Turn {c.turn}. HP {c.hp}/{c.max_hp}, block {c.block}, energy {c.energy}/{c.max_energy}."
              + (f" Your statuses: {', '.join(f'{k} {v}' for k, v in c.statuses.items())}." if c.statuses else ""),
@@ -265,7 +271,7 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
         lines += ["", "Relics: " + "; ".join(cx.relic_line(r) or r for r in relics)]
     if build_plan:
         lines += ["", "The deck's build, how to play it in fights:", build_plan]
-    rules = learned_rules()
+    rules = learned_rules(build)
     if rules:
         lines += ["", "Rules learned from past runs (follow them):"] + [f"- {r}" for r in rules]
     for p in options if incoming else []:
@@ -337,12 +343,12 @@ def _wasted_block(c: Combat, e) -> bool:
 
 def decide_fight(c: Combat, options: list[Plan], names: list[str], relics: list[str], fallback: Plan,
                  new_cards: list[str] = (), build_plan: str = "", potions=(), reason: str = "", slots: int = 3,
-                 held: int = 0, nudge: bool = False) -> FightChoice:
+                 held: int = 0, nudge: bool = False, build: str | None = None) -> FightChoice:
     """potions: the ones that may be used now, with the reason (potions.spend_reason); nudge: ask once more if
     the plan uses none of them."""
     info = potion_lines(c, potions, reason, slots, held or len(potions)) if potions else []
     system = FIGHT_SYSTEM + (POTION_RULES if potions else "")
-    user = fight_prompt(c, options, names, relics, new_cards, build_plan, info)
+    user = fight_prompt(c, options, names, relics, new_cards, build_plan, info, build)
     kept: FightChoice | None = None  # a legal answer without a potion, while asking about potions once more
     attempts = 2
     attempt = 0
@@ -441,7 +447,7 @@ def pick_prompt(offers, deck, floor: int, build: str, committed_at: int | None, 
                 relics: list[str] = ()) -> str:
     guide = guide_for(build, committed_at, deck)
     names = ", ".join(sorted(d.name for d in deck.cards))
-    rules = learned_rules()
+    rules = rules_for(build, committed_at)
     if rules:
         guide += "\n\nRules learned from past runs (follow them):\n" + "\n".join(f"- {r}" for r in rules)
     lines = [guide, "", f"Floor {floor}. HP {hp}/{max_hp}.",
@@ -576,11 +582,11 @@ Reply with JSON only: {"option": <option number>, "reason": "<one short sentence
 
 
 def event_prompt(title: str, story: str, options: list[tuple[str, str]], deck, floor: int, build: str,
-                 hp: int, max_hp: int, gold: int) -> str:
+                 hp: int, max_hp: int, gold: int, committed_at: int | None = None) -> str:
     lines = [f"Event: {title}", f"Story: {story or '(no text read)'}", "",
              f"Floor {floor}. HP {hp}/{max_hp} ({hp_note(hp, max_hp)}), gold {gold}. Build: {build}.",
              "Deck: " + ", ".join(sorted(d.name for d in deck.cards)), "Deck summary: " + deck_stats(deck)]
-    rules = learned_rules()
+    rules = rules_for(build, committed_at)
     if rules:
         lines += ["", "Rules learned from past runs:"] + [f"- {r}" for r in rules]
     lines += ["", "Options:"]
@@ -616,8 +622,8 @@ def heal_only(text: str) -> bool:
 
 
 def decide_event(title: str, story: str, options: list[tuple[str, str]], deck, floor: int, build: str,
-                 hp: int, max_hp: int, gold: int, fallback: int) -> EventChoice:
-    user = event_prompt(title, story, options, deck, floor, build, hp, max_hp, gold)
+                 hp: int, max_hp: int, gold: int, fallback: int, committed_at: int | None = None) -> EventChoice:
+    user = event_prompt(title, story, options, deck, floor, build, hp, max_hp, gold, committed_at)
     for attempt in range(2):
         ans = llm.ask(EVENT_SYSTEM, user, kind=f"event: {title}")
         if not isinstance(ans, dict):
@@ -650,7 +656,7 @@ Reply with JSON only: {"pick": "<exact relic name>", "build": "<one of the build
 def relic_prompt(relics: list[tuple[str, str]], deck, floor: int, build: str, committed_at: int | None,
                  hp: int, max_hp: int, owned: list[str] = (), place: str = "chest") -> str:
     guide = guide_for(build, committed_at, deck)
-    rules = learned_rules()
+    rules = rules_for(build, committed_at)
     if rules:
         guide += "\n\nRules learned from past runs (follow them):\n" + "\n".join(f"- {r}" for r in rules)
     lines = [guide, "", f"Floor {floor}. HP {hp}/{max_hp}.",
@@ -713,7 +719,7 @@ def shop_prompt(shop: sh.Shop, run: sh.ShopRun, rules: sh.ShopPlan, relic: str |
     shops = cx.map_guide_section("5.")  # the user's pathing guide on shops and gold
     if shops:
         guide += "\n\n" + shops
-    learned = learned_rules()
+    learned = rules_for(run.build, run.committed_at)
     if learned:
         guide += "\n\nRules learned from past runs (follow them):\n" + "\n".join(f"- {r}" for r in learned)
     room = run.potion_room

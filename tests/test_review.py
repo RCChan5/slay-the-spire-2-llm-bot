@@ -63,7 +63,10 @@ check("card picks with reasons", "took Body Slam" in story, True)
 check("simulator fallbacks are counted", "simulator played instead" in story, True)
 
 tmp = Path(tempfile.mkdtemp())
-review.LESSONS_FILE, review.RULES_FILE = tmp / "what_i_learned.md", tmp / "learned_rules.md"
+review.LESSONS_FILE, review.RULES_DIR = tmp / "what_i_learned.md", tmp / "learned_rules"
+review.OLD_RULES_FILE = tmp / "learned_rules.md"
+review.OLD_RULES_FILE.write_text("# Old\n\n- An old rule\n", encoding="utf-8")
+check("the old single list is the general one until it is sorted", review.learned_rules("Barricade"), ["An old rule"])
 review.load_records = lambda days=2: RECORDS
 
 answers = []
@@ -78,26 +81,47 @@ def fake_ask(system, user, model=None, kind="", options=None):
 llm.ask = fake_ask
 answers[:] = [{"summary": "Died to a scaling enemy — too slow.", "mistakes": ["Blocked while Byrdpip scaled"],
                "what_worked": ["Body Slam pick"], "lessons": ["Kill Strength-scaling enemies fast"]},
-              {"rules": ["Kill Strength-scaling enemies fast", "Block big hits"]}]
+              {"general": ["Kill Strength-scaling enemies fast"], "build": ["Upgrade Body Slam first"]}]
 check("review writes lessons", review.review_last_run(["Strike"], "Barricade", False, say=lambda m: None), True)
 text = review.LESSONS_FILE.read_text(encoding="utf-8")
 check("lessons file has the run heading", "died on floor 6, Barricade" in text, True)
 check("lessons file has the mistakes", "- Blocked while Byrdpip scaled" in text, True)
 check("no em dashes written", "—" in text, False)
-check("rules file is rewritten", review.learned_rules(), ["Kill Strength-scaling enemies fast", "Block big hits"])
+check("the general rule is in the general list", review.learned_rules(), ["Kill Strength-scaling enemies fast"])
+check("the build's own rule comes first for that build", review.learned_rules("Barricade"),
+      ["Upgrade Body Slam first", "Kill Strength-scaling enemies fast"])
+check("another build does not get it", review.learned_rules("Strength"), ["Kill Strength-scaling enemies fast"])
 
 answers[:] = [{"summary": "Won.", "lessons": ["Barricade with Body Slam works"]}, None]
 review.review_last_run([], "", True, say=lambda m: None)
 check("a second run is appended", review.LESSONS_FILE.read_text(encoding="utf-8").count("## "), 2)
-check("no rules answer: old rules kept, new lesson added", review.learned_rules()[-1], "Barricade with Body Slam works")
+check("no rules answer: old rules kept, new lesson goes to the run's build (from the log)", review.stored_rules("Barricade"),
+      ["Upgrade Body Slam first", "Barricade with Body Slam works"])
+answers[:] = [{"general": [], "build": ["Only this"]}]
+check("an empty list in the answer keeps the old one", review.update_rules(["x"], "Barricade"),
+      {None: ["Kill Strength-scaling enemies fast"], "Barricade": ["Only this"]})
+answers[:] = [{"general": ["G"], "build": ["Not for this run"]}]
+check("a run without a build changes only the general list", review.update_rules(["x"]), {None: ["G"]})
+check("a flexible run without a commitment has no build", review.run_build([], "flexible"), None)
 
 answers[:] = [None]
 check("no answer from the model: nothing written", review.review_last_run([], "", False, say=lambda m: None), False)
 
 c = Combat(40, 80, 0, 1, 3, 3, [Card("Strike", 1, 0.4, 0.82)], [Enemy(30, 40, 0.65, 0.7, 13, 1)])
 brain.learned_rules = review.learned_rules
-check("learned rules go into the fight prompt", "Kill Strength-scaling enemies fast" in brain.fight_prompt(c, [], [], []),
+check("general rules go into the fight prompt", "Kill Strength-scaling enemies fast" in brain.fight_prompt(c, [], [], []),
       True)
+check("a build's rules wait for the commitment", "Upgrade Body Slam first" in brain.fight_prompt(c, [], [], []), False)
+check("then they go in", "Upgrade Body Slam first" in brain.fight_prompt(c, [], [], [], build="Barricade"), True)
+check("rules before and after committing", [brain.rules_for("Barricade", f)[0] for f in (None, 6)],
+      ["Kill Strength-scaling enemies fast", "Upgrade Body Slam first"])
+review.write_rules([f"g{i}" for i in range(20)])
+review.write_rules([f"b{i}" for i in range(20)], "Barricade")
+fed = review.learned_rules("Barricade")
+check("a prompt gets 15 rules: 10 of the build, then 5 general", (len(fed), fed[9], fed[10]), (15, "b9", "g0"))
+check("15 general rules without a build", len(review.learned_rules()), 15)
+review.write_rules(["b0"], "Barricade")
+check("general rules fill the places a build leaves", len(review.learned_rules("Barricade")), 15)
 
 llm.ask = real_ask
 if "--live" in sys.argv:

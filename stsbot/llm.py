@@ -24,7 +24,7 @@ TIMEOUT = 20.0  # seconds; the user allows about 10 per decision, this is the ha
 REVIEW_TIMEOUT = 120.0  # a run review writes much more
 OPTIONS = {"temperature": 0.2, "num_ctx": 8192, "num_predict": 400}
 
-last = {"seconds": 0.0, "error": "", "raw": ""}  # the last call, for the log
+last = {"seconds": 0.0, "error": "", "raw": "", "prompt_tokens": 0}  # the last call, for the log
 
 # What the dashboard shows as the LLM thinks: the call in progress (its answer as it streams in) and
 # the recent calls. Written to small files at most every LIVE_EVERY seconds, so the bot is not slowed.
@@ -91,6 +91,7 @@ def ask(system: str, user: str, model: str | None = None, kind: str = "", option
                     entry.update(text="".join(parts), seconds=round(shown - t, 1))
                     _write_live(entry)
                 if chunk.get("done"):
+                    last["prompt_tokens"] = chunk.get("prompt_eval_count") or 0
                     break
                 if time.time() - t > limit:
                     raise TimeoutError("took too long")
