@@ -13,7 +13,9 @@ from pathlib import Path
 
 OLLAMA = "http://127.0.0.1:11434/api/chat"
 MODEL = "qwen3-vl:8b-instruct"
-NO_THINK = {"qwen3.6:35b-a3b-q4_K_M", "qwen3:14b", "qwen4:35b-a3b-nvfp4"}  # thinking models: answer directly (thinking takes far too long)  # the user's choice: a fast 8B model that fits on the GPU
+NO_THINK = {"qwen3.6:35b-a3b-q4_K_M", "qwen3:14b"}  # thinking models: answer directly (thinking takes far too long)  # the user's choice: a fast 8B model that fits on the GPU
+THINK = {"qwen4:35b-a3b-nvfp4": "low"}  # models that think a little first (better answers, still fast enough)
+THINK_TOKENS = 2600  # extra room for them: thinking counts towards num_predict
 TIMEOUT = 20.0  # seconds; the user allows about 10 per decision, this is the hard stop
 REVIEW_TIMEOUT = 120.0  # a run review writes much more
 OPTIONS = {"temperature": 0.2, "num_ctx": 8192, "num_predict": 400}
@@ -52,6 +54,9 @@ def ask(system: str, user: str, model: str | None = None, kind: str = "", option
         images: list[str] | None = None) -> dict | None:
     """Ask the model; the answer streams in (shown live on the dashboard) and is parsed as JSON at the end."""
     model = model or MODEL  # the dashboard's choice, set at start (--model)
+    opts = dict(options or OPTIONS)
+    if model in THINK:
+        opts["num_predict"] = opts.get("num_predict", OPTIONS["num_predict"]) + THINK_TOKENS
     body = json.dumps({
         "model": model,
         "messages": [{"role": "system", "content": system},
@@ -59,8 +64,8 @@ def ask(system: str, user: str, model: str | None = None, kind: str = "", option
         "format": "json",
         "stream": True,
         "keep_alive": "30m",  # stay loaded between decisions
-        **({"think": False} if model in NO_THINK else {}),
-        "options": options or OPTIONS,
+        **({"think": False} if model in NO_THINK else {"think": THINK[model]} if model in THINK else {}),
+        "options": opts,
     }).encode()
     req = urllib.request.Request(OLLAMA, data=body, headers={"Content-Type": "application/json"})
     t = time.time()
@@ -105,8 +110,8 @@ MODELS = {  # the dashboard's choices (benchmarked 2026-11-13 on the bot's own d
     "qwen3.6:35b-a3b-q4_K_M": "Smart but slow while playing: Qwen3.6 35B-A3B (right 11 of 15; 10 to 20 s a decision "
                               "with the game running, part runs from system RAM)",
     # benchmarked 2026-12-21 on a Mac Studio (M5 Ultra, 96 GB) without the game running
-    "qwen4:35b-a3b-nvfp4": "Mac only: Qwen4 35B-A3B (0.6 s a decision on an M5 Ultra without the game running; right "
-                           "9 of 15; needs Ollama 0.40.21 or newer)",
+    "qwen4:35b-a3b-nvfp4": "Mac only: Qwen4 35B-A3B with light thinking (2 to 3 s a decision, slowest 11 s, on an M5 Ultra "
+                           "without the game running; right 11 and 12 of 15; needs Ollama 0.40.21 or newer)",
 }
 
 
