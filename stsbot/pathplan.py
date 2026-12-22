@@ -204,6 +204,17 @@ def score(r: Route, st: State) -> Route:
     return r
 
 
+def shop_first(nodes: list[Node], starts: list[int], st: State) -> Route | None:
+    """The route that reaches a shop soonest; between equals fewer elites, then fewer fights on the way there,
+    then the guide's score. None when no shop can be reached any more."""
+    def way(r: Route):
+        before = r.kinds[:r.shops[0]]
+        return r.shops[0], before.count("elite"), before.count("enemy"), -r.score
+
+    routes = [score(facts(nodes, p, st), st) for p in routes_from(nodes, starts)]
+    return min((r for r in routes if r.shops), key=way, default=None)
+
+
 def top_routes(nodes: list[Node], starts: list[int], st: State, n: int = 5) -> list[Route]:
     """The n best routes by score, each with a different sequence of room kinds."""
     scored = [score(facts(nodes, p, st), st) for p in routes_from(nodes, starts)]

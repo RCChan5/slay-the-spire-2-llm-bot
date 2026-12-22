@@ -115,7 +115,8 @@ class Stuck(Exception):
 class Bot:
     def __init__(self, play: bool, max_turns: int | None = None, resume: bool = True, still_secs: float = 5.0,
                  max_runs: int | None = None, draw: bool = True, use_llm: bool = True, stop_at_map: bool = False,
-                 mapping: str = "plan", route_line: bool = True, use_ding: bool = True, capture_shop: bool = False):
+                 mapping: str = "plan", route_line: bool = True, use_ding: bool = True, capture_shop: bool = False,
+                 to_shop: bool = False):
         self.play = play
         self.stop_at_map = stop_at_map
         self.use_ding = use_ding  # ding when stuck (user's request, 2026-11-13)
@@ -132,7 +133,7 @@ class Bot:
         self.route_line = route_line
         self.use_route = self.mapping != "off"
         self.route_failures = 0
-        self.force_replan = False
+        self.force_replan = to_shop  # a route saved earlier was not planned for that
         self.use_llm = use_llm and cx.available()
         self.draw = draw
         self.max_runs = max_runs
@@ -152,6 +153,8 @@ class Bot:
         self.event_seen: tuple | None = None  # the event page whose story was read again
         self.relics: list[str] = []  # relic names from the relic bar (read on the map)
         self.shop_capture = ShopCapture(ROOT / "shots" / "shop") if capture_shop else None
+        self.to_shop = to_shop  # take the shortest way to a shop and stop there, buying nothing
+        self.finished = False  # stopped where the user asked: no unstick attempt
         self.relic_slots = -1  # how many relic icons were there when last read
         self.map_tries = 0
         self.synced_floor = -1
@@ -1175,7 +1178,10 @@ class Bot:
             every = pp.routes_from(nodes, starts)
             routes = [pp.score(pp.facts(nodes, random.choice(every), st), st)] if every else []
         else:
-            routes = pp.top_routes(nodes, starts, st)
+            shop = pp.shop_first(nodes, starts, st) if self.to_shop else None
+            if self.to_shop and shop is None:
+                self.say("  no shop can be reached in this act any more; using the normal plan")
+            routes = [shop] if shop else pp.top_routes(nodes, starts, st)
         if not routes:
             self.say("  no route found on the map; using the step-by-step route")
             return None
@@ -1183,6 +1189,8 @@ class Bot:
             self.say(f"  {k}. [{r.score}] {r.summary()}".replace("\n", " "))
         if self.mapping == "random":
             pick = pp.RoutePick(routes[0], "a random route (Mapping: random)", "random")
+        elif self.to_shop and shop is not None:
+            pick = pp.RoutePick(shop, f"the nearest shop, in {shop.shops[0] + 1} room(s), as asked", "rules")
         elif self.use_llm:
             pick = pp.pick_route(routes, st, deck_builds(s.deck.cards).describe())
         else:
@@ -1295,6 +1303,7 @@ class Bot:
                 return True
             if self.max_runs is not None and self.runs_started >= self.max_runs:
                 self.say(f"started {self.runs_started} run(s); stopping as asked")
+                self.finished = True
                 return False
             self.say("main menu: starting a new run")
             self.click_line(lines, W, H, ["singleplayer"])
@@ -1715,6 +1724,8 @@ class Bot:
             while True:
                 try:
                     if self.step():
+                        if self.finished:
+                            return
                         if self.try_unstick("the bot was about to stop: " + (self.last_stop or "a screen it cannot handle")):
                             continue
                         return
@@ -1740,6 +1751,7 @@ class Bot:
         """One look at the screen and at most one action. Returns True when the bot should stop."""
         if self.max_turns is not None and self.turns_played >= self.max_turns:
             self.say(f"played {self.turns_played} turn(s); stopping as asked")
+            self.finished = True
             return True
         if self.play:
             self.guard()
@@ -1882,6 +1894,7 @@ class Bot:
             return False
         if kind == "map" and self.stop_at_map:
             self.say("map reached; stopping as asked (--stop-at-map)")
+            self.finished = True
             return True
         if kind == "map":
             sig = f"map|{self.state.floor}|{self.state.hp}"
@@ -1894,6 +1907,18 @@ class Bot:
         in_shop = self.last_room == "merchant" or (
             0 < self.state.route_pos <= len(self.state.route)
             and self.state.route[self.state.route_pos - 1]["kind"] == "merchant")
+        if self.play and in_shop and kind != "map" and self.to_shop:
+            time.sleep(3.0)  # the map fades out first
+            img = self.settled_frame()
+            lines, W, H = self.read(img)
+            if screen_kind(lines, W, H) == "map":
+                return False
+            self.save_shot(img, "shop_arrived")
+            self.say("shop: arrived; stopping as asked, nothing bought")
+            self.log(kind="stop", reason="arrived at the shop", floor=self.state.floor)
+            self.finished = True
+            ding()
+            return True
         if self.play and in_shop and kind != "map" and self.shop_capture is not None:
             if self.shop_capture.start(self.frame):
                 self.say("shop: saving screenshots to shots/shop/ while you browse (open the wares, the removal, "
@@ -1985,6 +2010,8 @@ def main(argv=None):
                     help=f"the local Ollama model for decisions (default: {llm.MODEL})")
     ap.add_argument("--capture-shop", action="store_true",
                     help="at the next shop, wait and save screenshots while you browse it (for building the shop step)")
+    ap.add_argument("--to-shop", action="store_true",
+                    help="take the shortest way to a shop and stop there without buying anything")
     args = ap.parse_args(argv)
     if args.model:
         llm.MODEL = args.model
@@ -1994,4 +2021,4 @@ def main(argv=None):
     Bot(play=args.play, max_turns=args.turns, resume=not args.no_resume, still_secs=args.still,
         max_runs=args.runs, draw=not args.no_draw, use_llm=not args.no_llm, stop_at_map=args.stop_at_map,
         mapping=args.mapping, route_line=not args.no_route_line, use_ding=not args.no_ding,
-        capture_shop=args.capture_shop).run()
+        capture_shop=args.capture_shop, to_shop=args.to_shop).run()

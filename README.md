@@ -284,7 +284,7 @@ The bot writes `what_i_learned.md` and `learned_rules.md` there itself after eac
 
 30. **Shop decisions** (`stsbot/shop.py`, `brain.decide_shop`): **not connected to the game yet**: the bot still
     walks in and out of shops, because reading the shop screen has to be built from screenshots
-    (`--capture-shop` saves them to `shots/shop/`). Given what is for sale with its prices, the gold, deck,
+    (`--capture-shop` saves them to `shots/shop/`, `--to-shop` takes the shortest way to a shop and stops there). Given what is for sale with its prices, the gold, deck,
     build, relics, potions and HP, it returns what to buy, best first, never more than the gold covers. The
     local LLM chooses; an answer that costs too much or names something not for sale is asked again. The
     rules are the fallback: cards by their draft value above the skip bar (once a build is committed, only

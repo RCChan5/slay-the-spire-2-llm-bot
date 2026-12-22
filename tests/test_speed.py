@@ -59,6 +59,20 @@ check("an unnamed icon is remembered", book.is_unknown(img, 0.3, 0.74), True)
 check("a different icon is not taken for it", book.is_unknown(img, 0.6, 0.74), False)
 
 from stsbot import bot as botmod
+
+botmod.find_game = lambda: botmod.GameWindow(1, "g", 0, 0, 1920, 1080)
+botmod.set_state = lambda *a: None
+tries = []
+for asked in (True, False):  # stopping after --turns must not end with the LLM pressing something
+    b3 = Bot.__new__(Bot)
+    b3.play = b3.use_llm = False
+    b3.max_turns, b3.turns_played, b3.finished, b3.last_stop = 1, 1, False, ""
+    b3.say = lambda m: None
+    b3.try_unstick = lambda why: tries.append(why) and False
+    if not asked:
+        b3.step = lambda: True
+    b3.run()
+check("the LLM is asked to unstick only when the bot did not stop as asked", len(tries), 1)
 from stsbot.ocr import Line
 dings = []
 botmod.ding = lambda: dings.append(1)
