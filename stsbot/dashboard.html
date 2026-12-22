@@ -170,9 +170,12 @@
   <section class="wide">
     <h2>What it learned</h2>
     <p class="muted">After each run (death or win) the LLM reviews the log, adds its lessons to
-      context\what_i_learned.md and keeps the top rules below, which go into every fight and card-pick prompt.
-      Edit context\learned_rules.md to change them.</p>
+      what_i_learned.md and sorts the best rules by deck build. Once the deck commits to a build, that build's
+      rules come first, then general ones. Edit the files in the context folder's learned_rules folder to change
+      them.</p>
+    <p id="rulesfor"></p>
     <ol id="rules"></ol>
+    <details><summary>All rules, by build</summary><div id="rulelists"></div></details>
     <details><summary>Latest run's review</summary><pre id="latest"></pre></details>
   </section>
 
@@ -325,6 +328,9 @@ async function loadLessons() {
     const d = await api("/api/lessons");
     $("rules").innerHTML = d.rules.length ? d.rules.map(r => `<li>${esc(r)}</li>`).join("")
                                           : "<li class='muted'>Nothing learned yet: the first review comes after a run ends.</li>";
+    $("rulesfor").textContent = d.build ? `In use now: ${d.build} deck` : "In use now: no build chosen yet, so rules for any deck";
+    $("rulelists").innerHTML = d.lists.map(l => `<h3>${esc(l.name)} (${l.rules.length})</h3>` + (l.rules.length
+      ? `<ol>${l.rules.map(r => `<li>${esc(r)}</li>`).join("")}</ol>` : "<p class='muted'>Nothing learned yet.</p>")).join("");
     $("latest").textContent = d.latest || "No review yet.";
   } catch (e) {}
 }

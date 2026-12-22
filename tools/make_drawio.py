@@ -149,8 +149,8 @@ PAGES = [
         ("story", "Run story from the log: HP lost vs predicted, picks, build, campfires, events, the death", "step"),
         ("review", "LLM review: summary, mistakes, what worked, lessons", "llm"),
         ("lessons", "context/what_i_learned.md", "data"),
-        ("merge", "LLM merges lessons into the top 10 rules", "llm"),
-        ("rules", "context/learned_rules.md (goes into every fight and pick prompt)", "data"),
+        ("merge", "LLM sorts lessons into the general rules and the build's own; wrong facts are corrected or dropped (rulecheck.py)", "llm"),
+        ("rules", "context/learned_rules/ (15 per prompt: the committed build's first, then general)", "data"),
         ("new", "Continue; new run: starter deck, build flexible", "act"),
     ], [
         ("over", "story", ""), ("story", "review", ""), ("review", "lessons", ""), ("review", "merge", ""),
