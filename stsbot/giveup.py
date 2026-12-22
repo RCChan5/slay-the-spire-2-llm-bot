@@ -6,7 +6,8 @@
 A folder in stuck_runs/ gets the picture, the words on it, the bot's latest messages, what was tried and the run as it was;
 stuck_runs/list.jsonl gets a line for each. Then: Escape, "Give Up", and the question that follows is confirmed. This
 cannot be undone, so only a line that reads exactly like the button is clicked, and nothing at all if any step looks
-different from what is expected. Exit code 0: the run is over; 1: it is not, and nothing was given up.
+different from what is expected. (Seen on 2026-12-22: "Are you sure?", "Abandoning the game will result in a loss.",
+"No" and "Yes".) Exit code 0: the run is over; 1: it is not, and nothing was given up.
 """
 
 from __future__ import annotations
@@ -72,8 +73,9 @@ def give_up(look, press, tries: int = 4, wait: float = 25.0, say=print) -> bool:
             say("given up; the bot starts a new run")
             return True
         if time.time() > end:
-            say("the end of the run did not come")
-            return False
+            still = only(lines, YES) is not None or screen_kind(lines, W, H) == "paused"
+            say("the question did not go away" if still else "given up; the end screen is one the bot does not know")
+            return not still  # Yes was pressed: the run is over, whatever the screen that follows is called
 
 
 def tail(path: Path, n: int) -> list[str]:

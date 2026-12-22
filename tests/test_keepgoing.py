@@ -132,8 +132,8 @@ def lines(rows):
 
 
 class Game:
-    def __init__(self, menu=MENU, window=False, ask=ASK):
-        self.now, self.menu, self.window, self.ask, self.pressed = [("Some screen", 0.5)], menu, window, ask, []
+    def __init__(self, menu=MENU, window=False, ask=ASK, after=END):
+        self.now, self.menu, self.window, self.ask, self.after, self.pressed = [("Some screen", 0.5)], menu, window, ask, after, []
 
     def look(self):
         return lines(self.now), W, H
@@ -148,7 +148,7 @@ class Game:
         elif what.text == "Give Up":
             self.now = self.ask
         elif what.text == "Yes":
-            self.now = END
+            self.now = self.after
 
 
 def end(game, **kw):
@@ -161,6 +161,8 @@ check("without a question", end(Game(ask=END)), (True, ["esc", "Give Up"]))
 check("the button not read as it should be: nothing is clicked", end(Game([("Resume", 0.4), ("Giwe Up", 0.55), ("Save and Quit", 0.62)])),
       (False, ["esc"]))
 check("a question that is not understood is closed", end(Game(ask=[("Sure?", 0.4), ("Ja", 0.5)])), (False, ["esc", "Give Up", "esc"]))
+check("Yes was pressed, and the end has an unknown screen: the run is over", end(Game(after=[("Novelty", 0.3)])), (True, ["esc", "Give Up", "Yes"]))
+check("the question stays: it is not", end(Game(after=ASK)), (False, ["esc", "Give Up", "Yes"]))
 done = Game()
 done.now = END
 check("the run is over already", end(done), (True, []))
