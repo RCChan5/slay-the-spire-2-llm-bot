@@ -193,6 +193,22 @@ GROWN = 1.2  # times its size on disk (Mac: 36 GB there, 24 GB when freshly load
 fresh = 0  # its size right after the last reload
 
 
+def _unload() -> None:
+    body = json.dumps({"model": MODEL, "keep_alive": 0}).encode()
+    with urllib.request.urlopen(urllib.request.Request(OLLAMA.replace("/api/chat", "/api/generate"), data=body,
+                                                       headers={"Content-Type": "application/json"}), timeout=10):
+        pass
+
+
+def unload() -> bool:
+    """Take the model out of memory; False if Ollama does not answer."""
+    try:
+        _unload()
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 def free_memory() -> str:
     """Unload the model once it holds much more memory than its own size, and load it again; what was done, or "".
     Ollama keeps pieces of old questions and never lets go of them on Apple Silicon: 24 GB became 55 GB in 40 minutes
@@ -205,10 +221,7 @@ def free_memory() -> str:
         now, own = size("/api/ps"), size("/api/tags")
         if not own or now < max(own, fresh) * GROWN:  # fresh: never again and again if it is that big from the start
             return ""
-        body = json.dumps({"model": MODEL, "keep_alive": 0}).encode()
-        with urllib.request.urlopen(urllib.request.Request(OLLAMA.replace("/api/chat", "/api/generate"), data=body,
-                                                           headers={"Content-Type": "application/json"}), timeout=10):
-            pass
+        _unload()
     except (OSError, ValueError, KeyError, TypeError):
         return ""
     warm_up()

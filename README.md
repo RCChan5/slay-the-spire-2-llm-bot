@@ -374,6 +374,11 @@ Moving the mouse or switching away from the game **pauses** play mode; it resume
 and the mouse has been still for 5 seconds (`--still 8` to change, `--no-resume` to stop for good instead).
 Ctrl+C quits. Only one bot can run at a time; `python -m tools.stop` stops any that are running.
 
+To let it play on while nobody is there, start `python -m tools.keepgoing` as well: it starts the bot again when it
+has stopped or nothing new happens, and leaves it alone after the dashboard's Stop button or while someone uses the
+mouse. With `--reopen` it may also load a stuck room again through the game's Save and Quit and Continue. It never
+gives up a run. `python -m tools.keepgoing --end` ends it.
+
 Every decision is logged to `logs/YYYYMMDD.jsonl` (state, plan, score, card texts read).
 
 ## Tests

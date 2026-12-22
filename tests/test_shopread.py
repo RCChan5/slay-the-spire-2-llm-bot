@@ -286,6 +286,23 @@ check("a card is chosen, nothing confirmed yet", (g.chosen, g.confirms), ("Defen
 b.deck_select_step(None, g.lines(), W, H, g.prompt)
 check("then it is confirmed once", (g.done, g.confirms), ("Defend+", 1))
 
+# Dolly's Mirror in a shop, run 5 of 2026-12-22: no big picture of the chosen card, only the check mark.
+class Marked(Grid):
+    def lines(self):
+        big_one, self.chosen = self.chosen, None
+        out = super().lines()
+        self.chosen = big_one
+        return [] if self.done else out
+
+
+g = Marked(DECK, "Select 1 card to Copy.")
+b = at_grid(g)
+b.state.save = lambda: None
+n = len(b.state.deck.cards)
+b.deck_select_step(None, g.lines(), W, H, g.prompt)
+check("the marked card is copied, once, and tracked", (g.done, g.confirms, [c.name for c in b.state.deck.cards][n:], b.grid_pick),
+      ("Defend+", 1, ["Defend+"], None))
+
 UP = ["Strike"] * 4 + ["Defend"] * 4 + ["Spite", "Pommel Strike", "Taunt", "Anger"]
 for slip, name in ((0, "straight away"), (1, "after a click that hit the row above")):
     g = Grid(UP, "Choose a card to Upgrade.", slip=slip)

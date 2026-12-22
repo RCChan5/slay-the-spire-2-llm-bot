@@ -81,6 +81,11 @@ def monster(name: str) -> dict | None:
     return _find(_data()[2], name)
 
 
+def is_monster(name: str) -> bool:
+    """Exactly this name is in the monster list (monster() also takes names that are only close)."""
+    return _norm(name) in _data()[2]
+
+
 def relic(name: str) -> dict | None:
     return _find(_data()[3], name)
 

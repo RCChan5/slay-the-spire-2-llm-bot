@@ -112,12 +112,16 @@ def set_state(state: str, why: str = "") -> None:
 
 
 def known_ending(words: list[str]) -> str:
-    """The monster's name among the words read under its bar: the shortest ending that the monster list knows, or the
-    longest known piece when other words follow it ("Bowlbug (Rock) ecomes"), else the last two words."""
+    """The monster's name among the words read under its bar ("ttacks any Bowlbug (Rock) ecomes"): the longest piece
+    that is exactly a name in the monster list, else the longest that is close to one ("(Rock)" alone is close to
+    Rocket), else the last two words."""
     n = len(words)
-    pieces = [words[k:] for k in range(n - 1, -1, -1)] + [words[a:a + size] for size in range(n - 1, 0, -1)
-                                                         for a in range(n - size, -1, -1)]
-    return next((p for p in (" ".join(w) for w in pieces) if cx.monster(p)), " ".join(words[-2:]))
+    pieces = [" ".join(words[a:a + size]) for size in range(n, 0, -1) for a in range(n - size, -1, -1)]
+    return (next((p for p in pieces if cx.is_monster(p)), None) or next((p for p in pieces if cx.monster(p)), None)
+            or " ".join(words[-2:]))
+
+
+COPY = re.compile(r"(?:choose|select)\s*(?:a|1)\s*cards?\s*to\s*(?:copy|duplicate)", re.I)
 
 
 def ancient_offers(lines, W, H) -> list:
@@ -713,6 +717,7 @@ class Bot:
                 inputs.click(self.win, *(CONFIRM if right else shopread.BACK))
                 if right:
                     self.grid_pick = None
+                    self.track_copy(prompt, clean_name(shown[0]))
                 self.remember_pointer()
                 self.move(*shopread.PARK)
                 pause(1.2)
@@ -736,13 +741,33 @@ class Bot:
         if not self.play:
             return False
         self.count_grid_try(prompt)
-        self.grid_pick = names[pick]
-        self.guard()
-        inputs.click(self.win, grid[pick].x, grid[pick].y)
-        self.remember_pointer()
-        self.move(*shopread.PARK)
-        pause(1.0)
+        copy = COPY.search(prompt)
+        if not (copy and self.grid_pick):  # chosen already: a second click would take it back
+            self.grid_pick = names[pick]
+            self.guard()
+            inputs.click(self.win, grid[pick].x, grid[pick].y)
+            self.remember_pointer()
+            self.move(*shopread.PARK)
+            pause(1.0)
+        if copy:  # Dolly's Mirror: the card is only marked, no big picture of it comes; the check mark takes it
+            lines, W, H = self.read(self.frame())
+            if not preview_names(lines, W, H) and any(COPY.search(l.text) for l in lines):
+                self.guard()
+                inputs.click(self.win, *CONFIRM)
+                self.remember_pointer()
+                self.move(*shopread.PARK)
+                pause(1.2)
+                lines, W, H = self.read(self.frame())
+                if not any(COPY.search(l.text) for l in lines):
+                    self.track_copy(prompt, self.grid_pick)
+                    self.grid_pick = None
         return True
+
+    def track_copy(self, prompt: str, name: str) -> None:
+        if COPY.search(prompt):
+            same = next((d for d in self.state.deck.cards if same_card(d.name, name)), None)
+            self.state.add(name, *((same.kind, same.text, same.cost) if same else ("", "", None)))
+            self.say(f"  deck: added a copy of {name}")
 
     def many_select_step(self, lines, W, H, prompt: str, n: int, action: str) -> bool:
         """'Choose 2 cards to Remove.' (an event): click that many different cards, then the check mark until the
@@ -1156,8 +1181,7 @@ class Bot:
                 lines = self.ocr.read(img[int((e.y + 0.008) * H):int((e.y + 0.06) * H), int(x0 * W):int(x1 * W)])
                 words = " ".join(l.text for l in sorted(lines, key=lambda l: (l.center[1], l.box[0]))
                                  if re.search(r"[A-Za-z]{3}", l.text)).split()
-                # Tooltip words can come first ("ttacks any Bowlbug (Rock)"): the name is the shortest
-                # ending of the text that the monster list knows (see known_ending).
+                # Tooltip words can come first or last: see known_ending.
                 name = known_ending(words)
                 self.name_cache[key] = name if cx.monster(name) else name  # kept even if unknown: still useful
                 if name:
@@ -2894,7 +2918,7 @@ class Bot:
             pause(0.5)
             return False
         select = next((l.text for l in lines if l.center[1] / H > 0.9 and re.search(
-            r"choose\s*(a|\d+)\s*cards?\s*to\s*(enchant|transform|duplicate|copy|imbue|enhance)", l.text, re.I)), None)
+            r"(?:choose|select)\s*(a|\d+)\s*cards?\s*to\s*(enchant|transform|duplicate|copy|imbue|enhance)", l.text, re.I)), None)
         if select and kind not in ("combat", "enemy_turn"):
             if self.deck_select_step(img, lines, W, H, select):
                 self.idle_since = time.time()
@@ -2996,7 +3020,8 @@ class Bot:
                 pause(1.0)
                 return False
         # An event option can promise a "card reward" (Brain Leech).
-        if kind in ("unknown", "reward") and looks_like_event(lines, W, H):
+        # A shop has none: a click meant for one once bought a relic there.
+        if kind in ("unknown", "reward") and self.shop_tries[0] != self.state.floor and looks_like_event(lines, W, H):
             sig = "event|" + "|".join(sorted(o.title for o in read_options(lines, W, H, EVENT_REGION)))
             if sig != "event|" and (self.play or sig != self.last_summary):
                 self.last_summary = sig
