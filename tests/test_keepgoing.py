@@ -248,6 +248,7 @@ def embarks(*screens, mapping="plan", took_over=False):
     b.say, b.log, b.guard, b.remember_pointer, b.move = (lambda *a, **k: None,) * 5
     b.review_unreviewed = lambda *a, **k: None
     b.state = NS(ascension=0, new_run=lambda: None, deck=NS(cards=[]))
+    b.watch = NS()  # used by wait_until_free where the turn watch is in
     b.solo.begin(1000)
     for kind, words in screens:
         if took_over and kind == "char_select":
