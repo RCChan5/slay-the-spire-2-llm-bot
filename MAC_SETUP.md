@@ -83,13 +83,14 @@ Things to watch for:
   Pictures wider than 2560 pixels are shrunk to that.
 - **16:9 only.** Every button position was measured in a 16:9 game window at 2560x1440. Mac screens are usually
   taller, so run the game in a 16:9 window or on a 16:9 monitor. The title bar is left out of the picture.
+- **Run one OCR program at a time.** Eight PaddleOCR programs were probably running at once when a 96 GB Mac Studio
+  ran out of memory and restarted (2026-12-22). The bot itself runs one.
 - **OCR.** PaddleOCR takes about 11.5 s a screen on an M5 Ultra's CPU, so the Mac uses a smaller model of the same
   family (`rapidocr`, about 0.3 s) plus a second look at small crops for card costs, block, intents and status
   stacks (`ocr_digits.py`): 0.7 s for a fight with four enemies, 1.7 GB of memory. On 24 saved fights it reads 167
   of 173 numbers, misses 6 and gets none wrong; shrunk to 1920x1080 it gets one wrong, a block of 23 read as 3.
-  `python -m tests.test_fights` (`--small` for 1920x1080) repeats that.
-- **Run one OCR program at a time.** Eight PaddleOCR programs were probably running at once when a 96 GB Mac Studio
-  ran out of memory and restarted (2026-12-22). The bot itself runs one.
+  `python -m tests.test_fights` (`--small` for 1920x1080) repeats that. That speed decides how fast each
+  turn is.
 - **Unstick.** The unstick step sends a screenshot to whichever model is selected. `qwen3:14b` cannot read pictures,
   so point that step at `qwen3-vl:8b-instruct`.
 
