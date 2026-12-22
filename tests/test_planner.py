@@ -146,6 +146,16 @@ whirl = next(p for p in opts if p.actions and c.hand[p.actions[0].card].name == 
 bash = next(p for p in opts if p.actions and c.hand[p.actions[0].card].name == "Bash")
 check("Slippery: Whirlwind's 2 hits use stacks, Bash alone deals 1", ("deal 2" in whirl.why, "deal 1" in bash.why), (True, True))
 
+# Soul Fysh, run 5 of 2026-12-22: Stomp gets cheaper with each Attack, and Intangible lets a hit deal only 1.
+STOMP = ("Stomp", 3, "Deal 12 damage to ALL enemies. Costs 1 less for each Attack played this turn.", "Attack")
+c = Combat(60, 80, 0, 3, 3, 4, hand(STOMP, S), [Enemy(18, 211, 0.7, 0.7, 30, 1)])
+best = plan_turn(c)
+check("Strike first makes Stomp cost 2: a kill", ([c.hand[a.card].name for a in best.actions], "kill 1" in best.why),
+      (["Strike", "Stomp"], True))
+fysh = Enemy(60, 211, 0.7, 0.7, 0, 1)
+fysh.statuses["Intangible"] = 1
+check("a hit on Intangible deals 1", "deal 1," in plan_turn(Combat(60, 80, 0, 2, 3, 5, hand(B), [fysh])).why, True)
+
 # Cards that hurt at the end of the turn.
 from stsbot.cards import parse as _parse
 bk = _parse("At the end of your turn, if this is in your Hand, lose 6 HP.", "Status")
@@ -236,6 +246,10 @@ check("Dexterity -4: Defend shows 1", is_minus(4, [(1, 5), (4, 8)]), True)
 check("Dexterity +4: Defend shows 9", is_minus(4, [(9, 5)]), False)
 check("with Frail: 5 + 4 gives 6", is_minus(4, [(6, 5)], 0.75), False)
 check("a card whose number was not read says nothing", is_minus(4, [(5, 5)]), None)
+from stsbot.cards import doubled_digit  # noqa: E402
+
+check("Strength 13 when the attacks show +3", doubled_digit(13, [(9, 6), (11, 8)]), 3)
+check("a real Strength 13 stays", (doubled_digit(13, [(19, 6)]), doubled_digit(13, []), doubled_digit(3, [(9, 6)])), (13, 13, 3))
 cx.available = lambda: True
 cx.card = lambda n: {"Defend": {"type": "Skill", "text": "Gain 5 Block."}, "Strike": {"type": "Attack", "text": "Deal 6 damage."}}.get(n)
 b = SimpleNamespace(minus={})

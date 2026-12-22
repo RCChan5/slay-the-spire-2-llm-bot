@@ -135,6 +135,22 @@ f.end_turn()
 f.end_turn()
 check("without the HP for it, the kill was a death", f.hp <= 0, True)
 
+# Stomp and Intangible, played on
+stomp = la.CardRule(effects_for("Stomp", "Deal 12 damage to ALL enemies. Costs 1 less for each Attack played this turn.", "Attack"), 3)
+f = la.Fight({"Strike": la.CardRule(effects_for("Strike", *CARDS["Strike"][1:]), 1), "Stomp": stomp}, [la.Foe(OGRE, 60, 60, "roar")], random.Random(1), 40, 80, [], 3)
+f.hand, f.energy = ["Strike", "Stomp"], 3
+f.play(0, 0)
+check("Stomp costs 2 after an Attack", f.view().hand[0].cost, 2)
+f.play(0, None)
+check("and is paid so", (f.energy, f.foes[0].hp), (0, 42))
+f.foes[0].ghost, f.hand, f.energy = 1, ["Strike"], 3
+f.play(0, 0)
+check("a hit on Intangible deals 1", f.foes[0].hp, 41)
+f.end_turn()
+check("Intangible wears off", f.foes[0].ghost, 0)
+f._effects(f.foes[0], [{"type": "apply_power", "power": "Intangible", "amount": 1, "target": "self"}])
+check("and covers the turn after it is gained", f.foes[0].ghost, 1)
+
 # Powers that act later
 text = "The first time you gain Block from a card each turn, double the amount gained."
 rules = {"Defend": la.CardRule(effects_for("Defend", *CARDS["Defend"][1:]), 1),

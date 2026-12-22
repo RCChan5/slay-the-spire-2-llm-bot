@@ -138,6 +138,12 @@ botmod.cx = NS(available=lambda: True, relic=lambda n: {"name": n, "text": texts
 pael = [Line(t, (int(x * 1867) - 50, int(y * 1050) - 10, 100, 20), 1.0) for t, x, y in PAEL]
 offers = botmod.ancient_offers(pael, 1867, 1050)
 check("an Ancient's three relics", [o.title for o in offers], ["Pael's Tears", "Pael's Tooth", "Pael's Blood"])
+wing = {"Pael's Tears": "Gain energy.", "Pael's Wing": "You may sacrifice card rewards to Pael."}
+texts.update(wing)
+winged = [Line(t, (800, int(y * 1050), 100, 20), 1.0) for t, y in (("Pael's Tears", 0.726), (wing["Pael's Tears"], 0.755),
+          ("Pael's Wing", 0.814), (wing["Pael's Wing"], 0.844))]
+check("an Ancient whose gift speaks of card rewards", (screen_kind(winged, 1867, 1050),
+      [o.title for o in botmod.ancient_offers(winged, 1867, 1050)]), ("reward", ["Pael's Tears", "Pael's Wing"]))
 check("no Ancient on another screen", botmod.ancient_offers(pael[:3], 1867, 1050), [])
 b5, asked, clicked = Bot.__new__(Bot), [], []
 b5.play, b5.win, b5.say, b5.grid_tries, b5.state = True, None, lambda m: None, (-1, "", 0), NS(floor=18)

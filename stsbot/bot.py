@@ -26,7 +26,7 @@ import numpy as np
 
 from . import inputs
 from . import now as doing
-from .cards import effects_for, fill_from_known
+from .cards import doubled_digit, effects_for, fill_from_known
 from .ocr import Ocr
 from .draft import choose
 from .mapdraw import IMAGES, draw_on_map, pick_picture
@@ -1173,6 +1173,8 @@ class Bot:
                                      str(known.get("type", "")).title()), attr) if known else 0
                 if base and card.effects:
                     pairs.append((getattr(card.effects, attr), base))
+            if name == "Strength" and less not in c.statuses:
+                n = c.statuses[name] = doubled_digit(n, pairs)
             found = is_minus(n, pairs, 0.75 if less in c.statuses else 1.0)
             if found is not None:
                 self.minus[name] = found
@@ -2861,7 +2863,7 @@ class Bot:
                     self.idle_since = time.time()
             pause(0.5)
             return False
-        offers = ancient_offers(lines, W, H) if kind == "unknown" else []
+        offers = ancient_offers(lines, W, H) if kind in ("unknown", "reward") else []  # Pael's Wing: "card rewards"
         if offers:
             sig = "ancient|" + str(self.state.floor)
             if self.play or sig != self.last_summary:
