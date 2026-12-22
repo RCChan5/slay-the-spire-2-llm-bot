@@ -1,0 +1,204 @@
+"""Reading the shop and buying, without the game: the text of a real shop screen as it was read, and a stand-in
+game that answers the bot's clicks (run: python -m tests.test_shopread)."""
+
+import sys
+import tempfile
+from pathlib import Path
+
+import numpy as np
+
+from stsbot import bot as botmod
+from stsbot import context as cx
+from stsbot import run as runmod
+from stsbot import shopread as sr
+from stsbot.bot import Bot
+from stsbot.draft import Deck
+from stsbot.ocr import Line
+from stsbot.run import Run
+from stsbot.screen import screen_kind
+
+passed = failed = 0
+W, H = 1867, 1050
+
+
+def check(what, got, want):
+    global passed, failed
+    if got == want:
+        passed += 1
+    else:
+        failed += 1
+        print(f"FAIL {what}: got {got!r}, want {want!r}")
+
+
+def line(fx, fy, text, width=0.08):
+    w = int(width * W)
+    return Line(text, (int(fx * W - w / 2), int(fy * H - 10), w, 20), 1.0)
+
+
+BAR = [(0.118, 0.036, "80/80"), (0.441, 0.036, "5"), (0.826, 0.034, "30:54")]
+CARDS = [  # as read on 2026-12-22: x, y of name; label; rows of text
+    (0.227, 0.247, "Body Slam", "Attack", [(0.410, "Deal damage equal to your"), (0.424, "Block.")]),
+    (0.364, 0.246, "Cinder", "Attack", [(0.409, "Deal 18 damage."), (0.425, "Exhaust 1 card at random.")]),
+    (0.500, 0.247, "True Grit", "Skill", [(0.409, "Gain 7 Block."), (0.425, "Exhaust 1 card at random.")]),
+    (0.635, 0.246, "Blood Wall", "Skill", [(0.409, "Lose 2 HP."), (0.425, "Gain 16 Block.")]),
+    (0.773, 0.245, "Rupture", "Power", [(0.408, "Whenever you lose HP on"), (0.423, "your turn, gain 1 Strength.")]),
+    (0.261, 0.592, "Restlessness", "Skill", [(0.740, "Retain."), (0.756, "If your Hand is empty,"), (0.770, "draw 2 cards.")]),
+    (0.404, 0.592, "Hidden Gem", "Skill", [(0.749, "A random card without"), (0.778, "gains Replay 2.")]),
+]
+PRICES = {("card", 0): (0.237, 0.503, 49), ("card", 1): (0.374, 0.504, 50), ("card", 2): (0.510, 0.503, 25),
+          ("card", 3): (0.645, 0.504, 48), ("card", 4): (0.783, 0.501, 77), ("card", 5): (0.271, 0.850, 90),
+          ("card", 6): (0.414, 0.849, 172), ("relic", 0): (0.525, 0.671, 283), ("relic", 1): (0.602, 0.672, 242),
+          ("relic", 2): (0.680, 0.672, 173), ("potion", 0): (0.525, 0.802, 96), ("potion", 1): (0.602, 0.802, 51),
+          ("potion", 2): (0.681, 0.802, 48), ("removal", 0): (0.784, 0.823, 75)}
+
+
+def wares_lines(gold=154, sold=()):
+    out = [line(*b) for b in BAR] + [line(0.211, 0.036, str(gold), 0.03)]
+    for i, (x, y, name, label, rows) in enumerate(CARDS):
+        if ("card", i) not in sold:
+            out += [line(x, y, name), line(x, 0.365 if i < 5 else 0.710, label, 0.02)]
+            out += [line(x, ry, t) for ry, t in rows]
+    return out + [line(x, y, str(p), 0.02) for k, (x, y, p) in PRICES.items() if k not in sold]
+
+
+# ---------- reading
+wares = sr.read_wares(wares_lines(), W, H)
+check("all 14 things for sale", len(wares), 14)
+check("prices in order", [w.price for w in wares], [49, 50, 25, 48, 77, 90, 172, 283, 242, 173, 96, 51, 48, 75])
+check("a card's name, type and text", (wares[2].name, wares[2].card_kind, wares[2].text),
+      ("True Grit", "Skill", "Gain 7 Block. Exhaust 1 card at random."))
+check("a sold card has no price", len(sr.read_wares(wares_lines(sold=[("card", 2)]), W, H)), 13)
+check("a coin read as a letter", sr.read_wares([line(0.237, 0.503, "@49", 0.03)], W, H)[0].price, 49)
+check("the wares are recognised", sr.wares_open(wares_lines(), W, H), True)
+room = [line(*b) for b in BAR] + [line(0.211, 0.036, "154", 0.03), line(0.894, 0.761, "Proceed")]
+check("the room is not the wares", (sr.wares_open(room, W, H), screen_kind(room, W, H)), (False, "proceed"))
+check("a card list on top is not the wares", sr.wares_open(wares_lines() + [line(0.5, 0.963, "Choose a card to Remove.")], W, H),
+      False)
+check("a health bar means a fight", sr.wares_open(wares_lines() + [line(0.6, 0.7, "20/40")], W, H), False)
+tip = [line(0.05, 0.10, "Snecko Oil", 0.06), line(0.06, 0.125, "Draw 7 cards. Randomize the", 0.08), line(0.15, 0.2, "172", 0.02)]
+check("a tooltip: the name, the text, no stray price", sr.read_tooltip(tip, H), ("Snecko Oil", "Draw 7 cards. Randomize the"))
+robe = np.zeros((H, W, 3), np.uint8)
+check("no merchant in a dark room", sr.merchant_here(robe), False)
+robe[450:800, 1180:1420] = (150, 85, 30)  # the robe's blue (BGR)
+check("the merchant's robe", sr.merchant_here(robe), True)
+
+
+# ---------- buying: a stand-in game
+class Game:
+    """Answers clicks as the shop does. `stuck`: clicks on wares do nothing. `popup`: buying opens another screen."""
+
+    def __init__(self, gold=154, stuck=False, wrong_preview=False):
+        self.gold, self.stuck, self.wrong_preview = gold, stuck, wrong_preview
+        self.screen, self.sold, self.clicks, self.removed = "room", set(), [], []
+        self.pointer = sr.PARK
+
+    def lines(self):
+        gold = line(0.211, 0.036, str(self.gold), 0.03)
+        if self.screen == "room":
+            return [line(*b) for b in BAR] + [gold, line(0.894, 0.761, "Proceed")]
+        if self.screen == "wares":
+            return wares_lines(self.gold, self.sold)
+        out = [line(*b) for b in BAR] + [gold, line(0.5, 0.963, "Choose a card to Remove.")]
+        for i, n in enumerate(["Strike"] * 5):
+            x = 0.195 + 0.146 * i
+            out += [line(x, 0.172, n), line(x, 0.318, "Attack", 0.02), line(x, 0.382, "Deal 6 damage.")]
+        if self.screen == "preview":
+            out.append(line(0.5, 0.335, "Bash" if self.wrong_preview else "Strike"))
+        return out
+
+    def click(self, win, fx, fy):
+        self.clicks.append((round(fx, 3), round(fy, 3)))
+        at = lambda p: abs(fx - p[0]) < 0.02 and abs(fy - p[1]) < 0.02
+        if at(sr.BACK):
+            self.screen = {"wares": "room", "list": "wares", "preview": "list"}.get(self.screen, self.screen)
+        elif self.screen == "room" and at(sr.MERCHANT):
+            self.screen = "wares"
+        elif self.screen == "room" and at((0.894, 0.761)):
+            self.screen = "map"
+        elif self.screen == "wares":
+            for (kind, i), (_, _, price) in PRICES.items():
+                if at(sr.SLOTS[kind][i][:2]) and (kind, i) not in self.sold and price <= self.gold and not self.stuck:
+                    if kind == "removal":
+                        self.screen = "list"
+                    else:
+                        self.gold -= price
+                        self.sold.add((kind, i))
+        elif self.screen == "list":
+            self.screen = "preview"
+        elif self.screen == "preview" and at(botmod.CONFIRM):
+            self.gold -= 75
+            self.sold.add(("removal", 0))
+            self.screen = "wares"
+
+
+tmp = Path(tempfile.mkdtemp())
+runmod.RUN_FILE = tmp / "run.json"
+botmod.ROOT = tmp
+botmod.pause = lambda s: None
+TIPS = {("potion", 1): ("Explosive Ampoule", "Deal 10 damage to ALL enemies."), ("potion", 2): ("Fire Potion", "Deal 20 damage."),
+        ("potion", 0): ("Snecko Oil", "Draw 7 cards.")}
+
+
+def visit(game, choose=None, **state):
+    """Let the bot go through the shop until it is back in the room and done; returns the bot."""
+    b = Bot.__new__(Bot)
+    b.play, b.use_llm, b.win, b.relics = True, choose is not None, None, []
+    b.shop_floor, b.shop_tries, b.last_pointer = -1, (-1, 0), None
+    b.state = Run(floor=5, deck=Deck.starter(), hp=80, max_hp=80, gold=game.gold, **state)
+    b.said = []
+    b.say, b.log = b.said.append, lambda **k: None
+    b.guard = b.remember_pointer = lambda: None
+    b.move = lambda fx, fy: None
+    b.frame = b.settled_frame = lambda *a: np.zeros((H, W, 3), np.uint8)
+    b.read = lambda img: (game.lines(), W, H)
+    b.ware_tooltip = lambda w: TIPS.get((w.kind, w.slot), ("", ""))
+    botmod.inputs = type("I", (), {"click": game.click, "move": lambda *a: None, "wheel": lambda *a: None})
+    if choose:
+        botmod.decide_shop = lambda shop, run: botmod_choice(choose(shop, run))
+    for _ in range(20):
+        lines = game.lines()
+        kind = "shop" if sr.wares_open(lines, W, H) else screen_kind(lines, W, H)
+        if kind == "proceed" and b.shop_floor == 5:
+            break
+        b.shop_step(kind, b.frame(), lines, W, H)
+    b.done = b.shop_floor == 5 and game.screen == "room"
+    return b
+
+
+def botmod_choice(buys):
+    from stsbot.brain import ShopChoice
+    return ShopChoice(buys, "test", "llm")
+
+
+def pick(*names):
+    """Purchases by name, as decide_shop returns them."""
+    from stsbot.shop import wares as all_wares
+    return lambda shop, run: [next(b for b in all_wares(shop, run) if b.name == n) for n in names]
+
+
+g = Game()
+b = visit(g, pick("True Grit", "Fire Potion", "Card removal"))
+check("three things bought, gold and shop agree", (g.gold, b.state.gold, sorted(k for k, _ in g.sold), b.done),
+      (6, 6, ["card", "potion", "removal"], True))
+check("the deck: one card in, one Strike out", (sum(c.name == "True Grit" for c in b.state.deck.cards),
+                                                sum(c.name == "Strike" for c in b.state.deck.cards)), (1, 4))
+g = Game()
+b = visit(g, pick())
+check("nothing to buy: out again", (g.gold, b.done, len(b.state.deck.cards)), (154, True, 10))
+g = Game(stuck=True)
+b = visit(g, pick("True Grit", "Cinder"))
+check("a click that does nothing: stop buying, deck unchanged", (len(b.state.deck.cards), b.done), (10, True))
+check("and it is tried once only", sum(c[1] == 0.35 for c in g.clicks), 1)
+g = Game(wrong_preview=True)
+b = visit(g, pick("Card removal"))
+check("the wrong card on the preview is not removed", (g.gold, len(b.state.deck.cards), b.done), (154, 10, True))
+g = Game()
+b = visit(g)  # no LLM: the rules
+check("the rules buy within the gold and leave", (g.gold == b.state.gold, 0 <= g.gold < 154, b.done), (True, True, True))
+g = Game()
+g.lines = lambda: [line(*x) for x in BAR] + [line(0.211, 0.036, "154", 0.03), line(0.894, 0.761, "Proceed")]
+b = visit(g, pick())
+check("the wares never open: give up and leave", (b.shop_floor, len(g.clicks) <= 6), (5, True))
+
+print(f"test_shopread: {passed} passed, {failed} failed")
+sys.exit(1 if failed else 0)

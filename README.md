@@ -282,10 +282,14 @@ The bot writes `what_i_learned.md` and `learned_rules.md` there itself after eac
     its screenshot in `shots/stuck_*.png`, to fix the real cause later. A ding still sounds when it is stuck.
     Qwen4 does this too, since it can read pictures. If it is not installed, the log says how to get it.
 
-30. **Shop decisions** (`stsbot/shop.py`, `brain.decide_shop`): **not connected to the game yet**: the bot still
-    walks in and out of shops, because reading the shop screen has to be built from screenshots
-    (`--capture-shop` saves them to `shots/shop/`, `--to-shop` takes the shortest way to a shop and stops there). Given what is for sale with its prices, the gold, deck,
-    build, relics, potions and HP, it returns what to buy, best first, never more than the gold covers. The
+30. **Shops** (`stsbot/shopread.py`, `stsbot/shop.py`, `brain.decide_shop`): the bot clicks the merchant, reads
+    the cards and prices, hovers the relics and potions it could pay for, decides, and buys one thing at a
+    time. Before each purchase the thing and its price are read again, and after it the gold must have gone
+    down, otherwise it stops buying. A removal is confirmed only when the preview shows the chosen card. Then
+    it closes the wares and proceeds. A merchant behind a `?` room is recognised by the blue robe.
+    (`--capture-shop` waits and saves screenshots instead, `--to-shop` takes the shortest way to a shop and
+    stops there.) Given what is for sale with its prices, the gold, deck,
+    build, relics, potions and HP, `decide_shop` returns what to buy, best first, never more than the gold covers. The
     local LLM chooses; an answer that costs too much or names something not for sale is asked again. The
     rules are the fallback: cards by their draft value above the skip bar (once a build is committed, only
     cards of that build or that fill a gap), one removal in the order of point 17 (a Strike build keeps its
@@ -322,6 +326,7 @@ Every decision is logged to `logs/YYYYMMDD.jsonl` (state, plan, score, card text
 .venv\Scripts\python -m tests.test_route     # route choices (made-up maps + saved map shots)
 .venv\Scripts\python -m tests.test_potions   # potion rules
 .venv\Scripts\python -m tests.test_shop      # what to buy, on made-up shops
+.venv\Scripts\python -m tests.test_shopread  # reading the shop and buying, with a stand-in game
 .venv\Scripts\python -m tests.test_builds    # build-aware card picks
 .venv\Scripts\python -m tests.test_deckview  # deck view page merging
 .venv\Scripts\python -m tests.test_mapdraw   # map drawing helpers

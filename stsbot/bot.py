@@ -40,7 +40,9 @@ from .ding import ding
 from .devshots import ShopCapture
 from . import unstick
 from .treasure import closed_chest, find_relics
-from .brain import decide_deck_select, decide_event, decide_pile_pick, decide_relic
+from .brain import decide_deck_select, decide_event, decide_pile_pick, decide_relic, decide_shop
+from . import shop as sh
+from . import shopread
 from . import mapfull, pathplan as pp
 from .route import deck_power
 from .brain import FightChoice, decide_fight, decide_pick, next_queued
@@ -156,6 +158,8 @@ class Bot:
         self.relics: list[str] = []  # relic names from the relic bar (read on the map)
         self.shop_capture = ShopCapture(ROOT / "shots" / "shop") if capture_shop else None
         self.to_shop = to_shop  # take the shortest way to a shop and stop there, buying nothing
+        self.shop_floor = -1  # the floor whose shop is finished: leave it
+        self.shop_tries = (-1, 0)  # (floor, how often its wares were opened or gone through)
         self.finished = False  # stopped where the user asked: no unstick attempt
         self.relic_slots = -1  # how many relic icons were there when last read
         self.map_tries = 0
@@ -1624,9 +1628,168 @@ class Bot:
         pause(1.5)
         return True
 
-    def remove_step(self) -> bool:
-        """"Choose a card to Remove.": look at every page, cut the worst card, confirm with the check mark."""
+    # ---------- shops
+    def shop_step(self, kind, img, lines, W, H) -> None:
+        """One shop visit: open the wares, decide, buy, close them. A purchase that opens a screen of its own
+        (a relic that offers a card) ends the visit early; back at the wares it goes on with the gold left."""
+        floor = self.state.floor
+        if kind == "shop" and self.shop_floor == floor:
+            self.press(shopread.BACK, 1.0)
+            return
+        tries = self.shop_tries[1] + 1 if self.shop_tries[0] == floor else 1
+        self.shop_tries = (floor, tries)
+        if tries > 6:  # each visit takes two: opening the wares and going through them
+            self.say("shop: not getting anywhere here; leaving")
+            self.shop_floor = floor
+            return
+        if kind != "shop":
+            self.say("shop: opening the wares")
+            self.press(shopread.MERCHANT, 1.2)
+            return
+        if self.buy_wares():
+            self.shop_floor = floor
+            self.press(shopread.BACK, 1.0)
+
+    def press(self, point, wait: float) -> None:
+        """Click a point in the shop and park the mouse where it points at nothing."""
+        self.guard()
+        inputs.click(self.win, *point)
+        self.remember_pointer()
+        self.move(*shopread.PARK)
+        pause(wait)
+
+    def see_wares(self):
+        """(wares, gold, picture) with the mouse parked; no wares when they are not on screen."""
+        self.move(*shopread.PARK)
+        pause(0.6)  # the merchant's hand stays a moment after a hover
+        img = self.settled_frame()
+        lines, W, H = self.read(img)
+        wares = shopread.read_wares(lines, W, H) if shopread.wares_open(lines, W, H) else []
+        return wares, read_top_bar(lines, W, H).gold, img
+
+    def buy_wares(self) -> bool:
+        """Read what is for sale, decide, and buy it in order. False if another screen came up on the way."""
+        st = self.state
+        wares, gold, img = self.see_wares()
+        if not wares or gold is None:
+            self.say("shop: the wares or the gold could not be read; looking again")
+            return False
+        st.gold = gold
+        slots = slot_count(st.ascension)
+        run = sh.ShopRun(gold, st.deck, st.hp or 1, st.max_hp or 1, st.floor, st.build, st.build_floor,
+                         list(self.relics), len(filled_slots(img, st.ascension)), slots)
+        offered = {"card": [], "relic": [], "potion": [], "removal": []}
+        for w in wares:
+            if w.kind in ("relic", "potion"):
+                if w.price > gold or (w.kind == "potion" and not run.potion_room):
+                    continue  # cannot be bought: not worth a hover
+                w.name, w.text = self.ware_tooltip(w)
+                known = cx.relic(w.name) if w.kind == "relic" and w.name else None
+                w.name = known["name"] if known else w.name
+            if w.name or w.kind == "removal":
+                offered[w.kind].append(w)
+            else:
+                self.say(f"  {w.kind} {w.slot + 1} for {w.price}: name not read, left out")
+        self.move(*shopread.PARK)
+        shop = sh.Shop([sh.ShopCard(w.name, (cx.card(w.name) or {}).get("cost"), w.card_kind, w.text, w.price)
+                        for w in offered["card"]],
+                       [sh.ShopItem(w.name, w.text, w.price) for w in offered["relic"]],
+                       [sh.ShopItem(w.name, w.text, w.price) for w in offered["potion"]],
+                       offered["removal"][0].price if offered["removal"] else None)
+        for c in shop.cards:
+            c.cost = c.cost if isinstance(c.cost, int) else None  # X or unplayable
+        self.say(f"shop: {gold} gold; " + ", ".join(f"{w.name or 'removal'} {w.price}" for ws in offered.values() for w in ws))
+        if self.use_llm:
+            ch = decide_shop(shop, run)
+            buys, why = ch.buys, f"{ch.source}: {ch.reason}"
+        else:
+            p = sh.plan(shop, run)
+            buys, why = p.buys, f"rules: {p.why}"
+        self.say("  buy " + (", ".join(b.name + (f" ({b.target})" if b.target else "") for b in buys) or "nothing") + f" ({why})")
+        self.log(kind="shop", floor=st.floor, gold=gold, offered=[w.__dict__ for ws in offered.values() for w in ws],
+                 buys=[b.__dict__ for b in buys], why=why)
+        for b in buys:
+            want = offered[b.kind][b.index]
+            wares, gold, img = self.see_wares()
+            if not wares:
+                return False  # another screen is up: the main loop deals with it, then comes back here
+            now = next((w for w in wares if (w.kind, w.slot) == (want.kind, want.slot)), None)
+            if (now is None or gold is None or now.price > min(gold, want.price)
+                    or (now.kind == "card" and now.name != want.name)):
+                self.say(f"  {b.name}: no longer as it was read; left")
+                continue
+            if not self.buy(want, now.price, gold, b.target):
+                self.save_shot(self.frame(), "shop_failed")
+                self.say(f"  {b.name}: the gold did not go down; buying nothing more here")
+                self.log(kind="shop_failed", name=b.name, price=now.price, gold=gold)
+                break
+        return True
+
+    def ware_tooltip(self, w) -> tuple[str, str]:
+        """(name, text) of a relic or potion for sale."""
+        region = shopread.tooltip_region(w)
+        x0, x1, y0, y1 = region
+        for wait in (0.25, 0.6):
+            self.move(w.x, w.y)
+            img = self.hover_wait(region, timeout=1.0, min_wait=wait)
+            H, W = img.shape[:2]
+            crop = img[int(y0 * H):int(y1 * H), int(x0 * W):int(x1 * W)]
+            name, text = shopread.read_tooltip(self.ocr.read(crop), H)
+            if name and text:
+                return name, text
+            self.move(*shopread.PARK)
+        return "", ""
+
+    def gold_after(self, gold: int, price: int) -> int | None:
+        """The gold once the price has been paid; None if it has not gone down after a few looks."""
+        seen = None
+        for _ in range(4):
+            pause(0.5)
+            lines, W, H = self.read(self.frame())
+            now = read_top_bar(lines, W, H).gold
+            if now == gold - price:
+                return now
+            if now is not None and now < gold and now == seen:  # another amount, but it holds still
+                return now
+            seen = now
+        return None
+
+    def buy(self, w, price: int, gold: int, target: str) -> bool:
+        """Buy one thing and check that the gold went down. Then the run's own records follow."""
+        st = self.state
+        if w.kind == "removal":
+            deck = list(st.deck.cards)
+            self.press((w.x, w.y), 1.2)
+            lines, W, H = self.read(self.settled_frame())
+            opened = screen_kind(lines, W, H) == "remove_select"
+            left = self.gold_after(gold, price) if opened and self.remove_step(target) else None
+            if left is None:
+                st.deck.cards = deck
+                for _ in range(2):  # out of the card's preview, then out of the list
+                    lines, W, H = self.read(self.settled_frame())
+                    if screen_kind(lines, W, H) == "remove_select":
+                        self.press(shopread.BACK, 1.0)
+        else:
+            self.press((w.x, w.y), 0.3)
+            left = self.gold_after(gold, price)
+            if left is not None and w.kind == "card":
+                st.add(w.name, w.card_kind, w.text, (cx.card(w.name) or {}).get("cost"))
+            elif left is not None and w.kind == "relic":
+                self.relics.append(w.name)
+        if left is not None:
+            st.gold = left
+            self.say(f"  bought {w.name or 'the removal of ' + target} for {gold - left}; {left} gold left")
+            self.log(kind="bought", ware=w.kind, name=w.name or target, paid=gold - left, gold=left)
+        st.save()
+        return left is not None
+
+    def remove_step(self, want: str | None = None) -> bool:
+        """"Choose a card to Remove.": look at every page, cut the worst card, confirm with the check mark.
+        want: the card a shop decision chose; then only that one, checked on the preview before confirming."""
         pages = self.read_grid_pages()
+        if want:
+            for cards in pages:
+                cards[:] = [c for c in cards if clean_name(c.name) == want]
         best = None
         for p_i, cards in enumerate(pages):
             i, scores = best_removal(cards, self.state.deck, self.state.floor)
@@ -1652,7 +1815,14 @@ class Bot:
         pause(1.0)
         # Keep a picture of the selection before confirming (to build a check of which card the game selected).
         (ROOT / "shots").mkdir(exist_ok=True)
-        cv2.imwrite(str(ROOT / "shots" / time.strftime("remove_confirm_%H%M%S.png")), self.frame())
+        shot = self.frame()
+        cv2.imwrite(str(ROOT / "shots" / time.strftime("remove_confirm_%H%M%S.png")), shot)
+        if want:
+            lines, W, H = self.read(shot)
+            if not any(0.4 < l.center[0] / W < 0.6 and 0.3 < l.center[1] / H < 0.37 and clean_name(l.text) == want
+                       for l in lines):
+                self.say(f"  remove: the game does not show {want} as the chosen card; not confirming")
+                return False
         self.guard()
         inputs.click(self.win, *CONFIRM)
         self.remember_pointer()
@@ -1792,7 +1962,8 @@ class Bot:
             lines, W, H = self.read(img)
         self.reuse = None
         self.times = {"read": time.time() - t0}
-        kind = screen_kind(lines, W, H)
+        # The wares first: the cards for sale carry words that mean other screens.
+        kind = "shop" if shopread.wares_open(lines, W, H) else screen_kind(lines, W, H)
         self.watch_progress(lines, H, kind)
         bar = read_top_bar(lines, W, H)
         if bar.floor is None:  # the floor number is small: read it again larger
@@ -1960,6 +2131,11 @@ class Bot:
             self.say(f"shop: {n} screenshot(s) saved in shots/shop/")
             self.shop_capture = None  # only the next shop is captured
             self.last_room = ""
+        if self.play and (kind == "shop" or (kind == "proceed" and self.shop_floor != self.state.floor
+                                             and (in_shop or shopread.merchant_here(img)))):
+            self.shop_step(kind, img, lines, W, H)
+            self.idle_since = time.time()
+            return False
         if kind == "proceed" and self.play:
             btn = next((l for l in lines if l.text.strip().lower() == "proceed"), None)
             if btn is not None:

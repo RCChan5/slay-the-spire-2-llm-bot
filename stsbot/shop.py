@@ -12,7 +12,7 @@ the committed build 10 or more):
 Every 100 gold spent must bring at least 1 point. The set with the most gain that the gold covers is bought,
 best first.
 
-Nothing here reads the screen or clicks: the bot does not call it until the shop screen can be read.
+Nothing here reads the screen or clicks: shopread.py reads it and bot.py's shop_step buys.
 """
 
 from __future__ import annotations
