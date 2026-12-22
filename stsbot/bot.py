@@ -54,7 +54,7 @@ from .run import Run, read_top_bar
 from .screen import (DIGITS, FRAC, Card, Combat, assign_intents, join_text, parse_intent_tooltip,
                      read_card_choice, read_combat, screen_kind)
 from .status import StatusBook, icon_center, name_from_tooltip, red_icon
-from .window import GameWindow, bring_to_front, find_game, grab, is_foreground
+from .window import GameWindow, bring_to_front, find_game, find_settled, grab, is_foreground
 
 ROOT = Path(__file__).resolve().parent.parent
 LOGS = ROOT / "logs"
@@ -1704,6 +1704,7 @@ class Bot:
         if self.play:
             bring_to_front(self.win)
             time.sleep(0.3)
+            self.win = find_settled() or self.win
             try:
                 self.move(*REST)
             except (UserTookOver, inputs.NotInFront) as e:  # started while another window was in front

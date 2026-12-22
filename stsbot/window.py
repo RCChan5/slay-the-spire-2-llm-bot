@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import sys
 import threading
+import time
 from dataclasses import dataclass
 
 import mss
@@ -57,6 +58,19 @@ else:
 def find_game() -> GameWindow | None:
     """The game's largest visible top-level window, or None if it is not running."""
     return _system.find_game()
+
+
+def find_settled(timeout: float = 4.0) -> GameWindow | None:
+    """find_game() once the window holds still: macOS slides a full-screen game in from the side, and a place
+    measured on the way would stay wrong for the whole session."""
+    win = find_game()
+    end = time.time() + timeout
+    while win is not None and time.time() < end:
+        time.sleep(0.3)
+        last, win = win, find_game()
+        if win == last:
+            break
+    return win
 
 
 def is_foreground(win: GameWindow) -> bool:

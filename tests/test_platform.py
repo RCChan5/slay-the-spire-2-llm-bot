@@ -226,6 +226,15 @@ try:
 except inputs.NotInFront:
     check("nothing is sent with another window in front", sent, [])
 
+# ---------- a full-screen game sliding in from the side
+from stsbot import window as windowmod  # noqa: E402
+
+slide = [windowmod.GameWindow(1, "g", x, 30, 1867, 1050) for x in (1496, 603, 27, 27, 27)]
+real_find, real_sleep = windowmod.find_game, windowmod.time.sleep
+windowmod.find_game, windowmod.time.sleep = lambda: slide.pop(0), lambda s: None
+check("the place is taken once the window holds still", windowmod.find_settled().left, 27)
+windowmod.find_game, windowmod.time.sleep = real_find, real_sleep
+
 # ---------- finding the bot's own process
 from stsbot.procs import is_bot  # noqa: E402
 

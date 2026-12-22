@@ -41,6 +41,24 @@ def default_device() -> str:
     return "onnx" if sys.platform == "darwin" else "gpu:0"
 
 
+def no_spinning():
+    """Let ONNX Runtime's idle threads sleep instead of spin. With the game and other programs running, spinning
+    threads made a fight take 4 s to read instead of 0.8 s on an M5 Ultra. rapidocr has no setting for it, and it
+    loads its models at the first read, so its own function that makes the options is replaced for good."""
+    from rapidocr.inference_engine.onnxruntime.main import OrtInferSession
+
+    make_options = OrtInferSession._init_sess_opts
+    if make_options.__name__ == "quiet_options":
+        return
+
+    def quiet_options(cfg):
+        options = make_options(cfg)
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        return options
+
+    OrtInferSession._init_sess_opts = staticmethod(quiet_options)
+
+
 class Ocr:
     def __init__(self, device: str | None = None, models: str = "server"):
         self.device = device or default_device()
@@ -51,6 +69,7 @@ class Ocr:
     def _load_onnx(self):
         from rapidocr import RapidOCR
 
+        no_spinning()
         self._ocr = RapidOCR(params={
             "Global.log_level": "error",
             "Global.use_cls": False,  # all text is upright

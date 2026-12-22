@@ -9,11 +9,13 @@ from pathlib import Path
 
 import cv2
 
-from stsbot.window import find_game, grab
+from stsbot.window import find_settled, grab, is_foreground
 
-win = find_game()
+win = find_settled()
 if win is None:
     sys.exit("Slay the Spire 2 is not running (no window of it found).")
+if not is_foreground(win):
+    sys.exit("The game is not in front, so the picture would show another window. Switch to the game and try again.")
 out = Path(__file__).resolve().parent.parent / "shots"
 out.mkdir(exist_ok=True)
 name = sys.argv[1] if len(sys.argv) > 1 else time.strftime("%Y%m%d_%H%M%S")
