@@ -201,7 +201,8 @@ def read_combat(lines: list[Line], W: int, H: int) -> Combat | None:
         e = min(enemies, key=lambda e: abs(e.x - fx))
         if abs(fy - e.y) < 0.02 and e.x - 0.12 < fx < e.x - 0.035:
             e.block = int(t)
-        elif 0.712 < fy < 0.765 and abs(fx - e.x) < 0.1:
+        elif (0.712 < fy < 0.765 and abs(fx - e.x) < 0.1) or (0.025 < fy - e.y < 0.05 and abs(fx - e.x) < 0.18):
+            # under its bar: some bars sit higher than usual, and long ones have icons far from their middle
             e.status_slots.append((fx, fy, int(t)))
 
     assign_intents(enemies, digits)

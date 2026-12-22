@@ -87,6 +87,29 @@ for name, reader in (("Mac", onnx), ("Windows", paddle)):
 onnx._ocr = lambda img: SimpleNamespace(txts=None, scores=None, boxes=None)
 check("Mac: a picture without text", onnx.read(np.zeros((100, 200, 3), np.uint8)), [])
 
+# The second look for single digits, with a stand-in recognizer that knows a digit by the color of its crop.
+from stsbot.ocr_digits import add_numbers  # noqa: E402
+from stsbot.screen import read_combat  # noqa: E402
+
+fight = np.full((1440, 2560, 3), 40, np.uint8)
+fight[1130:1170, 1080:1115] = (0, 255, 0)  # where the cost of a card named at (0.484, 0.808) is
+texts = [ocr.Line("64/80", (230, 30, 140, 40), 1.0), ocr.Line("3/3", (150, 1160, 100, 50), 1.0),
+         ocr.Line("Strike", (1190, 1148, 100, 30), 1.0)]
+asked = []
+
+
+def recognize(crops):
+    asked.append(len(crops))
+    return [("1", 0.99) if c.max(2).mean() > 128 else ("7", 0.5) for c in crops]
+
+
+c = read_combat(add_numbers(recognize, fight, list(texts)), 2560, 1440)
+check("a cost found by the second look goes to its card", [(k.name, k.cost) for k in c.hand], [("Strike", 1)])
+c = read_combat(add_numbers(lambda crops: [("7", 0.5)] * len(crops), fight, list(texts)), 2560, 1440)
+check("an unsure digit is left out", [k.cost for k in c.hand], [None])
+asked.clear()
+check("no energy count: not a fight, no second look", (add_numbers(recognize, fight, texts[2:]), asked), (texts[2:], []))
+
 # ---------- finding the game and its picture on a Mac
 mac = window._system
 check("the names the game may go by", [mac.is_game_name(n) for n in ("SlayTheSpire2", "Slay the Spire 2")], [True] * 2)
