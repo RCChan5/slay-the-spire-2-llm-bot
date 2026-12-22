@@ -41,7 +41,8 @@ ollama pull qwen3-vl:8b-instruct
   `pyobjc`, which gives Python the Mac's window, screen and mouse functions.
 - `qwen3:14b` makes the decisions. `qwen3-vl:8b-instruct` can read pictures (see the unstick note below).
 - The `.cmd` files are Windows launchers and do nothing on a Mac. Use `python -m tools.start` instead (the same
-  thing: dashboard, Ollama check, then the bot) and `python -m tools.stop`.
+  thing: dashboard, Ollama check, then the bot) and `python -m tools.stop`. The separate `gui_dashboard` also needs
+  Tk, which Homebrew's Python leaves out: `brew install python-tk@3.12`.
 
 ## 2. Check what already works
 
@@ -82,20 +83,25 @@ Things to watch for:
   Pictures wider than 2560 pixels are shrunk to that.
 - **16:9 only.** Every button position was measured in a 16:9 game window at 2560x1440. Mac screens are usually
   taller, so run the game in a 16:9 window or on a 16:9 monitor. The title bar is left out of the picture.
-- **OCR speed.** Reading a full screen took about 0.6 s on the RTX 5080. Measure it early: it decides how fast each
-  turn is.
+- **OCR is too slow for real play so far.** Reading a full screen took about 0.6 s on the RTX 5080, but 11.3 to
+  11.6 s on an M5 Ultra Mac Studio (PaddleOCR on the CPU, one picture at a time). Apple's own Vision text
+  recognition is the likely replacement; it is not built yet.
+- **Run one OCR program at a time.** Eight PaddleOCR programs were probably running at once when a 96 GB Mac Studio
+  ran out of memory and restarted (2026-12-22). The bot itself runs one.
 - **Unstick.** The unstick step sends a screenshot to whichever model is selected. `qwen3:14b` cannot read pictures,
   so point that step at `qwen3-vl:8b-instruct`.
 
 ## 4. First try with the game
 
-Open the game in a 16:9 window (2560x1440 pixels is best), with Terminal beside it and not over it: the bot sees what
+Open the game in a 16:9 window (2560x1440 pixels is what everything was measured at; on a 1920x1080 screen use
+full screen, which has not been tried), with Terminal beside it and not over it: the bot sees what
 is on the screen. Do these in order and stop at the first one that is off.
 
 1. `python -m tools.snap first`: macOS asks for Screen Recording the first time; allow Terminal, restart it, run it
    again. `shots/first.png` must show the whole game picture with no title bar and nothing cut off.
 2. `python -m tools.ocrdump shots/first.png`: the texts are right, and note the time.
-3. `python -m tests.test_screen`: checks the screen reading on the saved screenshots.
+3. `python -m tests.test_screen`: checks the screen reading on the saved screenshots. At the speed above this
+   takes many minutes; let it run on its own.
 4. `python -m tools.poke front`: the game comes to the front and it prints `in front: True`.
 5. `python -m tools.poke front && python -m tools.poke click 0.886 0.035 map` during a run: macOS asks for Accessibility the first time. The click
    must land on the map icon at the top right.

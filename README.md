@@ -25,7 +25,8 @@ Highlights:
 
 ## Setup
 
-**On a Mac, follow [MAC_SETUP.md](MAC_SETUP.md)** (new, not yet tried in a real game). On Windows:
+**On a Mac, follow [MAC_SETUP.md](MAC_SETUP.md)** (new: not yet tried in a real game, and reading the screen is
+still too slow there). On Windows:
 
 Windows, Python 3.12, an NVIDIA GPU (PaddleOCR GPU), and [Ollama](https://ollama.com) with
 `qwen3-vl:8b-instruct` (any fast JSON-capable model works; set `MODEL` in `stsbot/llm.py`). The game runs in
