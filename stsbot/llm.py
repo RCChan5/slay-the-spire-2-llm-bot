@@ -22,10 +22,11 @@ THINK = {MAC_MODEL: "low", PC_MODEL: "low"}  # think a little first (better answ
 THINK_TOKENS = 2600  # extra room for them: thinking counts towards num_predict
 TIMEOUT = 20.0  # seconds; the user allows about 10 per decision, this is the hard stop
 REVIEW_TIMEOUT = 120.0  # a run review writes much more
-# Elite and boss fights, card picks and routes get more thought (user's request, 2026-12-22): ask(..., careful=True).
+# Elite and boss fights, card picks and routes can get more thought: ask(..., careful=True). Tried at the user's request
+# and set aside on 2026-12-22: on 48 scored questions (tools/thinkeval.py) its answers were no better, and slower.
 # If it is not done in time, the question is asked again with light thinking. Both limits together stay below the
 # 90 s of silence that the dashboard (now.py) calls stuck.
-CAREFUL_FOR = ("fight", "pick", "route")  # which of them do; () is light thinking everywhere
+CAREFUL_FOR = ()  # any of "fight" (elites, bosses), "pick", "route"; () is light thinking everywhere
 CAREFUL_THINK = "high"  # Qwen4's own default level; Ollama 0.40.21 treats "medium" the same
 CAREFUL_TOKENS = 7000
 CAREFUL_TIMEOUT = 45.0
