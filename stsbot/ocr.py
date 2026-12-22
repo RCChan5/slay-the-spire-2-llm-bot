@@ -1,4 +1,4 @@
-"""Local OCR: PaddleOCR (PP-OCRv5) on the GPU. Adapted from the author's screen assistant.
+"""Local OCR: PaddleOCR (PP-OCRv5) on the GPU (on the CPU on a Mac). Adapted from the author's screen assistant.
 
     engine = Ocr()
     for line in engine.read(image):          # BGR image or crop
@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass
 
 import cv2
@@ -30,9 +31,13 @@ class Line:
         return x + w / 2, y + h / 2
 
 
+def default_device() -> str:
+    return "cpu" if sys.platform == "darwin" else "gpu:0"  # Paddle has no Apple GPU support
+
+
 class Ocr:
-    def __init__(self, device: str = "gpu:0", models: str = "server"):
-        self.device = device
+    def __init__(self, device: str | None = None, models: str = "server"):
+        self.device = device or default_device()
         self.models = models
         self._ocr = None
         self._rec = None

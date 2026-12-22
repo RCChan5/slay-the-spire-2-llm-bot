@@ -1,4 +1,4 @@
-"""The bot loop: read the screen, plan, then advise (print) or play (Windows input).
+"""The bot loop: read the screen, plan, then advise (print) or play (mouse and keyboard).
 
     python -m stsbot              # advise only: prints the best plays, never touches the game
     python -m stsbot --play       # plays combat turns itself
@@ -10,8 +10,6 @@ Stops by itself when you move the mouse, when the game is not the window in fron
 from __future__ import annotations
 
 import argparse
-import ctypes
-import ctypes.wintypes as wt
 import json
 import random
 import re
@@ -56,7 +54,7 @@ from .run import Run, read_top_bar
 from .screen import (DIGITS, FRAC, Card, Combat, assign_intents, join_text, parse_intent_tooltip,
                      read_card_choice, read_combat, screen_kind)
 from .status import StatusBook, icon_center, name_from_tooltip, red_icon
-from .window import GameWindow, find_game, grab, is_foreground, user32
+from .window import GameWindow, bring_to_front, find_game, grab, is_foreground
 
 ROOT = Path(__file__).resolve().parent.parent
 LOGS = ROOT / "logs"
@@ -185,9 +183,7 @@ class Bot:
         print(time.strftime("%H:%M:%S"), msg, flush=True)
 
     def pointer(self) -> tuple[int, int]:
-        pt = wt.POINT()
-        user32.GetCursorPos(ctypes.byref(pt))
-        return pt.x, pt.y
+        return inputs.cursor_pos()
 
     def guard(self):
         """Stop if the user moved the mouse since the bot last did."""
@@ -1702,7 +1698,7 @@ class Bot:
             import threading
             threading.Thread(target=llm.warm_up, daemon=True).start()
         if self.play:
-            user32.SetForegroundWindow(self.win.hwnd)
+            bring_to_front(self.win)
             time.sleep(0.3)
             try:
                 self.move(*REST)
@@ -1941,8 +1937,22 @@ class Bot:
         return False
 
 
+LOCK_FILE = Path.home() / ".stsbot.lock"  # one per user, whichever copy of the bot runs
+
+
 def single_instance() -> object | None:
-    """A Windows named lock so only one bot plays at a time (three once ran together with old rules)."""
+    """A lock so only one bot plays at a time (three once ran together with old rules): a named lock on
+    Windows, a locked file elsewhere. The system frees either one when the bot ends, however it ends."""
+    if sys.platform != "win32":
+        import fcntl
+        f = LOCK_FILE.open("w")
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            f.close()
+            return None
+        return f
+    import ctypes
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     k32.CreateMutexW.restype = ctypes.c_void_p
     handle = k32.CreateMutexW(None, False, r"Local\stsbot-single-instance")

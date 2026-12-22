@@ -11,12 +11,12 @@ import cv2
 
 from stsbot import inputs
 from stsbot.mapdraw import draw_on_map, pick_picture
-from stsbot.window import find_game, grab, user32
+from stsbot.window import bring_to_front, find_game, grab
 
 
 def main():
     win = find_game()
-    user32.SetForegroundWindow(win.hwnd)
+    bring_to_front(win)
     time.sleep(0.3)
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     pic = Path(args[0]) if args else pick_picture([])
