@@ -258,6 +258,7 @@ check("both end screens of a lost run", (screen_of("Defeated!", "Death is whimsi
       screen_of("Defeated!", "The Ironclad was cut in half by the Lagavulin Matriarch.", "Main Menu")), ("game_over", "game_over"))
 check("a title never seen before: the button tells", (screen_of("Desecrated", "Continue"), screen_of("Desecrated", "Main Menu"),
       screen_of(*["more"] * 9, "Continue")), ("game_over", "game_over", "unknown"))
+check("the last end screen, with the run's points", screen_of("Desecrated", *["Floors climbed 17"] * 12, "Main Menu"), "game_over")
 check("a story about someone defeated is none", screen_of("It was defeated long ago.", "Leave"), "unknown")
 
 # The boss's zoomed-out fight, run 4: Strength 3 under the bar was read as 3 block.

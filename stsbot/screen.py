@@ -138,8 +138,9 @@ def screen_kind(lines: list[Line], W: int, H: int) -> str:
                  r"inadequately prepared)\b", texts) or any(re.fullmatch(r"defeated\W*", w) for w in words):
         return "game_over"
     # The title changes ("Desecrated", "Defeated!"), the buttons do not. An event's options stand further right.
-    if len(lines) <= 8 and any(re.fullmatch(r"(main menu|continue)\W*", l.text.strip().lower()) and 0.4 < fx < 0.6 and fy > 0.7
-                               for l, fx, fy in _frac(lines, W, H)):
+    # "Main Menu" comes with the run's points, so with many lines; "Continue" could be a button of something else then.
+    low = {l.text.strip().lower().rstrip(".!") for l, fx, fy in _frac(lines, W, H) if 0.4 < fx < 0.6 and fy > 0.7}
+    if "main menu" in low or ("continue" in low and len(lines) <= 8):
         return "game_over"
     if "neow" in texts and not re.search(r"\bproceed\b", texts):
         return "neow"
