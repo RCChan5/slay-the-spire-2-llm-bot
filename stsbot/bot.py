@@ -2127,6 +2127,7 @@ class Bot:
                 self.state.ascension = int(asc)
             self.review_unreviewed()
             self.state.new_run()  # a new deck from the start, not only when the floor number drops
+            self.event_added = None
             self.say(f"  new run: tracked deck reset to the starter deck ({len(self.state.deck.cards)} cards)")
             self.log(kind="new_run", ascension=asc, version=VERSION, off=sorted(ideas.off))
             pause(2.5)
@@ -2199,6 +2200,7 @@ class Bot:
                  pick=opts[i].title, play=self.play)
         if not self.play:
             return False
+        self.track_event_card("Neow", opts[i])
         self.guard()
         inputs.click(self.win, opts[i].x, opts[i].y)
         self.remember_pointer()
@@ -2256,12 +2258,16 @@ class Bot:
     def track_event_card(self, title: str, option) -> None:
         """"Remove 2 Strikes. Add Ultimate Strike to your Deck.": the named card goes into the tracked deck, once
         also when the option has to be clicked again."""
-        m = re.search(r"\bAdd\s+(?:an?\s+|(\d)\s+)?([A-Z][A-Za-z' !-]+?)\s+to\s+your\s+Deck", option.text)
+        m = re.search(r"\bAdd\s+(?:an?\s+|(\d)\s+)?(?:additional\s+)?([A-Z][A-Za-z' !-]+?)\s+to\s+your\s+Deck", option.text)
         what = (self.state.floor, title, option.title)
         if m and what != self.event_added:
             self.event_added = what
-            for _ in range(int(m.group(1) or 1)):
-                self.state.add(clean_name(m.group(2)), "", "", None)
+            names = [clean_name(m.group(2))]
+            if " and " in names[0] and cx.card(names[0]) is None:  # Large Capsule: "Strike and Defend"
+                names = [clean_name(n) for n in names[0].split(" and ")]
+            for n in names * int(m.group(1) or 1):
+                same = next((d for d in self.state.deck.cards if d.name == n), None)
+                self.state.add(n, *((same.kind, same.text, same.cost) if same else ("", "", None)))
             self.state.save()
             self.say(f"  deck: added {m.group(2)}")
 

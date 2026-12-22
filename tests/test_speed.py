@@ -295,6 +295,12 @@ for _ in range(2):  # clicked twice
 b6.track_event_card("Other", NS(title="Gamble", text="Add a random card to your Deck."))
 check("an event's card is tracked once", [c.name for c in b6.state.deck.cards][-1:] + [len(b6.state.deck.cards)],
       ["Ultimate Strike", len(Deck.starter().cards) + 1])
+b6.state = Run()
+b6.state.save = lambda: None
+b6.track_event_card("Neow", NS(title="Large Capsule", text="Obtain 2 random Relics. Add an additional Strike and Defend "
+                               "to your Deck. | Obtain 2 random Relics. Add an additional Strike and Defend to your Deck."))
+check("Large Capsule's Strike and Defend are tracked as cards the deck knows",
+      [(c.name, bool(c.text)) for c in b6.state.deck.cards][-2:], [("Strike", True), ("Defend", True)])
 left = []
 for act, act_floor, floor in ((1, 0, 1), (1, 0, 16), (2, 18, 18), (2, 18, 20), (2, 18, 33)):
     b6.state = NS(act=act, act_floor=act_floor, floor=floor)
