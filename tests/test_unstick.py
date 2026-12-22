@@ -85,7 +85,7 @@ check("an old page saves an older model: Qwen4 is stored", json.loads(dashboard.
 
 # The model's memory: loaded again only once it holds much more than its own size.
 sent: list[str] = []
-sizes = {"/api/ps": 24e9, "/api/tags": 22e9}
+sizes = {"/api/ps": 24e9, "/api/tags": 36e9}
 
 
 def memory_urlopen(req, timeout=None):
@@ -101,10 +101,12 @@ def memory_urlopen(req, timeout=None):
 
 llm.urllib.request.urlopen = memory_urlopen
 check("normal size: left alone", (llm.free_memory(), "/api/generate" in sent), ("", False))
-sizes["/api/ps"] = 55e9
+sizes["/api/ps"] = 45e9
 sent.clear()
-check("55 GB instead of 22: unloaded, then loaded again", (llm.free_memory()[-12:], sent),
-      ("loaded again", ["/api/ps", "/api/tags", "/api/generate", "/api/chat"]))
+check("45 GB instead of 24: unloaded, then loaded again", (llm.free_memory()[-12:], sent),
+      ("loaded again", ["/api/ps", "/api/tags", "/api/generate", "/api/chat", "/api/ps"]))
+sent.clear()
+check("still as big when freshly loaded: not again after every fight", (llm.free_memory(), "/api/generate" in sent), ("", False))
 sizes["/api/ps"] = 0
 sent.clear()
 check("not loaded: nothing to do", (llm.free_memory(), "/api/generate" in sent), ("", False))
