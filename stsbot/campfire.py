@@ -22,6 +22,7 @@ from .ocr import Line
 from .screen import join_text
 
 REST_BELOW = 0.75  # the user's rule (2026-11-13): below 75% HP, heal at campfires
+SMITH_FIRST = 8  # how many cards Qwen4 chooses from, the rules' favourites (brain.decide_upgrade)
 CONFIRM = (0.954, 0.72)
 KINDS = ("attack", "skill", "power", "curse", "status")
 
@@ -114,6 +115,13 @@ def best_upgrade(cards: list[GridCard], deck: Deck, floor: int) -> tuple[int | N
         return None, []
     i = max(range(len(scores)), key=lambda k: scores[k][0])
     return (i if scores[i][0] > -100 else None), scores
+
+
+def upgrade_order(deck: Deck, floor: int) -> list[str]:
+    """The names in the deck that can be upgraded, best by the rules first."""
+    names = {d.name: d for d in deck.cards}
+    scored = [(upgrade_score(GridCard(n, d.kind, d.text, 0.0, 0.0), deck, floor)[0], n) for n, d in names.items()]
+    return [n for v, n in sorted(scored, reverse=True) if v > -100]
 
 
 CURSES_AND_STATUS = ("Curse", "Status")

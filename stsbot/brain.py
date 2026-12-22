@@ -93,9 +93,10 @@ def committed_build(build: str, committed_at) -> str | None:
     return cx.find_build(build) or (build if build in OLD_BUILDS else None)
 
 
-def rules_for(build: str, committed_at) -> list[str]:
-    """The learned rules for a prompt: the committed build's own first, only general ones before that."""
-    return learned_rules(committed_build(build, committed_at))
+def rules_for(build: str, committed_at, about: str | None = None) -> list[str]:
+    """The learned rules for a prompt: the committed build's own first, only general ones before that. about: the kind of
+    decision (review.ABOUT)."""
+    return learned_rules(committed_build(build, committed_at), about)
 
 
 def guide_for(build: str, committed_at, deck) -> str:
@@ -249,6 +250,10 @@ def _enemy_lines(c: Combat, names: list[str]) -> list[str]:
         eruption = giant.prompt_line(e, name)
         if eruption:
             out.append(eruption)
+        if e.doubt:
+            out.append(f"   NO NUMBER COULD BE READ, but {e.doubt}: count on this attack and block it.")
+        if e.coming:
+            out.append(f"   its next turn after this one: {e.coming}")
         known = cx.monster_line(name) if name != "enemy" else ""
         if known:
             out.append(f"   known: {known}")
@@ -300,7 +305,7 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
         lines += ["", "Relics: " + "; ".join(cx.relic_line(r) or r for r in relics)]
     if build_plan:
         lines += ["", "The deck's build, how to play it in fights:", build_plan]
-    rules = learned_rules(build)
+    rules = learned_rules(build, "fight", names)
     if rules:
         lines += ["", "Rules learned from past runs (follow them):"] + [f"- {r}" for r in rules]
     at = len(lines)
@@ -311,9 +316,13 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
             lines += ["", f"A kill this turn stops attacks: '{d}' takes {m.group(2)} instead of {incoming}. "
                           "Prefer the kill over blocking (rule 1)."]
             break
-    lines += ["", "Simulator's best orders:"]
+    if any(p.ahead for p in options):
+        lines += ["", "Simulator's orders. It played each one on for the next turns against these enemies; the first one "
+                      "cost the least HP in the end, also where it takes a little more damage now:"]
+    else:
+        lines += ["", "Simulator's best orders:"]
     for k, p in enumerate(options[:4], 1):
-        lines.append(f"{k}. {describe(c, p)}")
+        lines.append(f"{k}. {describe(c, p)}" + (f": {p.ahead}" if p.ahead else ""))
     return "\n".join(with_notes(lines, at, notes))
 
 
@@ -481,7 +490,7 @@ def pick_prompt(offers, deck, floor: int, build: str, committed_at: int | None, 
                 relics: list[str] = (), notes: list[str] = ()) -> str:
     guide = guide_for(build, committed_at, deck)
     names = ", ".join(sorted(d.name for d in deck.cards))
-    rules = rules_for(build, committed_at)
+    rules = rules_for(build, committed_at, "cards")
     if rules:
         guide += "\n\nRules learned from past runs (follow them):\n" + "\n".join(f"- {r}" for r in rules)
     lines = [guide, "", f"Floor {floor}. HP {hp}/{max_hp}.",
@@ -628,7 +637,7 @@ def event_prompt(title: str, story: str, options: list[tuple[str, str]], deck, f
     lines = [f"Event: {title}", f"Story: {story or '(no text read)'}", "",
              f"Floor {floor}. HP {hp}/{max_hp} ({hp_note(hp, max_hp)}), gold {gold}. Build: {build}.",
              "Deck: " + ", ".join(sorted(d.name for d in deck.cards)), "Deck summary: " + deck_stats(deck)]
-    rules = rules_for(build, committed_at)
+    rules = rules_for(build, committed_at, "event")
     if rules:
         lines += ["", "Rules learned from past runs:"] + [f"- {r}" for r in rules]
     at = len(lines)
@@ -700,7 +709,7 @@ Reply with JSON only: {"pick": "<exact relic name>", "build": "<one of the build
 def relic_prompt(relics: list[tuple[str, str]], deck, floor: int, build: str, committed_at: int | None,
                  hp: int, max_hp: int, owned: list[str] = (), place: str = "chest", notes: list[str] = ()) -> str:
     guide = guide_for(build, committed_at, deck)
-    rules = rules_for(build, committed_at)
+    rules = rules_for(build, committed_at, "event")
     if rules:
         guide += "\n\nRules learned from past runs (follow them):\n" + "\n".join(f"- {r}" for r in rules)
     lines = [guide, "", f"Floor {floor}. HP {hp}/{max_hp}.",
@@ -743,6 +752,46 @@ def decide_relic(relics: list[tuple[str, str]], deck, floor: int, build: str, co
     return RelicChoice(0, build, "the first relic (the LLM gave no usable answer)", "rules")
 
 
+# ---------- campfires (whether to rest is the player's 75% rule, campfire.should_rest)
+SMITH_SYSTEM = """You upgrade one card at a campfire in Slay the Spire 2 for a bot playing the Ironclad. The upgrade
+lasts for the rest of the run.
+
+Take the card whose upgrade wins the next hard fights: one that is drawn and played often, a key card of the build, or
+good block. Compare what each upgrade really adds. Not Strike or Defend while there is a better one.
+
+Reply with JSON only: {"card": "<exact card name>", "reason": "<one short sentence>"}."""
+
+
+def smith_prompt(cards: list[str], deck, floor: int, build: str, committed_at: int | None, hp: int, max_hp: int,
+                 ahead: list[str], notes: list[str] = ()) -> str:
+    """cards: the names that can be upgraded, the rules' favourite first. ahead: the kinds of the planned rooms."""
+    b = committed_build(build, committed_at)
+    guide = (cx.build_guide(b) if b else "") or ""
+    rules = rules_for(build, committed_at, "campfire")
+    if rules:
+        guide += "\n\nRules learned from past runs (follow them):\n" + "\n".join(f"- {r}" for r in rules)
+    lines = [guide, "", f"Floor {floor}. HP {hp}/{max_hp}.", f"Current build: {build}",
+             "Deck: " + ", ".join(sorted(d.name for d in deck.cards)), "Deck summary: " + deck_stats(deck),
+             "Rooms ahead on the planned route: " + (", ".join(ahead) if ahead else "not known") + "."]
+    at = len(lines)
+    lines += ["", "Cards that can be upgraded, now and after:"]
+    for n in cards:
+        lines.append(f"- {cx.card_line(n)}\n  after: {cx.card_line(n + '+')}")
+    return "\n".join(with_notes(lines, at, notes))
+
+
+def decide_upgrade(cards: list[str], deck, floor: int, build: str, committed_at: int | None, hp: int, max_hp: int,
+                   ahead: list[str], notes: list[str] = ()) -> tuple[str | None, str]:
+    """(the card to upgrade, why). None: no usable answer, the rules decide."""
+    ans = llm.ask(SMITH_SYSTEM, smith_prompt(cards, deck, floor, build, committed_at, hp, max_hp, ahead, notes),
+                  kind=f"upgrade, floor {floor}")
+    if isinstance(ans, dict):
+        m = difflib.get_close_matches(str(ans.get("card", "")).strip(), cards, n=1, cutoff=0.75)
+        if m:
+            return m[0], str(ans.get("reason", ""))[:200]
+    return None, "the LLM gave no usable answer"
+
+
 # ---------- shops
 SHOP_SYSTEM = """You decide what to buy in a Slay the Spire 2 shop for a bot playing the Ironclad, following the play
 guide below. You may buy several things, one, or nothing: gold can be kept for the next shop.
@@ -766,7 +815,7 @@ def shop_prompt(shop: sh.Shop, run: sh.ShopRun, rules: sh.ShopPlan, relic: str |
     shops = cx.map_guide_section("5.")  # the user's pathing guide on shops and gold
     if shops:
         guide += "\n\n" + shops
-    learned = rules_for(run.build, run.committed_at)
+    learned = rules_for(run.build, run.committed_at, "shop")
     if learned:
         guide += "\n\nRules learned from past runs (follow them):\n" + "\n".join(f"- {r}" for r in learned)
     room = run.potion_room

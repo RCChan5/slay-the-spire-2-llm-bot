@@ -35,6 +35,7 @@ class Plan:
     actions: list[Action] = field(default_factory=list)
     score: float = 0.0
     why: str = ""
+    ahead: str = ""  # how it compares over the next turns (lookahead.py)
     block_after: int = 0  # block once the plan is played (for the potion emergency check)
 
 
@@ -51,7 +52,8 @@ class _Foe:
 
 
 def _score(foes: list[_Foe], start: list[_Foe], block: int, strength: int, powers: int, draws: int,
-           self_damage: int = 0, hp_loss: int = 0, power_value: float = 7.0) -> tuple[float, str]:
+           self_damage: int = 0, hp_loss: int = 0, power_value: float = 7.0,
+           hp_weight: float = HP_LOSS_WEIGHT) -> tuple[float, str]:
     dealt = sum(max(0, s.hp - f.hp) for s, f in zip(start, foes))
     kills = sum(1 for s, f in zip(start, foes) if s.hp > 0 and f.hp <= 0)
     incoming = sum(int(f.incoming * (0.75 if f.weak else 1.0)) for f in foes if f.hp > 0)
@@ -62,14 +64,15 @@ def _score(foes: list[_Foe], start: list[_Foe], block: int, strength: int, power
     if not alive:
         loss = 0  # the fight ends before they act
         debuffs = 0
-    s = dealt + kills * KILL_BONUS - loss * HP_LOSS_WEIGHT + debuffs + powers * power_value \
+    s = dealt + kills * KILL_BONUS - loss * hp_weight + debuffs + powers * power_value \
         + strength * STRENGTH_VALUE + draws * DRAW_VALUE
     why = f"deal {dealt}, kill {kills}, take {loss} of {incoming}"
     return s, why
 
 
-def plan_turn(c: Combat, options: list | None = None) -> Plan:
-    """The best plan. If options is a list, it is filled with the best plan for each different first
+def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS_WEIGHT,
+              power_weight: float = 1.0) -> Plan:
+    """The best plan. power_weight: how much more than usual a Power is worth. If options is a list, it is filled with the best plan for each different first
     play (for the LLM to choose from), best first."""
     from .giant import ERUPTING
     start = [_Foe(e.hp, e.incoming, e.statuses.get("Vulnerable", 0), 0, e.block, e.statuses.get("Slippery", 0),
@@ -91,14 +94,13 @@ def plan_turn(c: Combat, options: list | None = None) -> Plan:
                 sum(loss[i] for i in left) + sum(per_card[i] for i in left) * len(left))
 
     # A Power pays off over the turns left: worth more early in a fight than near its end.
-    power_value = POWER_VALUE * (1.4 if c.turn <= 2 else 1.0 if c.turn <= 4 else 0.7)
+    power_value = POWER_VALUE * power_weight * (1.4 if c.turn <= 2 else 1.0 if c.turn <= 4 else 0.7)
     if sum(e.hp for e in c.enemies if e.hp > 0) <= 20:
         power_value *= 0.4  # the fight is nearly over
     self_damage, hp_loss = pain(frozenset())
     by_first: dict = {}
-    best = Plan(score=_score(start, start, c.block, 0, 0, 0, self_damage, hp_loss, power_value)[0], why="end turn",
-                block_after=c.block)
-    best.why = _score(start, start, c.block, 0, 0, 0, self_damage, hp_loss, power_value)[1]
+    score, why = _score(start, start, c.block, 0, 0, 0, self_damage, hp_loss, power_value, hp_weight)
+    best = Plan(score=score, why=why, block_after=c.block)
     seen: set = set()
 
     def go(used: frozenset, energy: int, foes: list[_Foe], block: int, strength: int, powers: int, draws: int,
@@ -111,13 +113,13 @@ def plan_turn(c: Combat, options: list | None = None) -> Plan:
             return
         seen.add(key)
         sd, hl = pain(used)
-        s, why = _score(foes, start, block, strength, powers, draws, sd, hl, power_value)
+        s, why = _score(foes, start, block, strength, powers, draws, sd, hl, power_value, hp_weight)
         s += ENERGY_LEFT * energy  # equal outcome for less energy: the most efficient block (user rule)
         played = [hand[i].effects for i in used if hand[i].effects]
         s += UPGRADE_HAND_VALUE * sum(1 for e in played if e.upgrades_hand)
         own = sum(e.self_loss for e in played)
         if own:  # HP paid for the cards themselves: gone even if the fight ends now
-            s -= HP_LOSS_WEIGHT * own
+            s -= hp_weight * own
             why += f", pay {own} HP"
         s += CLEAR_BAD_VALUE * min(bad_in_hand, sum(e.clears_hand for e in played))
         if s > best.score + 1e-9:
@@ -183,7 +185,7 @@ def plan_turn(c: Combat, options: list | None = None) -> Plan:
     go(frozenset(), c.energy, start, c.block, 0, 0, 0, [])
     if options is not None:
         options.extend(sorted(by_first.values(), key=lambda p: -p.score))
-        options.append(Plan([], _score(start, start, c.block, 0, 0, 0, self_damage, hp_loss, power_value)[0],
+        options.append(Plan([], _score(start, start, c.block, 0, 0, 0, self_damage, hp_loss, power_value, hp_weight)[0],
                             "end turn now", c.block))
     return best
 

@@ -1,0 +1,1996 @@
+{
+ "fights": [
+  {
+   "seed": 4003,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Anger",
+    "Thunderclap",
+    "Iron Wave",
+    "True Grit"
+   ],
+   "foes": [
+    "Calcified Cultist",
+    "Damp Cultist"
+   ],
+   "turn": 3,
+   "hand": 5
+  },
+  {
+   "seed": 4008,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Whirlwind",
+    "Bludgeon",
+    "Hemokinesis",
+    "Shrug It Off",
+    "Breakthrough",
+    "Impervious"
+   ],
+   "foes": [
+    "Fogmog"
+   ],
+   "turn": 4,
+   "hand": 5
+  },
+  {
+   "seed": 4011,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Pommel Strike",
+    "Shrug It Off",
+    "Twin Strike"
+   ],
+   "foes": [
+    "Bygone Effigy"
+   ],
+   "turn": 5,
+   "hand": 5
+  },
+  {
+   "seed": 4013,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Pommel Strike",
+    "Shrug It Off",
+    "Twin Strike"
+   ],
+   "foes": [
+    "Byrdonis"
+   ],
+   "turn": 4,
+   "hand": 5
+  },
+  {
+   "seed": 4014,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Whirlwind",
+    "Bludgeon",
+    "Hemokinesis",
+    "Shrug It Off",
+    "Breakthrough",
+    "Impervious"
+   ],
+   "foes": [
+    "Bygone Effigy"
+   ],
+   "turn": 4,
+   "hand": 5
+  },
+  {
+   "seed": 4015,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Whirlwind",
+    "Bludgeon",
+    "Hemokinesis",
+    "Shrug It Off",
+    "Breakthrough",
+    "Impervious"
+   ],
+   "foes": [
+    "Terror Eel"
+   ],
+   "turn": 5,
+   "hand": 5
+  },
+  {
+   "seed": 4016,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Anger",
+    "Thunderclap",
+    "Iron Wave",
+    "True Grit"
+   ],
+   "foes": [
+    "Byrdonis"
+   ],
+   "turn": 1,
+   "hand": 5
+  },
+  {
+   "seed": 4018,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Body Slam",
+    "Shrug It Off",
+    "Shrug It Off",
+    "Taunt",
+    "Iron Wave",
+    "Uppercut"
+   ],
+   "foes": [
+    "Fogmog"
+   ],
+   "turn": 2,
+   "hand": 5
+  },
+  {
+   "seed": 4019,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash+",
+    "Inflame",
+    "Twin Strike",
+    "Pommel Strike",
+    "Taunt",
+    "Shrug It Off"
+   ],
+   "foes": [
+    "Kin Priest"
+   ],
+   "turn": 1,
+   "hand": 5
+  },
+  {
+   "seed": 4020,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Anger",
+    "Thunderclap",
+    "Iron Wave",
+    "True Grit"
+   ],
+   "foes": [
+    "Waterfall Giant"
+   ],
+   "turn": 3,
+   "hand": 5
+  },
+  {
+   "seed": 4021,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Pommel Strike",
+    "Shrug It Off",
+    "Twin Strike"
+   ],
+   "foes": [
+    "Waterfall Giant"
+   ],
+   "turn": 2,
+   "hand": 5
+  },
+  {
+   "seed": 4022,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash+",
+    "Inflame",
+    "Twin Strike",
+    "Pommel Strike",
+    "Taunt",
+    "Shrug It Off"
+   ],
+   "foes": [
+    "Fogmog"
+   ],
+   "turn": 2,
+   "hand": 5
+  },
+  {
+   "seed": 4023,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Body Slam",
+    "Shrug It Off",
+    "Shrug It Off",
+    "Taunt",
+    "Iron Wave",
+    "Uppercut"
+   ],
+   "foes": [
+    "Terror Eel"
+   ],
+   "turn": 1,
+   "hand": 5
+  },
+  {
+   "seed": 4025,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Anger",
+    "Thunderclap",
+    "Iron Wave",
+    "True Grit"
+   ],
+   "foes": [
+    "Fossil Stalker"
+   ],
+   "turn": 5,
+   "hand": 5
+  },
+  {
+   "seed": 4026,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Pommel Strike",
+    "Shrug It Off",
+    "Twin Strike"
+   ],
+   "foes": [
+    "Waterfall Giant"
+   ],
+   "turn": 5,
+   "hand": 5
+  },
+  {
+   "seed": 4028,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash+",
+    "Inflame",
+    "Twin Strike",
+    "Pommel Strike",
+    "Taunt",
+    "Shrug It Off"
+   ],
+   "foes": [
+    "Terror Eel"
+   ],
+   "turn": 5,
+   "hand": 5
+  },
+  {
+   "seed": 4031,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Whirlwind",
+    "Bludgeon",
+    "Hemokinesis",
+    "Shrug It Off",
+    "Breakthrough",
+    "Impervious"
+   ],
+   "foes": [
+    "Terror Eel"
+   ],
+   "turn": 3,
+   "hand": 5
+  },
+  {
+   "seed": 4032,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Whirlwind",
+    "Bludgeon",
+    "Hemokinesis",
+    "Shrug It Off",
+    "Breakthrough",
+    "Impervious"
+   ],
+   "foes": [
+    "Skulking Colony"
+   ],
+   "turn": 3,
+   "hand": 5
+  },
+  {
+   "seed": 4033,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Whirlwind",
+    "Bludgeon",
+    "Hemokinesis",
+    "Shrug It Off",
+    "Breakthrough",
+    "Impervious"
+   ],
+   "foes": [
+    "Byrdonis"
+   ],
+   "turn": 1,
+   "hand": 5
+  },
+  {
+   "seed": 4037,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Whirlwind",
+    "Bludgeon",
+    "Hemokinesis",
+    "Shrug It Off",
+    "Breakthrough",
+    "Impervious"
+   ],
+   "foes": [
+    "Terror Eel"
+   ],
+   "turn": 5,
+   "hand": 5
+  },
+  {
+   "seed": 4038,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash+",
+    "Inflame",
+    "Twin Strike",
+    "Pommel Strike",
+    "Taunt",
+    "Shrug It Off"
+   ],
+   "foes": [
+    "Byrdonis"
+   ],
+   "turn": 5,
+   "hand": 5
+  },
+  {
+   "seed": 4039,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Anger",
+    "Thunderclap",
+    "Iron Wave",
+    "True Grit"
+   ],
+   "foes": [
+    "Byrdonis"
+   ],
+   "turn": 4,
+   "hand": 5
+  },
+  {
+   "seed": 4040,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Pommel Strike",
+    "Shrug It Off",
+    "Twin Strike"
+   ],
+   "foes": [
+    "Byrdonis"
+   ],
+   "turn": 1,
+   "hand": 5
+  },
+  {
+   "seed": 4041,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Whirlwind",
+    "Bludgeon",
+    "Hemokinesis",
+    "Shrug It Off",
+    "Breakthrough",
+    "Impervious"
+   ],
+   "foes": [
+    "Skulking Colony"
+   ],
+   "turn": 4,
+   "hand": 5
+  },
+  {
+   "seed": 4042,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Whirlwind",
+    "Bludgeon",
+    "Hemokinesis",
+    "Shrug It Off",
+    "Breakthrough",
+    "Impervious"
+   ],
+   "foes": [
+    "Mawler"
+   ],
+   "turn": 3,
+   "hand": 5
+  },
+  {
+   "seed": 4043,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Body Slam",
+    "Shrug It Off",
+    "Shrug It Off",
+    "Taunt",
+    "Iron Wave",
+    "Uppercut"
+   ],
+   "foes": [
+    "Skulking Colony"
+   ],
+   "turn": 4,
+   "hand": 5
+  },
+  {
+   "seed": 4044,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Whirlwind",
+    "Bludgeon",
+    "Hemokinesis",
+    "Shrug It Off",
+    "Breakthrough",
+    "Impervious"
+   ],
+   "foes": [
+    "Terror Eel"
+   ],
+   "turn": 4,
+   "hand": 5
+  },
+  {
+   "seed": 4045,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Whirlwind",
+    "Bludgeon",
+    "Hemokinesis",
+    "Shrug It Off",
+    "Breakthrough",
+    "Impervious"
+   ],
+   "foes": [
+    "Mawler"
+   ],
+   "turn": 2,
+   "hand": 5
+  },
+  {
+   "seed": 4046,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Whirlwind",
+    "Bludgeon",
+    "Hemokinesis",
+    "Shrug It Off",
+    "Breakthrough",
+    "Impervious"
+   ],
+   "foes": [
+    "Skulking Colony"
+   ],
+   "turn": 2,
+   "hand": 5
+  },
+  {
+   "seed": 4047,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Body Slam",
+    "Shrug It Off",
+    "Shrug It Off",
+    "Taunt",
+    "Iron Wave",
+    "Uppercut"
+   ],
+   "foes": [
+    "Waterfall Giant"
+   ],
+   "turn": 3,
+   "hand": 5
+  }
+ ],
+ "camps": [
+  {
+   "seed": 5002,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash+",
+    "Inflame",
+    "Twin Strike",
+    "Pommel Strike",
+    "Taunt",
+    "Shrug It Off"
+   ],
+   "hp": 60,
+   "boss": "Vantom",
+   "rooms": [
+    "enemy",
+    "enemy",
+    "enemy",
+    "rest"
+   ],
+   "cards": [
+    "Taunt",
+    "Pommel Strike",
+    "Shrug It Off",
+    "Twin Strike",
+    "Inflame",
+    "Defend",
+    "Strike"
+   ],
+   "value": {
+    "Taunt": 56.4,
+    "Pommel Strike": 51.1,
+    "Shrug It Off": 54.1,
+    "Twin Strike": 54.1,
+    "Inflame": 55.2,
+    "Defend": 55.0,
+    "Strike": 51.0
+   }
+  },
+  {
+   "seed": 5007,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Anger",
+    "Thunderclap",
+    "Iron Wave",
+    "True Grit"
+   ],
+   "hp": 70,
+   "boss": "Waterfall Giant",
+   "rooms": [
+    "enemy",
+    "enemy",
+    "rest"
+   ],
+   "cards": [
+    "Bash",
+    "Iron Wave",
+    "True Grit",
+    "Thunderclap",
+    "Anger",
+    "Defend",
+    "Strike"
+   ],
+   "value": {
+    "Bash": 29.1,
+    "Iron Wave": 37.2,
+    "True Grit": 32.8,
+    "Thunderclap": 33.1,
+    "Anger": 45.9,
+    "Defend": 34.2,
+    "Strike": 35.3
+   }
+  },
+  {
+   "seed": 5008,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Pommel Strike",
+    "Shrug It Off",
+    "Twin Strike"
+   ],
+   "hp": 78,
+   "boss": "Vantom",
+   "rooms": [
+    "enemy",
+    "enemy",
+    "rest"
+   ],
+   "cards": [
+    "Bash",
+    "Pommel Strike",
+    "Shrug It Off",
+    "Twin Strike",
+    "Defend",
+    "Strike"
+   ],
+   "value": {
+    "Bash": 23.5,
+    "Pommel Strike": 29.5,
+    "Shrug It Off": 33.2,
+    "Twin Strike": 40.0,
+    "Defend": 36.6,
+    "Strike": 28.7
+   }
+  },
+  {
+   "seed": 5009,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Whirlwind",
+    "Bludgeon",
+    "Hemokinesis",
+    "Shrug It Off",
+    "Breakthrough",
+    "Impervious"
+   ],
+   "hp": 70,
+   "boss": "Waterfall Giant",
+   "rooms": [
+    "elite",
+    "rest"
+   ],
+   "cards": [
+    "Bash",
+    "Impervious",
+    "Whirlwind",
+    "Shrug It Off",
+    "Hemokinesis",
+    "Breakthrough",
+    "Bludgeon",
+    "Defend"
+   ],
+   "value": {
+    "Bash": 8.8,
+    "Impervious": 3.9,
+    "Whirlwind": 6.3,
+    "Shrug It Off": 15.9,
+    "Hemokinesis": 1.8,
+    "Breakthrough": 5.2,
+    "Bludgeon": 12.3,
+    "Defend": 2.5
+   }
+  },
+  {
+   "seed": 5010,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash+",
+    "Inflame",
+    "Twin Strike",
+    "Pommel Strike",
+    "Taunt",
+    "Shrug It Off"
+   ],
+   "hp": 60,
+   "boss": "Kin Priest",
+   "rooms": [
+    "elite",
+    "rest"
+   ],
+   "cards": [
+    "Taunt",
+    "Pommel Strike",
+    "Shrug It Off",
+    "Twin Strike",
+    "Inflame",
+    "Defend",
+    "Strike"
+   ],
+   "value": {
+    "Taunt": 50.9,
+    "Pommel Strike": 43.3,
+    "Shrug It Off": 47.0,
+    "Twin Strike": 50.6,
+    "Inflame": 48.9,
+    "Defend": 48.0,
+    "Strike": 46.4
+   }
+  },
+  {
+   "seed": 5012,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Pommel Strike",
+    "Shrug It Off",
+    "Twin Strike"
+   ],
+   "hp": 62,
+   "boss": "Kin Priest",
+   "rooms": [],
+   "cards": [
+    "Bash",
+    "Pommel Strike",
+    "Shrug It Off",
+    "Twin Strike",
+    "Defend",
+    "Strike"
+   ],
+   "value": {
+    "Bash": 44.2,
+    "Pommel Strike": 42.7,
+    "Shrug It Off": 46.8,
+    "Twin Strike": 48.5,
+    "Defend": 46.9,
+    "Strike": 43.3
+   }
+  },
+  {
+   "seed": 5013,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash+",
+    "Inflame",
+    "Twin Strike",
+    "Pommel Strike",
+    "Taunt",
+    "Shrug It Off"
+   ],
+   "hp": 76,
+   "boss": "Kin Priest",
+   "rooms": [
+    "enemy",
+    "elite",
+    "enemy",
+    "rest"
+   ],
+   "cards": [
+    "Taunt",
+    "Pommel Strike",
+    "Shrug It Off",
+    "Twin Strike",
+    "Inflame",
+    "Defend",
+    "Strike"
+   ],
+   "value": {
+    "Taunt": 50.6,
+    "Pommel Strike": 40.8,
+    "Shrug It Off": 43.6,
+    "Twin Strike": 46.8,
+    "Inflame": 46.9,
+    "Defend": 43.7,
+    "Strike": 41.1
+   }
+  },
+  {
+   "seed": 5014,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Anger",
+    "Thunderclap",
+    "Iron Wave",
+    "True Grit"
+   ],
+   "hp": 66,
+   "boss": "Kin Priest",
+   "rooms": [
+    "elite",
+    "elite",
+    "rest"
+   ],
+   "cards": [
+    "Bash",
+    "Iron Wave",
+    "True Grit",
+    "Thunderclap",
+    "Anger",
+    "Defend",
+    "Strike"
+   ],
+   "value": {
+    "Bash": 27.1,
+    "Iron Wave": 28.5,
+    "True Grit": 27.9,
+    "Thunderclap": 26.2,
+    "Anger": 32.1,
+    "Defend": 29.4,
+    "Strike": 27.4
+   }
+  },
+  {
+   "seed": 5015,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash+",
+    "Inflame",
+    "Twin Strike",
+    "Pommel Strike",
+    "Taunt",
+    "Shrug It Off"
+   ],
+   "hp": 74,
+   "boss": "Vantom",
+   "rooms": [
+    "enemy",
+    "enemy",
+    "elite",
+    "rest"
+   ],
+   "cards": [
+    "Taunt",
+    "Pommel Strike",
+    "Shrug It Off",
+    "Twin Strike",
+    "Inflame",
+    "Defend",
+    "Strike"
+   ],
+   "value": {
+    "Taunt": 45.4,
+    "Pommel Strike": 42.0,
+    "Shrug It Off": 43.9,
+    "Twin Strike": 45.4,
+    "Inflame": 43.7,
+    "Defend": 45.1,
+    "Strike": 38.6
+   }
+  },
+  {
+   "seed": 5016,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Whirlwind",
+    "Bludgeon",
+    "Hemokinesis",
+    "Shrug It Off",
+    "Breakthrough",
+    "Impervious"
+   ],
+   "hp": 64,
+   "boss": "Waterfall Giant",
+   "rooms": [
+    "enemy",
+    "elite",
+    "rest"
+   ],
+   "cards": [
+    "Bash",
+    "Impervious",
+    "Whirlwind",
+    "Shrug It Off",
+    "Hemokinesis",
+    "Breakthrough",
+    "Bludgeon",
+    "Defend"
+   ],
+   "value": {
+    "Bash": 2.0,
+    "Impervious": 2.7,
+    "Whirlwind": 0.7,
+    "Shrug It Off": 5.9,
+    "Hemokinesis": 1.9,
+    "Breakthrough": 2.5,
+    "Bludgeon": 7.0,
+    "Defend": 2.8
+   }
+  },
+  {
+   "seed": 5017,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Whirlwind",
+    "Bludgeon",
+    "Hemokinesis",
+    "Shrug It Off",
+    "Breakthrough",
+    "Impervious"
+   ],
+   "hp": 70,
+   "boss": "Vantom",
+   "rooms": [],
+   "cards": [
+    "Bash",
+    "Impervious",
+    "Whirlwind",
+    "Shrug It Off",
+    "Hemokinesis",
+    "Breakthrough",
+    "Bludgeon",
+    "Defend"
+   ],
+   "value": {
+    "Bash": 33.7,
+    "Impervious": 22.3,
+    "Whirlwind": 40.1,
+    "Shrug It Off": 33.5,
+    "Hemokinesis": 23.4,
+    "Breakthrough": 33.9,
+    "Bludgeon": 34.5,
+    "Defend": 30.4
+   }
+  },
+  {
+   "seed": 5019,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Anger",
+    "Thunderclap",
+    "Iron Wave",
+    "True Grit"
+   ],
+   "hp": 76,
+   "boss": "Vantom",
+   "rooms": [
+    "elite",
+    "enemy",
+    "elite",
+    "rest"
+   ],
+   "cards": [
+    "Bash",
+    "Iron Wave",
+    "True Grit",
+    "Thunderclap",
+    "Anger",
+    "Defend",
+    "Strike"
+   ],
+   "value": {
+    "Bash": 25.9,
+    "Iron Wave": 29.1,
+    "True Grit": 26.0,
+    "Thunderclap": 23.4,
+    "Anger": 30.1,
+    "Defend": 25.0,
+    "Strike": 24.0
+   }
+  },
+  {
+   "seed": 5020,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Body Slam",
+    "Shrug It Off",
+    "Shrug It Off",
+    "Taunt",
+    "Iron Wave",
+    "Uppercut"
+   ],
+   "hp": 78,
+   "boss": "Waterfall Giant",
+   "rooms": [
+    "elite",
+    "elite",
+    "rest"
+   ],
+   "cards": [
+    "Bash",
+    "Taunt",
+    "Shrug It Off",
+    "Iron Wave",
+    "Uppercut",
+    "Body Slam",
+    "Defend",
+    "Strike"
+   ],
+   "value": {
+    "Bash": 12.2,
+    "Taunt": 24.6,
+    "Shrug It Off": 19.8,
+    "Iron Wave": 24.3,
+    "Uppercut": 22.4,
+    "Body Slam": 9.4,
+    "Defend": 17.1,
+    "Strike": 18.8
+   }
+  },
+  {
+   "seed": 5021,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Whirlwind",
+    "Bludgeon",
+    "Hemokinesis",
+    "Shrug It Off",
+    "Breakthrough",
+    "Impervious"
+   ],
+   "hp": 78,
+   "boss": "Waterfall Giant",
+   "rooms": [
+    "elite",
+    "enemy",
+    "rest"
+   ],
+   "cards": [
+    "Bash",
+    "Impervious",
+    "Whirlwind",
+    "Shrug It Off",
+    "Hemokinesis",
+    "Breakthrough",
+    "Bludgeon",
+    "Defend"
+   ],
+   "value": {
+    "Bash": 3.8,
+    "Impervious": 8.5,
+    "Whirlwind": 6.3,
+    "Shrug It Off": 11.7,
+    "Hemokinesis": 5.3,
+    "Breakthrough": 5.8,
+    "Bludgeon": 12.7,
+    "Defend": 5.4
+   }
+  },
+  {
+   "seed": 5022,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Whirlwind",
+    "Bludgeon",
+    "Hemokinesis",
+    "Shrug It Off",
+    "Breakthrough",
+    "Impervious"
+   ],
+   "hp": 66,
+   "boss": "Waterfall Giant",
+   "rooms": [
+    "enemy",
+    "elite",
+    "rest"
+   ],
+   "cards": [
+    "Bash",
+    "Impervious",
+    "Whirlwind",
+    "Shrug It Off",
+    "Hemokinesis",
+    "Breakthrough",
+    "Bludgeon",
+    "Defend"
+   ],
+   "value": {
+    "Bash": 3.5,
+    "Impervious": 2.7,
+    "Whirlwind": 0.7,
+    "Shrug It Off": 6.8,
+    "Hemokinesis": 1.9,
+    "Breakthrough": 2.5,
+    "Bludgeon": 7.0,
+    "Defend": 3.8
+   }
+  },
+  {
+   "seed": 5023,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Body Slam",
+    "Shrug It Off",
+    "Shrug It Off",
+    "Taunt",
+    "Iron Wave",
+    "Uppercut"
+   ],
+   "hp": 70,
+   "boss": "Waterfall Giant",
+   "rooms": [
+    "elite",
+    "elite",
+    "enemy",
+    "rest"
+   ],
+   "cards": [
+    "Bash",
+    "Taunt",
+    "Shrug It Off",
+    "Iron Wave",
+    "Uppercut",
+    "Body Slam",
+    "Defend",
+    "Strike"
+   ],
+   "value": {
+    "Bash": 6.2,
+    "Taunt": 15.8,
+    "Shrug It Off": 11.3,
+    "Iron Wave": 15.6,
+    "Uppercut": 21.8,
+    "Body Slam": 5.3,
+    "Defend": 9.7,
+    "Strike": 14.4
+   }
+  }
+ ],
+ "picks": [
+  {
+   "seed": 6000,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Anger",
+    "Thunderclap",
+    "Iron Wave",
+    "True Grit"
+   ],
+   "boss": "Vantom",
+   "offers": [
+    "Thunderclap",
+    "Shrug It Off",
+    "Pommel Strike"
+   ],
+   "value": {
+    "Thunderclap": 21.7,
+    "Shrug It Off": 32.6,
+    "Pommel Strike": 28.4,
+    "skip": 20.2
+   }
+  },
+  {
+   "seed": 6001,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash+",
+    "Inflame",
+    "Twin Strike",
+    "Pommel Strike",
+    "Taunt",
+    "Shrug It Off"
+   ],
+   "boss": "Kin Priest",
+   "offers": [
+    "Impervious",
+    "Bludgeon",
+    "Taunt"
+   ],
+   "value": {
+    "Impervious": 52.9,
+    "Bludgeon": 41.3,
+    "Taunt": 42.0,
+    "skip": 38.5
+   }
+  },
+  {
+   "seed": 6002,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Anger",
+    "Thunderclap",
+    "Iron Wave",
+    "True Grit"
+   ],
+   "boss": "Waterfall Giant",
+   "offers": [
+    "Inflame",
+    "Thunderclap",
+    "Taunt"
+   ],
+   "value": {
+    "Inflame": 22.7,
+    "Thunderclap": 1.2,
+    "Taunt": 12.0,
+    "skip": 2.6
+   }
+  },
+  {
+   "seed": 6003,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash+",
+    "Inflame",
+    "Twin Strike",
+    "Pommel Strike",
+    "Taunt",
+    "Shrug It Off"
+   ],
+   "boss": "Vantom",
+   "offers": [
+    "Iron Wave",
+    "Taunt",
+    "Anger"
+   ],
+   "value": {
+    "Iron Wave": 37.7,
+    "Taunt": 39.9,
+    "Anger": 53.2,
+    "skip": 29.8
+   }
+  },
+  {
+   "seed": 6004,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Whirlwind",
+    "Bludgeon",
+    "Hemokinesis",
+    "Shrug It Off",
+    "Breakthrough",
+    "Impervious"
+   ],
+   "boss": "Kin Priest",
+   "offers": [
+    "Thunderclap",
+    "Hemokinesis",
+    "Twin Strike"
+   ],
+   "value": {
+    "Thunderclap": 18.7,
+    "Hemokinesis": 11.8,
+    "Twin Strike": 27.0,
+    "skip": 19.8
+   }
+  },
+  {
+   "seed": 6005,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Anger",
+    "Thunderclap",
+    "Iron Wave",
+    "True Grit"
+   ],
+   "boss": "Waterfall Giant",
+   "offers": [
+    "Iron Wave",
+    "Hemokinesis",
+    "Uppercut"
+   ],
+   "value": {
+    "Iron Wave": 10.4,
+    "Hemokinesis": 1.3,
+    "Uppercut": 11.2,
+    "skip": 2.6
+   }
+  },
+  {
+   "seed": 6006,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Pommel Strike",
+    "Shrug It Off",
+    "Twin Strike"
+   ],
+   "boss": "Vantom",
+   "offers": [
+    "Bludgeon",
+    "Uppercut",
+    "Shrug It Off"
+   ],
+   "value": {
+    "Bludgeon": 1.8,
+    "Uppercut": 4.4,
+    "Shrug It Off": 3.0,
+    "skip": 0.0
+   }
+  },
+  {
+   "seed": 6007,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash+",
+    "Inflame",
+    "Twin Strike",
+    "Pommel Strike",
+    "Taunt",
+    "Shrug It Off"
+   ],
+   "boss": "Kin Priest",
+   "offers": [
+    "Iron Wave",
+    "Anger",
+    "Impervious"
+   ],
+   "value": {
+    "Iron Wave": 42.7,
+    "Anger": 59.5,
+    "Impervious": 52.9,
+    "skip": 38.5
+   }
+  },
+  {
+   "seed": 6008,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Anger",
+    "Thunderclap",
+    "Iron Wave",
+    "True Grit"
+   ],
+   "boss": "Waterfall Giant",
+   "offers": [
+    "Anger",
+    "Impervious",
+    "Demon Form"
+   ],
+   "value": {
+    "Anger": 7.6,
+    "Impervious": 22.3,
+    "Demon Form": 3.7,
+    "skip": 2.6
+   }
+  },
+  {
+   "seed": 6009,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Whirlwind",
+    "Bludgeon",
+    "Hemokinesis",
+    "Shrug It Off",
+    "Breakthrough",
+    "Impervious"
+   ],
+   "boss": "Vantom",
+   "offers": [
+    "Uppercut",
+    "Pommel Strike",
+    "Demon Form"
+   ],
+   "value": {
+    "Uppercut": 16.7,
+    "Pommel Strike": 10.2,
+    "Demon Form": 8.0,
+    "skip": 11.3
+   }
+  },
+  {
+   "seed": 6011,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash+",
+    "Inflame",
+    "Twin Strike",
+    "Pommel Strike",
+    "Taunt",
+    "Shrug It Off"
+   ],
+   "boss": "Waterfall Giant",
+   "offers": [
+    "Body Slam",
+    "Uppercut",
+    "Hemokinesis"
+   ],
+   "value": {
+    "Body Slam": 13.9,
+    "Uppercut": 22.6,
+    "Hemokinesis": 19.7,
+    "skip": 21.6
+   }
+  },
+  {
+   "seed": 6012,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Whirlwind",
+    "Bludgeon",
+    "Hemokinesis",
+    "Shrug It Off",
+    "Breakthrough",
+    "Impervious"
+   ],
+   "boss": "Vantom",
+   "offers": [
+    "Body Slam",
+    "Taunt",
+    "Bludgeon"
+   ],
+   "value": {
+    "Body Slam": 6.9,
+    "Taunt": 12.1,
+    "Bludgeon": 12.8,
+    "skip": 11.3
+   }
+  },
+  {
+   "seed": 6013,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Whirlwind",
+    "Bludgeon",
+    "Hemokinesis",
+    "Shrug It Off",
+    "Breakthrough",
+    "Impervious"
+   ],
+   "boss": "Kin Priest",
+   "offers": [
+    "Impervious",
+    "Hemokinesis",
+    "Thunderclap"
+   ],
+   "value": {
+    "Impervious": 34.9,
+    "Hemokinesis": 11.8,
+    "Thunderclap": 18.7,
+    "skip": 19.8
+   }
+  },
+  {
+   "seed": 6015,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Whirlwind",
+    "Bludgeon",
+    "Hemokinesis",
+    "Shrug It Off",
+    "Breakthrough",
+    "Impervious"
+   ],
+   "boss": "Vantom",
+   "offers": [
+    "Demon Form",
+    "Inflame",
+    "Breakthrough"
+   ],
+   "value": {
+    "Demon Form": 8.0,
+    "Inflame": 17.9,
+    "Breakthrough": 7.0,
+    "skip": 11.3
+   }
+  },
+  {
+   "seed": 6016,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Whirlwind",
+    "Bludgeon",
+    "Hemokinesis",
+    "Shrug It Off",
+    "Breakthrough",
+    "Impervious"
+   ],
+   "boss": "Kin Priest",
+   "offers": [
+    "Impervious",
+    "Pommel Strike",
+    "Taunt"
+   ],
+   "value": {
+    "Impervious": 34.9,
+    "Pommel Strike": 26.8,
+    "Taunt": 28.7,
+    "skip": 19.8
+   }
+  },
+  {
+   "seed": 6017,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Body Slam",
+    "Shrug It Off",
+    "Shrug It Off",
+    "Taunt",
+    "Iron Wave",
+    "Uppercut"
+   ],
+   "boss": "Waterfall Giant",
+   "offers": [
+    "Taunt",
+    "Iron Wave",
+    "Pommel Strike"
+   ],
+   "value": {
+    "Taunt": 22.1,
+    "Iron Wave": 17.7,
+    "Pommel Strike": 18.5,
+    "skip": 6.0
+   }
+  },
+  {
+   "seed": 6018,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash+",
+    "Inflame",
+    "Twin Strike",
+    "Pommel Strike",
+    "Taunt",
+    "Shrug It Off"
+   ],
+   "boss": "Vantom",
+   "offers": [
+    "Twin Strike",
+    "Body Slam",
+    "Breakthrough"
+   ],
+   "value": {
+    "Twin Strike": 36.1,
+    "Body Slam": 25.8,
+    "Breakthrough": 29.5,
+    "skip": 29.8
+   }
+  },
+  {
+   "seed": 6019,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Pommel Strike",
+    "Shrug It Off",
+    "Twin Strike"
+   ],
+   "boss": "Kin Priest",
+   "offers": [
+    "Pommel Strike",
+    "Twin Strike",
+    "Thunderclap"
+   ],
+   "value": {
+    "Pommel Strike": 18.6,
+    "Twin Strike": 22.1,
+    "Thunderclap": 12.8,
+    "skip": 10.4
+   }
+  }
+ ]
+}

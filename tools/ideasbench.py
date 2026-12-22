@@ -1,0 +1,294 @@
+"""Does each new kind of help make Qwen4's decisions better? (ideas.py: lookahead with patterns, rules, boss, campfire)
+
+    python -m tools.ideasbench --make             # makes the questions, no model; minutes of processor time
+    python -m tools.ideasbench [--minutes 9]      # asks the model each question without and with the help
+
+The questions come from made-up fights of the simulator (lookahead.Fight: the game's cards and monsters from context/, no
+relics, few powers). Each answer is scored by playing on: what it costs in HP, or in chances to finish the act, compared
+with the best answer there was. 0 is perfect. The names and numbers are in tools/ideasbench.json.
+Ask only while the bot is stopped: they share the model. It asks one question at a time and stops by itself before the
+time is up. Results: data/ideasbench.json.
+"""
+
+import argparse
+import json
+import random
+import signal
+import tempfile
+import time
+from multiprocessing import Pool
+from pathlib import Path
+
+from stsbot import brain, context as cx, ideas, llm, lookahead as la
+from stsbot.campfire import upgrade_order
+from stsbot.draft import Deck, DeckCard
+from stsbot.foresee import Foresight, Seen, _enter
+from stsbot.notes import Notes
+from stsbot.planner import Action, Plan, plan_turn
+from stsbot.screen import Offer
+
+FILE = Path(__file__).with_suffix(".json")
+DATA = llm.DATA
+BASE = ["Strike"] * 4 + ["Defend"] * 4
+DECKS = [BASE + ["Bash", "Pommel Strike", "Shrug It Off", "Twin Strike"],
+         BASE + ["Bash", "Anger", "Thunderclap", "Iron Wave", "True Grit"],
+         BASE + ["Bash+", "Inflame", "Twin Strike", "Pommel Strike", "Taunt", "Shrug It Off"],
+         BASE + ["Bash", "Body Slam", "Shrug It Off", "Shrug It Off", "Taunt", "Iron Wave", "Uppercut"],
+         BASE + ["Bash", "Whirlwind", "Bludgeon", "Hemokinesis", "Shrug It Off", "Breakthrough", "Impervious"]]
+NORMAL = [["Mawler"], ["Fogmog"], ["Nibbit", "Nibbit"], ["Calcified Cultist", "Damp Cultist"], ["Fossil Stalker"]]
+ELITE = [["Byrdonis"], ["Bygone Effigy"], ["Terror Eel"], ["Skulking Colony"]]
+BOSSES = ["Vantom", "Kin Priest", "Waterfall Giant"]
+NEXT_ACT = [["Hunter Killer"], ["Spiny Toad"], ["Tunneler"], ["Entomancer"]]
+OFFERS = ["Bludgeon", "Whirlwind", "Shrug It Off", "Inflame", "Demon Form", "Impervious", "Uppercut", "Body Slam",
+          "Thunderclap", "Iron Wave", "Taunt", "Pommel Strike", "Twin Strike", "Breakthrough", "Hemokinesis", "Anger"]
+
+
+def new_fight(deck, foes, hp, rng):
+    fs = []
+    for n in foes:
+        m = cx.monster(n)
+        size = rng.randint(m["hp"]["min"], m["hp"]["max"])
+        first = sorted(_enter(m, m["state_machine"]["initial"]))
+        fs.append(la.Foe(m, size, size, rng.choice(first) if first else None))
+    draw = list(deck)
+    rng.shuffle(draw)
+    f = la.Fight({n: la.card_rule(n) for n in deck}, fs, rng, hp, 80, draw)
+    f.start_turn()
+    return f
+
+
+def play(deck, foes, hp, seed):
+    """HP left after the fight with the planner playing, 0: died."""
+    f = new_fight(deck, foes, hp, random.Random(seed))
+    for _ in range(120):
+        if f.over:
+            break
+        f.follow(plan_turn(f.view()))
+    return max(0, f.hp) if f.over else 0
+
+
+def tracked(names):
+    return Deck([DeckCard(n, str(cx.card(n)["type"]).title(), cx.card(n)["text"], cx.card(n).get("cost")) for n in names])
+
+
+# ---------- making the questions
+def fight_point(seed):
+    """A turn of a made-up fight in which it matters what is played."""
+    rng = random.Random(seed)
+    deck, foes = rng.choice(DECKS), rng.choice(NORMAL + ELITE + [[b] for b in BOSSES])
+    f, turn = new_fight(deck, foes, rng.randint(35, 75), rng), rng.randint(1, 5)
+    for _ in range(60):
+        if f.over:
+            return None
+        if f.turn >= turn:
+            break
+        f.follow(plan_turn(f.view()))
+    q = {"seed": seed, "deck": deck, "foes": foes, "turn": f.turn, "hand": len(f.hand)}
+    costs = [cost(f, p) for p in la.choices(f.view(), options_of(f)[1])]
+    return q if len(costs) > 1 and max(costs) - min(costs) >= 3 else None
+
+
+def options_of(f):
+    c, options = f.view(), []
+    return plan_turn(c, options), options
+
+
+def cost(f, plan, n=40):
+    return sum(la.play_on(f, plan, random.Random(9000 + k))[0] for k in range(n)) / n
+
+
+def rebuild(q):
+    """The fight of a question again, and what an onlooker knows of the enemies' moves."""
+    rng = random.Random(q["seed"])
+    rng.choice(DECKS), rng.choice(NORMAL + ELITE + [[b] for b in BOSSES])
+    f = new_fight(q["deck"], q["foes"], rng.randint(35, 75), rng)
+    rng.randint(1, 5)
+    fs = Foresight(cx.monster)
+    while True:
+        c = f.view()
+        fs.look(c.turn, [Seen(q["foes"][i], e.max_hp, e.hp, e.intent_damage, e.intent_hits, f.foes[i].strength, False, i / 5)
+                         for i, e in enumerate(c.enemies)], c.hp, c.block)
+        if f.turn >= q["turn"]:
+            return f, fs
+        f.follow(plan_turn(c))
+
+
+def act_value(deck, hp, rooms, boss, seed):
+    """Going on from here to the end of the act: 0 if it ends in death, else 40 and what two fights of the next act,
+    begun with full HP, leave."""
+    for i, room in enumerate(rooms + [boss]):
+        if room == "rest":  # there is always a campfire before the boss
+            hp = min(80, hp + 24)
+            continue
+        rng = random.Random(seed * 100 + i)
+        foes = [boss] if room == boss else rng.choice(ELITE if room == "elite" else NORMAL)
+        hp = play(deck, foes, hp, seed * 100 + i)
+        if hp <= 0:
+            return 0
+    return 40 + sum(play(deck, NEXT_ACT[(seed + k) % 4], 80, seed * 100 + 50 + k) for k in range(2)) / 4
+
+
+def camp_case(seed):
+    rng = random.Random(seed)
+    deck, hp, boss = rng.choice(DECKS), rng.randrange(60, 80, 2), rng.choice(BOSSES)
+    rooms = [rng.choice(["enemy", "enemy", "elite"]) for _ in range(rng.randint(0, 3))]
+    rooms += ["rest"] if rooms else []  # none: this is the campfire before the boss
+    cards = upgrade_order(tracked(deck), 10)[:8]
+    value = {}
+    for c in cards:
+        up = list(deck)
+        up[up.index(c)] += "+"
+        value[c] = sum(act_value(up, hp, rooms, boss, s) for s in range(60)) / 60
+    return {"seed": seed, "deck": deck, "hp": hp, "boss": boss, "rooms": rooms, "cards": cards,
+            "value": {k: round(v, 1) for k, v in value.items()}}
+
+
+def pick_case(seed):
+    rng = random.Random(seed)
+    deck, boss, offers = rng.choice(DECKS), BOSSES[seed % 3], rng.sample(OFFERS, 3)
+    rooms = ["enemy", "elite", "rest"]
+    value = {o or "skip": sum(act_value(deck + ([o] if o else []), 64, rooms, boss, s) for s in range(80)) / 80
+             for o in offers + [None]}
+    return {"seed": seed, "deck": deck, "boss": boss, "offers": offers, "value": {k: round(v, 1) for k, v in value.items()}}
+
+
+def matters(q):
+    return max(q["value"].values()) - min(q["value"].values()) >= 4
+
+
+def make(args):
+    with Pool() as pool:
+        fights = [q for q in pool.imap(fight_point, range(4000, 4000 + 6 * args.fights)) if q][:args.fights]
+        # only questions in which the answer matters
+        camps = [q for q in pool.map(camp_case, range(5000, 5000 + 2 * args.camps), chunksize=1) if matters(q)][:args.camps]
+        picks = [q for q in pool.map(pick_case, range(6000, 6000 + 2 * args.picks), chunksize=1) if matters(q)][:args.picks]
+    FILE.write_text(json.dumps({"fights": fights, "camps": camps, "picks": picks}, indent=1), encoding="utf-8")
+    print(f"{len(fights)} fights, {len(camps)} campfires, {len(picks)} card picks -> {FILE}")
+
+
+# ---------- asking
+def ask_fight(q, on):
+    f, fs = rebuild(q)
+    c, names = f.view(), q["foes"]
+    for i, e in enumerate(c.enemies):
+        e.statuses.update({k: v for k, v in (("Strength", f.foes[i].strength), ("Weak", f.foes[i].weak)) if v})
+        e.coming = fs.coming(i) if "patterns" in on else ""
+    best, options = options_of(f)
+    if "lookahead" in on:
+        options = la.ranked(c, options, tracked(q["deck"]).cards, [fs.states(i) for i in range(len(names))], names, 7)
+        best = options[0]
+    ch = brain.decide_fight(c, options, names, [], best)
+    if ch.source != "llm":
+        return None
+    actions, hand = [] if ch.action is None else [ch.action], [h.name for h in c.hand]
+    used = {a.card for a in actions}
+    for step in ch.rest:
+        i = next((i for i, n in enumerate(hand) if n == step[0] and i not in used), None)
+        if i is not None:
+            used.add(i)
+            actions.append(Action(i, step[1]))
+    said = Plan(actions)
+    costs = [cost(f, p) for p in la.choices(f.view(), options_of(f)[1])]
+    mine = cost(f, said)
+    return max(0.0, mine - min(costs)), " > ".join(hand[a.card] for a in actions) or "end turn"
+
+
+def ask_pick(q, on):
+    deck, notes = tracked(q["deck"]), Notes()
+    notes.boss = [1, q["boss"]]
+    offers = []
+    for i, n in enumerate(q["offers"]):
+        d = cx.card(n)
+        offers.append(Offer(n, d.get("cost"), str(d["type"]).title(), d["text"], 0.3 + 0.2 * i, 0.4))
+    p = brain.decide_pick(offers, deck, 10, "flexible", None, True, 64, 80, None, notes=notes.run_lines())
+    if p.source != "llm":
+        return None
+    said = "skip" if p.pick is None else q["offers"][p.pick]
+    return max(q["value"].values()) - q["value"][said], said
+
+
+def ask_camp(q, on):
+    deck, notes = tracked(q["deck"]), Notes()
+    notes.boss = [1, q["boss"]]
+    if "campfire" not in on:
+        said = q["cards"][0]
+    else:
+        said, _ = brain.decide_upgrade(q["cards"], deck, 10, "flexible", None, q["hp"], 80, q["rooms"] + ["boss"],
+                                       notes.run_lines())
+        if said is None:
+            return None
+    return max(q["value"].values()) - q["value"][said], said
+
+
+SETS = {"fights": (ask_fight, [("none", ()), ("lookahead", ("patterns", "lookahead")),
+                               ("lookahead+rules", ("patterns", "lookahead", "rules"))]),
+        "picks": (ask_pick, [("none", ()), ("boss", ("boss",)), ("rules", ("rules",))]),
+        "camps": (ask_camp, [("fixed order", ()), ("Qwen4", ("campfire", "boss", "rules"))])}
+
+
+def stop(*_):
+    raise KeyboardInterrupt
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--make", action="store_true")
+    ap.add_argument("--minutes", type=float, default=9)
+    ap.add_argument("--fights", type=int, default=30)
+    ap.add_argument("--camps", type=int, default=16)
+    ap.add_argument("--picks", type=int, default=18)
+    args = ap.parse_args()
+    if args.make:
+        return make(args)
+    signal.signal(signal.SIGTERM, stop)
+    if trouble := llm.problem():
+        raise SystemExit(trouble)
+    llm.DATA = Path(tempfile.mkdtemp())  # keep these questions out of the dashboard's list
+    llm.LIVE_FILE, llm.HISTORY_FILE = llm.DATA / "live.json", llm.DATA / "history.jsonl"
+    end = time.time() + args.minutes * 60
+    llm.warm_up()
+    ask, results, took = llm.ask, [], []
+
+    def light(*a, **k):  # every question with the same short thinking, so that only the help differs
+        ans = ask(*a, **{**k, "careful": False})
+        took.append(llm.last["seconds"])
+        return ans
+    llm.ask = light
+    data = json.loads(FILE.read_text(encoding="utf-8"))
+    # mixed, so that a run that ends early still says something about each
+    order, rest = [], {k: list(v) for k, v in data.items()}
+    while any(rest.values()):
+        for s, n in (("fights", 2), ("picks", 1), ("camps", 1)):
+            order += [(s, rest[s].pop(0)) for _ in range(min(n, len(rest[s])))]
+    try:
+        for s, q in order:
+            fn, arms = SETS[s]
+            for arm, on in arms:
+                if time.time() + 45 > end:
+                    raise TimeoutError
+                ideas.off = {n for n in ideas.NAMES if n not in on}
+                took.clear()
+                got = fn(q, on)
+                results.append({"set": s, "seed": q["seed"], "arm": arm, "lost": None if got is None else round(got[0], 1),
+                                "said": got and got[1], "seconds": round(sum(took), 1)})
+                r = results[-1]
+                print(f"{s:6s} {q['seed']} {arm:16s} {r['seconds']:5.1f}s  worse than best by {r['lost']}  {r['said']}",
+                      flush=True)
+    except (KeyboardInterrupt, TimeoutError) as e:
+        print("stopped early" if isinstance(e, KeyboardInterrupt) else "time is up", flush=True)
+    print()
+    for s, (_, arms) in SETS.items():
+        by = {a: {r["seed"]: r for r in results if r["set"] == s and r["arm"] == a} for a, _ in arms}
+        seeds = [k for k in by[arms[0][0]] if all(k in by[a] and by[a][k]["lost"] is not None for a, _ in arms)]
+        for a, _ in arms:
+            rs = [by[a][k] for k in seeds]
+            if rs:
+                print(f"{s:6s} {a:16s} {len(rs)} questions: worse than the best answer by {sum(r['lost'] for r in rs) / len(rs):.2f} on "
+                      f"average, best or close {sum(r['lost'] < 1 for r in rs)}, "
+                      f"{sum(r['seconds'] for r in rs) / len(rs):.1f} s each; no answer {sum(r['lost'] is None for r in by[a].values())}")
+    DATA.mkdir(exist_ok=True)
+    (DATA / "ideasbench.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

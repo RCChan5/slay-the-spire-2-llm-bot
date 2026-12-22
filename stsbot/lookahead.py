@@ -1,0 +1,379 @@
+"""Which of a few different turns is best for the whole fight, by playing each one on for the next turns.
+
+planner.py scores one turn. Here its best turn is compared with other kinds of turn (more damage and less block, and
+the best turn with another first card): each is played out several times with cards drawn at random from the rest of
+the deck, the enemies' known order of moves (foresee.py; the average of their moves where it is not known), and the
+planner playing the later turns. The turn that loses the least HP comes first.
+
+    ranked(c, options, deck, states, names) -> the plans, best first, each with .ahead (what the next turns looked like)
+
+The Waterfall Giant's explosion after its fall is played too, and the Powers in POWERS. Left out: relics, cards whose
+text is not understood, and all other powers. It takes 0.1 to 0.4 s (LIMIT at most).
+"""
+
+from __future__ import annotations
+
+import random
+import re
+import time
+from dataclasses import dataclass, replace
+
+from . import context as cx, giant
+from .cards import KNOWN_TEXT, Effects, parse
+from .foresee import _enter, _move, _states, is_attack
+from .planner import Plan, plan_turn
+from .screen import Card, Combat, Enemy
+
+SAMPLES = 6  # how often each turn is played out
+TURNS = 3  # how many turns on
+WEIGHTS = (3.0, 1.2)  # what a lost HP weighs in the turns that go for damage (planner.HP_LOSS_WEIGHT is the usual one)
+POWER_WEIGHT = 5.0  # what a Power weighs in the turn that plays one while it can
+BLOCK_TURN = 12  # the block a usual turn gives, against the Waterfall Giant's explosion
+DEATH = 40  # a death counts as this many HP more than were left
+FOE_HP = 0.15  # HP that each HP left on the enemies will still cost
+LIMIT = 1.5  # seconds; the turns played out by then decide
+
+
+@dataclass(frozen=True)
+class CardRule:
+    effects: Effects
+    cost: int | None
+    x_cost: bool = False
+    exhausts: bool = False
+    powers: tuple = ()  # what a Power does later in the fight: (name of a POWERS entry, amount)
+
+
+# Powers that act on later turns, by their text (group 1: the amount) and by the status they show as on screen
+POWERS = {"strength": (r"start of your turn, gain (\d+) Strength", "Demon Form"),
+          "energy": (r"Gain (\d+) Energy at the start of each turn", "Pyre"),
+          "mantle": (r"start of your turn, lose 1 HP and gain (\d+) Block", "Crimson Mantle"),
+          "plating": (r"Gain (\d+) Plating", "Plating"),
+          "double": (r"first time you gain Block from a card each turn, (double)", "Unmovable"),
+          "ash": (r"Whenever a card is Exhausted, gain (\d+) Block", "Feel No Pain"),
+          "jugger": (r"Whenever you gain Block, deal (\d+) damage", "Juggernaut")}
+
+
+def powers_of(text: str) -> tuple:
+    found = ((k, re.search(rx, text, re.I)) for k, (rx, _) in POWERS.items())
+    return tuple((k, int(m.group(1)) if m.group(1).isdigit() else 1) for k, m in found if m)
+
+
+def card_rule(name: str, saved: tuple[str, str] | None = None) -> CardRule | None:
+    """A card's effects without Strength and the like. saved: (kind, text) from the tracked deck."""
+    d, up = cx.card(name), name.endswith("+")
+    if d is not None:
+        kind, text = str(d.get("type", "")).title(), d.get("text_upgraded" if up else "text") or ""
+        cost = d.get("cost_upgraded") if up and d.get("cost_upgraded") is not None else d.get("cost")
+        words = d.get("keywords_upgraded" if up else "keywords") or []
+    elif saved or name.rstrip("+") in KNOWN_TEXT:
+        (kind, text), cost, words = saved or KNOWN_TEXT[name.rstrip("+")], 2 if name.startswith("Bash") else 1, []
+    else:
+        return None
+    e = parse(" ".join(text.split()), kind)
+    is_x = str(cost).upper() == "X"
+    return CardRule(e, cost if isinstance(cost, int) else None, is_x, e.exhaust or "Exhaust" in words,
+                    powers_of(e.text) if e.kind == "Power" else ())
+
+
+class Foe:
+    __slots__ = ("m", "hp", "max_hp", "block", "strength", "vuln", "weak", "state", "shown", "steam", "fuse")
+
+    def __init__(self, m: dict | None, hp: int, max_hp: int, state: str | None = None):
+        self.m, self.hp, self.max_hp, self.state = m, hp, max_hp, state
+        self.block = self.strength = self.vuln = self.weak = 0
+        self.steam = 0  # Steam Eruption: it explodes for this a turn after it falls (giant.py)
+        self.fuse = 0  # fallen: the player's turns until it explodes
+        self.shown: tuple[int, int] | None = None  # this turn's attack as read on screen: (damage, hits)
+
+    def copy(self) -> "Foe":
+        n = Foe.__new__(Foe)
+        for a in Foe.__slots__:
+            setattr(n, a, getattr(self, a))
+        return n
+
+
+class Fight:
+    """A fight that can be played on. rules: card name -> CardRule."""
+
+    def __init__(self, rules: dict, foes: list[Foe], rng: random.Random, hp: int, max_hp: int, draw: list[str],
+                 energy: int = 3):
+        self.rules, self.foes, self.rng, self.hp, self.max_hp = rules, foes, rng, hp, max_hp
+        self.draw, self.discard, self.hand = list(draw), [], []
+        self.max_energy = self.energy = energy
+        self.block = self.strength = self.dexterity = self.vuln = self.weak = self.frail = 0
+        self.powers: dict[str, int] = {}  # POWERS in play
+        self.doubled = False  # Unmovable has done its work this turn
+        self.keeps_block = False
+        self.turn = 0
+
+    def fork(self, rng: random.Random) -> "Fight":
+        n = Fight.__new__(Fight)
+        n.__dict__.update(self.__dict__)
+        n.rng, n.foes, n.powers = rng, [f.copy() for f in self.foes], dict(self.powers)
+        n.hand, n.draw, n.discard = list(self.hand), list(self.draw), list(self.discard)
+        return n
+
+    @property
+    def over(self) -> bool:
+        return self.hp <= 0 or all(f.hp <= 0 and not f.fuse for f in self.foes)
+
+    def pull(self, k: int) -> None:
+        for _ in range(k):
+            if not self.draw:
+                self.draw, self.discard = self.discard, []
+                self.rng.shuffle(self.draw)
+            if not self.draw or len(self.hand) >= 10:
+                return
+            self.hand.append(self.draw.pop())
+
+    def start_turn(self) -> None:
+        self.turn += 1
+        self.energy = self.max_energy + self.powers.get("energy", 0)
+        self.strength += self.powers.get("strength", 0)
+        self.doubled = False
+        if not self.keeps_block:
+            self.block = 0
+        if self.powers.get("mantle"):
+            self.hp -= 1
+            self.gain_block(self.powers["mantle"])
+        self.pull(5)
+
+    def gain_block(self, n: int, card: bool = False) -> None:
+        if card and n and self.powers.get("double") and not self.doubled:
+            n, self.doubled = 2 * n, True
+        self.block += n
+        foes = [f for f in self.foes if f.hp > 0]
+        if n and foes and self.powers.get("jugger"):
+            self.hurt(self.rng.choice(foes), self.powers["jugger"])
+
+    def hurt(self, f: Foe, d: int) -> None:
+        soak = min(f.block, d)
+        f.block -= soak
+        f.hp -= d - soak
+        if f.hp <= 0 and f.steam and not f.fuse:
+            f.fuse = 2  # it does nothing this turn and explodes at the end of the next one
+
+    def _live(self, e: Effects) -> Effects:
+        """The card as the game shows it now, with Strength, Weak, Dexterity and Frail counted."""
+        if not (e.damage or e.block):
+            return e
+        damage = max(0, e.damage + self.strength) if e.damage else 0
+        block = max(0, e.block + self.dexterity) if e.block else 0
+        return replace(e, damage=int(damage * 0.75) if self.weak else damage,
+                       block=int(block * 0.75) if self.frail else block)
+
+    def attack(self, f: Foe) -> tuple[int, int]:
+        if f.shown is not None:
+            return f.shown
+        more = (0.75 if f.weak else 1.0) * (1.5 if self.vuln else 1.0)
+        if f.m is None:
+            return 0, 1
+        if f.state is None:  # its order is not known: the average of its moves
+            sizes = [(x.get("damage") or 10) * (x.get("hits") or 1) if is_attack(x) else 0 for x in f.m.get("moves") or []]
+            return max(0, int((sum(sizes) / len(sizes) + f.strength) * more)) if sizes else 0, 1
+        x = _move(f.m, f.state)
+        return (max(0, int(((x.get("damage") or 10) + f.strength) * more)), x.get("hits") or 1) if is_attack(x) else (0, 1)
+
+    def view(self) -> Combat:
+        """The fight as the bot reads it."""
+        hand = []
+        for n in self.hand:
+            r = self.rules[n]
+            hand.append(Card(n, r.cost, 0.0, 0.0, self._live(r.effects), r.x_cost))
+        foes = []
+        for f in self.foes:
+            damage, hits = self.attack(f) if f.hp > 0 else (0, 1)
+            if f.fuse:  # as giant.Eruption.stand_in shows it
+                now = f.steam if f.fuse == 1 else 0
+                foes.append(Enemy(giant.STAND_IN_HP, giant.STAND_IN_HP, 0.0, 0.0, now, 1, statuses={giant.ERUPTING: now}))
+                continue
+            foes.append(Enemy(max(0, f.hp), f.max_hp, 0.0, 0.0, damage, hits, block=f.block,
+                              statuses={"Vulnerable": f.vuln} if f.vuln else {}))
+        return Combat(self.hp, self.max_hp, self.block, self.energy, self.max_energy, self.turn, hand, foes)
+
+    def play(self, i: int, target: int | None) -> bool:
+        """One card. True if it drew cards."""
+        name = self.hand.pop(i)
+        r = self.rules[name]
+        e = self._live(r.effects)
+        hits = e.hits
+        if r.x_cost:
+            hits, self.energy = max(1, e.hits) * self.energy, 0
+        else:
+            self.energy -= r.cost or 0
+        self.hp -= e.self_loss
+        hit = [f for f in self.foes if f.hp > 0] if e.all_enemies else [self.foes[target]] if target is not None else []
+        for f in hit:
+            for _ in range(hits if e.damage else 0):
+                if f.hp > 0:
+                    self.hurt(f, int(e.damage * 1.5) if f.vuln else e.damage)
+            f.vuln += e.vulnerable
+            f.weak += e.weak
+        self.gain_block(e.block, card=True)
+        self.strength += e.strength
+        for k, n in r.powers:
+            self.powers[k] = self.powers.get(k, 0) + n
+        self.energy += e.energy
+        self.keeps_block |= name.startswith("Barricade")
+        if name.startswith("Anger"):
+            self.discard.append(name)
+        if e.kind != "Power" and not r.exhausts:
+            self.discard.append(name)
+        elif r.exhausts and self.powers.get("ash"):
+            self.gain_block(self.powers["ash"])
+        self.pull(e.draw)
+        return bool(e.draw)
+
+    def end_turn(self) -> None:
+        self.discard += self.hand
+        self.hand = []
+        attacks = [(f, *self.attack(f)) for f in self.foes if f.hp > 0]
+        self.vuln, self.weak, self.frail = (max(0, n - 1) for n in (self.vuln, self.weak, self.frail))
+        if self.powers.get("plating"):
+            self.gain_block(self.powers["plating"])
+            self.powers["plating"] -= 1
+        for f in self.foes:
+            f.fuse -= f.fuse > 0
+            if f.steam and f.hp <= 0 and not f.fuse:  # it explodes now
+                self.hp -= max(0, f.steam - self.block)
+                self.block, f.steam = max(0, self.block - f.steam), 0
+        for f, _, _ in attacks:
+            f.block = 0
+        for f, damage, hits in attacks:
+            for _ in range(hits if damage else 0):
+                soak = min(self.block, damage)
+                self.block -= soak
+                self.hp -= damage - soak
+            f.shown = None
+            f.vuln, f.weak = max(0, f.vuln - 1), max(0, f.weak - 1)
+            if f.m is not None and f.state is not None:
+                self._effects(f, _move(f.m, f.state).get("effects") or [])
+                after = _enter(f.m, _states(f.m).get(f.state, {}).get("next"), f.state)
+                f.state = self.rng.choice(sorted(after)) if after else None
+        if self.hp > 0:
+            self.start_turn()
+
+    def _effects(self, f: Foe, effects: list[dict]) -> None:
+        for q in effects:
+            n, power, on = q.get("amount") or 0, q.get("power"), q.get("target")
+            if q.get("type") == "gain_block":
+                f.block += n
+            elif q.get("type") != "apply_power":
+                continue
+            elif on == "self" and power == giant.POWER:
+                f.steam += n
+            elif on == "self" and power in ("Strength", "Ritual"):
+                f.strength += n
+            elif on == "player" and power in ("Weak", "Vulnerable", "Frail", "Strength", "Dexterity"):
+                a = {"Vulnerable": "vuln"}.get(power, power.lower())
+                setattr(self, a, getattr(self, a) + n)
+
+    def follow(self, p: Plan) -> None:
+        """Play a plan until something is drawn or dies; an empty plan ends the turn."""
+        plays = [(self.hand[a.card], a.target) for a in p.actions]
+        if not plays:
+            self.end_turn()
+        for name, t in plays:
+            if t is not None and self.foes[t].hp <= 0 and not self.foes[t].fuse:
+                return
+            if self.play(self.hand.index(name), t) or self.over:
+                return
+
+
+def choices(c: Combat, options: list[Plan]) -> list[Plan]:
+    """The planner's best turn first, then different ones."""
+    plans = list(options[:3])
+    for w in WEIGHTS:
+        plans.append(plan_turn(c, hp_weight=w))
+    if any(h.effects and h.effects.kind == "Power" for h in c.hand):
+        plans.append(plan_turn(c, power_weight=POWER_WEIGHT))
+    out = {}
+    for p in plans:
+        out.setdefault(tuple(sorted((c.hand[a.card].name, a.target or 0) for a in p.actions)), p)
+    return list(out.values())
+
+
+def play_on(start: Fight, first: Plan, rng: random.Random) -> tuple[float, bool]:
+    """(what the turn costs over the next turns, whether the player died)"""
+    f = start.fork(rng)
+    f.rng.shuffle(f.draw)
+    f.follow(first)
+    steps = 0
+    while not f.over and f.turn - start.turn < TURNS and steps < 30:
+        f.follow(plan_turn(f.view()))
+        steps += 1
+    left = sum(max(0, x.hp) for x in f.foes)
+    owed = max((x.steam for x in f.foes), default=0) - BLOCK_TURN
+    dead = f.hp <= 0 or (f.turn > start.turn and f.hp <= owed)  # the explosion still to come would kill
+    # a death pays for the enemies too, or it would look cheaper than a turn survived against a big boss
+    return start.hp - max(0, f.hp) + left * FOE_HP + (DEATH if dead else 0), dead
+
+
+def from_screen(c: Combat, deck, states: list[set], names: list[str], rng: random.Random) -> Fight | None:
+    """The fight as read. deck: the tracked cards (.name, .kind, .text). None if it cannot be played on."""
+    rules = {}
+    for d in deck:
+        rules.setdefault(d.name, card_rule(d.name, (d.kind, d.text)))
+    for h in c.hand:
+        if rules.get(h.name) is None:
+            if h.effects is None:
+                return None
+            rules[h.name] = CardRule(h.effects, h.cost, h.x_cost, h.effects.exhaust)
+    rest = [d.name for d in deck if rules[d.name] is not None]
+    for h in c.hand:
+        if h.name in rest:
+            rest.remove(h.name)
+    foes = []
+    for i, e in enumerate(c.enemies):
+        name = names[i] if i < len(names) else ""
+        opts = sorted(states[i]) if i < len(states) else []
+        f = Foe(cx.monster(name) if name else None, e.hp, e.max_hp, rng.choice(opts) if opts else None)
+        f.block, f.strength = e.block, e.statuses.get("Strength", 0)
+        f.vuln, f.weak = e.statuses.get("Vulnerable", 0), e.statuses.get("Weak", 0)
+        f.steam = e.statuses.get(giant.POWER, 0) or (giant.Eruption.expected(c.turn) if name == giant.NAME else 0)
+        f.shown = (e.intent_damage if e.incoming else 0, e.intent_hits)
+        foes.append(f)
+    s = c.statuses
+    f = Fight(rules, foes, rng, c.hp, c.max_hp, rest, c.max_energy)
+    f.energy, f.block, f.turn = c.energy, c.block, c.turn
+    f.strength, f.dexterity = s.get("Strength", 0), s.get("Dexterity", 0)
+    f.vuln, f.weak, f.frail = s.get("Vulnerable", 0), s.get("Weak", 0), s.get("Frail", 0)
+    f.powers = {k: s[shown] or 1 for k, (_, shown) in POWERS.items() if shown in s}
+    f.keeps_block = "Barricade" in s
+    f.hand = [h.name for h in c.hand]
+    return f
+
+
+def ranked(c: Combat, options: list[Plan], deck, states: list[set], names: list[str], seed: int = 0) -> list[Plan]:
+    """The turns to choose from, the one that costs least over the next turns first. Unchanged when there is nothing to
+    compare or the fight cannot be played on: an erupting Waterfall Giant takes no damage, which Fight does not know."""
+    if any(giant.ERUPTING in e.statuses for e in c.enemies):
+        return options
+    plans = choices(c, options)
+    if len(plans) < 2 or not any(e.hp > 0 for e in c.enemies):
+        return options
+    end = time.time() + LIMIT
+    cost, deaths, n = [0.0] * len(plans), [0] * len(plans), 0
+    for k in range(SAMPLES):
+        if k and time.time() > end:
+            break
+        start = from_screen(c, deck, states, names, random.Random(seed * 1000 + k))
+        if start is None:
+            return options
+        # the same draws for every plan, so that they differ by the plan and not by luck
+        for i, p in enumerate(plans):
+            x, dead = play_on(start, p, random.Random(seed * 1000 + k))
+            cost[i] += x
+            deaths[i] += dead
+        n += 1
+    order = sorted(range(len(plans)), key=lambda i: cost[i])
+    out = []
+    for i in order:
+        p = plans[i]
+        more = (cost[i] - cost[order[0]]) / n
+        p.ahead = ("costs least over the next turns" if i == order[0] else f"about {more:.0f} HP worse over the next turns"
+                   if more >= 1 else "about as good over the next turns") + (
+                       f", died in {deaths[i]} of {n} tries" if deaths[i] else "")
+        out.append(p)
+    end_now = [p for p in options if not p.actions and all(p is not q for q in out)]
+    return out + end_now
