@@ -190,6 +190,11 @@ c = Combat(60, 80, 0, 1, 3, 2, hand(("Ultimate Strike", 1, "Deal 14 damage.", "A
                                     ("Twin Strike", 1, "Deal 6 damage 2 times.", "Attack")), [hard])
 check("two small hits beat one big one there", [c.hand[a.card].name for a in plan_turn(c).actions], ["Twin Strike"])
 
+shelled = Enemy(75, 75, 0.75, 0.7, 10, 1, intent_attack=True)
+shelled.statuses["Hardened Shell"] = 6
+c = Combat(60, 80, 0, 2, 3, 2, hand(S, S, D), [shelled])
+check("Hardened Shell 6 left: one Strike, then block", sorted(c.hand[a.card].name for a in plan_turn(c).actions), ["Defend", "Strike"])
+
 B = ("Bloodletting", 0, "Lose 3 HP. Gain .", "Skill")
 b = hand(B)[0].effects
 check("Bloodletting: its energy is known though the icons are not read", (b.self_loss, b.energy, b.known), (3, 2, True))
