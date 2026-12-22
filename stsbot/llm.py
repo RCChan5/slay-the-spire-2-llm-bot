@@ -13,7 +13,7 @@ from pathlib import Path
 
 OLLAMA = "http://127.0.0.1:11434/api/chat"
 MODEL = "qwen3-vl:8b-instruct"
-NO_THINK = {"qwen3.6:35b-a3b-q4_K_M", "qwen3:14b"}  # thinking models: answer directly (thinking takes far too long)  # the user's choice: a fast 8B model that fits on the GPU
+NO_THINK = {"qwen3.6:35b-a3b-q4_K_M", "qwen3:14b", "qwen4:35b-a3b-nvfp4"}  # thinking models: answer directly (thinking takes far too long)  # the user's choice: a fast 8B model that fits on the GPU
 TIMEOUT = 20.0  # seconds; the user allows about 10 per decision, this is the hard stop
 REVIEW_TIMEOUT = 120.0  # a run review writes much more
 OPTIONS = {"temperature": 0.2, "num_ctx": 8192, "num_predict": 400}
@@ -104,6 +104,9 @@ MODELS = {  # the dashboard's choices (benchmarked 2026-11-13 on the bot's own d
     "qwen3:14b": "Balanced: Qwen3 14B (0.7 s a decision; right 9 of 15, every fight decision right; fits on the GPU)",
     "qwen3.6:35b-a3b-q4_K_M": "Smart but slow while playing: Qwen3.6 35B-A3B (right 11 of 15; 10 to 20 s a decision "
                               "with the game running, part runs from system RAM)",
+    # benchmarked 2026-12-21 on a Mac Studio (M5 Ultra, 96 GB) without the game running
+    "qwen4:35b-a3b-nvfp4": "Mac only: Qwen4 35B-A3B (0.6 s a decision on an M5 Ultra without the game running; right "
+                           "9 of 15; needs Ollama 0.40.21 or newer)",
 }
 
 
