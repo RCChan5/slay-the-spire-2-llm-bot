@@ -119,6 +119,23 @@ check("unstick never offers abandoning the run", any("Abandon" in d for d in des
 check("unstick offers on-screen text, the usual buttons and Escape",
       (any("Proceed" in d for d in descs), any("check mark" in d for d in descs), cands[-1][1]), (True, True, "esc"))
 check("the top bar (clock, HP) is not offered", any("12:00" in d for d in descs), False)
+L3 = L2 + [Line("Skip", (1200, 1200, 100, 40), 1.0)]
+on_map = [d for d, _ in unstick.candidates(L3, 2560, 1440, "map")]
+check("on the map: no Escape and no blind click in the middle", [d for d in on_map if "Escape" in d or "middle of" in d], [])
+check("at an open chest: no Skip", [d for d, _ in unstick.candidates(L3, 2560, 1440, "treasure_open") if "Skip" in d], [])
+from stsbot.screen import screen_kind
+MENU = [Line(t, (1200, y, 200, 40), 1.0) for t, y in (("Resume", 575), ("Settings", 680), ("Give Up", 790), ("Save and Quit", 895))]
+LEGEND = [Line("Legend", (2100, 480, 100, 30), 1.0), Line("Unknown", (2200, 540, 100, 30), 1.0)]
+check("the pause menu over the map", (screen_kind(LEGEND + MENU, 2560, 1440), screen_kind(LEGEND, 2560, 1440)), ("paused", "map"))
+
+from stsbot.mapread import Room, ancient_point
+paper = np.full((1050, 1867, 3), (110, 140, 160), np.uint8)
+above = [Room("enemy", x, 0.45, 0.9) for x in (0.35, 0.5, 0.65)]
+check("no Ancient below the first rooms", ancient_point(paper, above), None)
+paper[650:840, 850:1050] = 20
+spot = ancient_point(paper, above)
+check("the Ancient at the bottom", spot is not None and abs(spot[0] - 0.509) < 0.01 and abs(spot[1] - 0.71) < 0.01, True)
+
 _real, _real_caps = _llm.ask, _llm.capabilities
 _llm.capabilities = lambda model: {"completion", "vision"}  # no Ollama needed
 _llm.ask = lambda *a, **k: {"choice": 1, "reason": "proceed"}

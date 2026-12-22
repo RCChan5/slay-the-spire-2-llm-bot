@@ -28,7 +28,7 @@ from .cards import effects_for, fill_from_known
 from .ocr import Ocr
 from .draft import choose
 from .mapdraw import IMAGES, draw_on_map, pick_picture
-from .mapread import find_rooms, boss_point, read_map
+from .mapread import ancient_point, find_rooms, boss_point, read_map
 from .pause import pause
 from .planner import describe, plan_turn
 from .potions import choose_potion, filled_slots, from_tooltip, slot_count
@@ -80,6 +80,7 @@ TEAM_MIN = 120  # changed colourful pixels around a room that count as a vote ma
 REST = (0.5, 0.3)  # where the pointer waits, away from cards and tooltips
 # Player statuses that change the numbers printed on cards (others, like Flame Barrier, do not).
 TEXT_STATUSES = {"Strength", "Weak", "Frail", "Dexterity", "Vigor", "?"}
+CHEST_RELIC = (0.5, 0.42)  # a single relic above an open chest
 KIND_WORDS = {"attack": "Attack", "skill": "Skill", "power": "Power", "curse": "Curse", "status": "Status"}
 
 
@@ -165,6 +166,7 @@ class Bot:
         self.grid_tries = (-1, "", 0)  # (floor, prompt, how often), to give up on a grid that stays
         self.relic_slots = -1  # how many relic icons were there when last read
         self.map_tries = 0
+        self.chest_looks = 0  # how often the middle of an open chest was pointed at
         self.synced_floor = -1
         self.last_room = ""  # the kind of room last chosen on the map (a treasure room needs its chest clicked)
         self.pending_play: set[str] = set()
@@ -215,7 +217,9 @@ class Bot:
         img = self.frame()
         lines, W, H = self.read(img)
         before = (screen_kind(lines, W, H), tuple(sorted(l.text for l in lines if l.center[1] / H > 0.07)))
-        what, desc, reason = unstick.ask(img, lines, why, self.unstick_tried)
+        if before[0] == "paused":
+            return False  # nothing in the pause menu is worth a guess
+        what, desc, reason = unstick.ask(img, lines, why, self.unstick_tried, before[0])
         self.say(f"unstick {self.unstick_tries}/{UNSTICK_TRIES} ({why}): "
                  + (f"pressing {desc} ({reason}) [{llm.last['seconds']:.1f}s]" if what else f"no answer ({reason})"))
         record = {"why": why, "screen": before[0], "text": " | ".join(before[1])[:600], "choice": desc,
@@ -238,6 +242,9 @@ class Bot:
         lines2, W2, H2 = self.read(img2)
         after = (screen_kind(lines2, W2, H2), tuple(sorted(l.text for l in lines2 if l.center[1] / H2 > 0.07)))
         worked = after != before
+        if after[0] == "paused" and what == "esc":  # it closed nothing and opened the pause menu: back to the game
+            self.click_line(lines2, W2, H2, ["resume"])
+            worked = False
         self.unstick_tried.append(desc)
         unstick.log({**record, "worked": worked, "after": after[0]}, img)
         self.say("  the screen changed: carrying on" if worked else "  nothing changed")
@@ -264,6 +271,9 @@ class Bot:
         now = time.time()
         if getattr(self, "shop_capture", None) is not None and self.shop_capture.running:
             self.same_sig, self.same_since = sig, now  # waiting in the shop on purpose: not stuck
+            return
+        if kind == "paused":
+            self.same_sig, self.same_since = sig, now  # the user paused the game
             return
         if sig != self.same_sig:
             self.same_sig, self.same_since, self.dinged = sig, now, False
@@ -1016,6 +1026,27 @@ class Bot:
             acted = self.follow_teammates(m)
             if acted is not None:
                 return acted
+        if self.play and m.current is None and not any(r.reachable for r in m.rooms):
+            for _ in range(3):  # rooms that can be entered pulse, and one look can miss them
+                pause(0.35)
+                img = self.frame()
+                m = read_map(img)
+                if any(r.reachable for r in m.rooms):
+                    break
+            ancient = None if any(r.reachable for r in m.rooms) else ancient_point(img, m.rooms)
+            if ancient is not None:
+                if self.map_tries >= 3:
+                    raise Stuck("clicking the Ancient at the start of the act had no effect")
+                self.say("map: a new act; visiting the Ancient at the bottom first")
+                self.log(kind="map", choice="ancient", play=self.play)
+                self.last_room = "ancient"
+                self.guard()
+                inputs.click(self.win, *ancient)
+                self.remember_pointer()
+                self.move(*REST)
+                self.map_tries += 1
+                pause(1.5)
+                return True
         if self.play and self.use_route:
             acted = self.route_step(m)
             if acted is not None:
@@ -1103,7 +1134,9 @@ class Bot:
         # screen scrolled away from the visited rooms must not count as a new act).
         fresh = m.current is None and (not s.route or s.route_pos >= len(s.route) or s.floor <= 1)
         if fresh and s.route:
-            s.act += 1  # a fresh map after a finished route: the next act
+            if s.floor - s.act_floor >= 10:  # once per act, also when a plan on the new map fails
+                s.act += 1  # a fresh map after a finished route: the next act
+                s.act_floor = s.floor
         if fresh and s.floor <= 2:
             s.act = 1
         here = s.route[s.route_pos - 1] if 0 < s.route_pos <= len(s.route) else None
@@ -1199,6 +1232,13 @@ class Bot:
         """The open chest: hover each relic and read it, let the LLM pick the one that fits the build (a
         relic can decide the build while the deck is not committed), click it."""
         spots = find_relics(img)
+        if not spots and self.chest_looks < 3:  # a grey relic does not stand out: point at where one would be
+            self.chest_looks += 1
+            x, y = CHEST_RELIC
+            words = self.tooltip(x, y, (x - 0.03, x + 0.3, y - 0.05, y + 0.2)).split()
+            if any(cx.relic(" ".join(words[:k])) for k in (3, 2, 1) if len(words) >= k):
+                spots = [CHEST_RELIC]
+            self.move(*REST)
         if not spots:
             return False  # taken already: the Proceed step goes on
         relics = []
@@ -2008,6 +2048,13 @@ class Bot:
         # The wares first: the cards for sale carry words that mean other screens.
         kind = "shop" if shopread.wares_open(lines, W, H) else screen_kind(lines, W, H)
         self.watch_progress(lines, H, kind)
+        if kind == "paused":
+            if kind != self.last_summary:
+                self.say("the game is paused; press Resume and the bot carries on")
+                self.last_summary = kind
+            self.idle_since = time.time()
+            pause(1.0)
+            return False
         bar = read_top_bar(lines, W, H)
         if bar.floor is None:  # the floor number is small: read it again larger
             got = [t for t, fx, fy in self.crop_read(img, 0.42, 0.47, 0.0, 0.065, 2.0) if DIGITS.match(t)]
@@ -2027,6 +2074,8 @@ class Bot:
         self.prompt_tries = 0
         if kind != "map":
             self.map_tries = 0
+        if kind != "treasure_open":
+            self.chest_looks = 0
         if kind not in ("combat", "enemy_turn", "unknown"):
             self.name_cache.clear()  # out of the fight: the next fight's enemies are read fresh
             self.statuses.unknown.clear()

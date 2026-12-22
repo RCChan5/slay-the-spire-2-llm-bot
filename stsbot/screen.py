@@ -102,6 +102,9 @@ def _frac(lines: list[Line], W: int, H: int):
 
 def screen_kind(lines: list[Line], W: int, H: int) -> str:
     texts = " | ".join(l.text for l in lines).lower()
+    # The pause menu lets the screen behind it show through, so it comes first.
+    if any(l.text.strip().lower() == "resume" for l in lines) and re.search(r"give up|save (and|&) quit", texts):
+        return "paused"
     corner = " ".join(l.text for l, fx, fy in _frac(lines, W, H) if fx > 0.8 and 0.76 < fy < 0.88).lower()
     if re.search(r"\bend\b", corner) and "turn" in corner:
         return "combat"

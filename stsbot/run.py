@@ -73,6 +73,7 @@ class Run:
     route_map: list = field(default_factory=list)  # every room of the last whole-map read: [kind, x, y]
     act_fights: int = 0  # normal fights and elites entered this act before the current plan
     act_elites: int = 0
+    act_floor: int = 0  # the floor the act was counted up on
     just_started: bool = False  # the bot started this run and has not seen its floor yet (not saved)
 
     def save(self):
@@ -85,6 +86,7 @@ class Run:
                                         "route_pos": self.route_pos, "route_hp": self.route_hp,
                                         "route_gold": self.route_gold, "route_map": self.route_map,
                                         "act_fights": self.act_fights, "act_elites": self.act_elites,
+                                        "act_floor": self.act_floor,
                                         "deck": self.deck.to_json()}, indent=1), encoding="utf-8")
 
     @classmethod
@@ -100,6 +102,7 @@ class Run:
             r.act, r.route, r.route_pos = d.get("act", 1), d.get("route", []), d.get("route_pos", 0)
             r.route_hp, r.route_gold = d.get("route_hp", 0), d.get("route_gold", 0)
             r.route_map = d.get("route_map", [])
+            r.act_floor = d.get("act_floor", 0)
             r.act_fights, r.act_elites = d.get("act_fights", 0), d.get("act_elites", 0)
             return r
         except (OSError, ValueError, KeyError):
@@ -136,7 +139,7 @@ class Run:
                 self.drawn_images, self.drawn_floors = [], []
                 self.build, self.build_floor = "flexible", None
                 self.reviewed = False
-                self.act, self.route, self.route_pos = 1, [], 0
+                self.act, self.act_floor, self.route, self.route_pos = 1, 0, [], 0
                 note = f"new run (floor {bar.floor} after {self.floor}); deck reset to the starter deck"
             if bar.floor != self.floor:
                 self.floor = bar.floor
@@ -153,7 +156,7 @@ class Run:
         self.drawn_images, self.drawn_floors = [], []
         self.build, self.build_floor = "flexible", None
         self.reviewed = False
-        self.act, self.route, self.route_pos = 1, [], 0
+        self.act, self.act_floor, self.route, self.route_pos = 1, 0, [], 0
         self.save()
 
     def add(self, name: str, kind: str, text: str, cost: int | None):
