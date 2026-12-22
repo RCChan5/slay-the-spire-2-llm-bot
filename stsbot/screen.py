@@ -137,6 +137,11 @@ def screen_kind(lines: list[Line], W: int, H: int) -> str:
     if re.search(r"\b(vanquished|consciousness fades|defeat|victory|game over|you died|slain|conquered|"
                  r"inadequately prepared)\b", texts) or any(re.fullmatch(r"defeated\W*", w) for w in words):
         return "game_over"
+    # The title changes ("Desecrated", "Defeated!"), the buttons do not. An event's options stand further right.
+    # "Main Menu" comes with the run's points, so with many lines; "Continue" could be a button of something else then.
+    low = {l.text.strip().lower().rstrip(".!") for l, fx, fy in _frac(lines, W, H) if 0.4 < fx < 0.6 and fy > 0.7}
+    if "main menu" in low or ("continue" in low and len(lines) <= 8):
+        return "game_over"
     if "neow" in texts and not re.search(r"\bproceed\b", texts):
         return "neow"
     if re.search(r"\breward", texts):
@@ -183,10 +188,10 @@ def read_combat(lines: list[Line], W: int, H: int) -> Combat | None:
 
     # Player's bar is the leftmost health bar; enemies are the rest.
     bars.sort(key=lambda b: b[2])
-    player_x = 0.25
+    player_x, bar_y = 0.25, 0.698
     enemies: list[Enemy] = []
     if bars and bars[0][2] < 0.45:
-        player_x = bars[0][2]
+        player_x, bar_y = bars[0][2:]
         bars = bars[1:]
     for a, b, fx, fy in bars:
         enemies.append(Enemy(a, b, fx, fy))
@@ -194,9 +199,10 @@ def read_combat(lines: list[Line], W: int, H: int) -> Combat | None:
     block = 0
     player_slots: list[tuple[float, float, int]] = []
     for t, fx, fy in digits:
-        if DIGITS.match(t) and abs(fy - 0.698) < 0.03 and player_x - 0.13 < fx < player_x - 0.04:
+        # Block stands beside the bar, a status icon's number below it (a boss's zoomed-out fight has both higher up).
+        if DIGITS.match(t) and abs(fy - bar_y) < 0.02 and player_x - 0.13 < fx < player_x - 0.04:
             block = int(t)
-        elif DIGITS.match(t) and 0.712 < fy < 0.765 and abs(fx - player_x) < 0.1:
+        elif DIGITS.match(t) and (0.712 < fy < 0.765 or 0.025 < fy - bar_y < 0.05) and abs(fx - player_x) < 0.1:
             player_slots.append((fx, fy, int(t)))
 
     # Enemy block (shield number left of the bar) and status stacks (small numbers under it).
