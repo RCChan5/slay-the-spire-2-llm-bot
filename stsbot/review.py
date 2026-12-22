@@ -334,11 +334,17 @@ def review(story: str, won: bool, floor: int | None, build: str | None) -> dict 
     return out
 
 
+def _no_potions(texts: list[str], keep=()) -> list[str]:
+    """Without what is about potions: the user set those rules (potions.py), and the LLM's lessons went against them."""
+    return [t for t in texts if t in keep or not re.search(r"\bpotions?\b", t, re.I)]
+
+
 def update_rules(lessons: list[str], build: str | None = None) -> dict[str | None, list[str]]:
     """The new general list (key None) and, with a build, that build's list."""
     old = {None: stored_rules()}
     if build:
         old[build] = stored_rules(build)
+    lessons = _no_potions(lessons)
     if not lessons:
         return old
     from . import context as cx
@@ -354,7 +360,7 @@ def update_rules(lessons: list[str], build: str | None = None) -> dict[str | Non
     new = {}
     for b, key in ((None, "general"), (build, "build"))[:len(old)]:
         got = ans.get(key) if isinstance(ans, dict) else None
-        new[b] = [_clean(r) for r in got if _clean(r)] if isinstance(got, list) else []
+        new[b] = _no_potions([_clean(r) for r in got if _clean(r)], old[b]) if isinstance(got, list) else []
     if not any(new.values()):  # no usable answer: keep the old rules and add the new lessons until the list is full
         new = {b: list(r) for b, r in old.items()}
         new[build] += [l for l in lessons if l not in new[build]]
