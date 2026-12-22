@@ -46,6 +46,7 @@ class _Foe:
     weak: int = 0  # applied this turn only: the shown intent already counts Weak it had before
     block: int = 0
     slippery: int = 0  # Slippery: each of the next N hits deals only 1 damage
+    shell: int | None = None  # Hardened Shell: how much HP it can still lose this turn (None: no such power)
     cap: int = 0  # Hard to Kill: no hit takes more HP than this (0: no such power)
 
 
@@ -71,7 +72,7 @@ def plan_turn(c: Combat, options: list | None = None) -> Plan:
     """The best plan. If options is a list, it is filled with the best plan for each different first
     play (for the LLM to choose from), best first."""
     start = [_Foe(e.hp, e.incoming, e.statuses.get("Vulnerable", 0), 0, e.block, e.statuses.get("Slippery", 0),
-                  e.statuses.get("Hard to Kill", 0))
+                  e.statuses.get("Hardened Shell"), e.statuses.get("Hard to Kill", 0))
              for e in c.enemies]
     from .handpick import BAD_CARDS
     bad_in_hand = sum(1 for card in c.hand if card.name.rstrip("+") in BAD_CARDS
@@ -152,7 +153,7 @@ def plan_turn(c: Combat, options: list | None = None) -> Plan:
                 if sig in tried:
                     continue  # two copies of a card at one target lead to the same states
                 tried.add(sig)
-                nf = [_Foe(f.hp, f.incoming, f.vuln, f.weak, f.block, f.slippery, f.cap) for f in foes]
+                nf = [_Foe(f.hp, f.incoming, f.vuln, f.weak, f.block, f.slippery, f.shell, f.cap) for f in foes]
                 hit_targets = [j for j, f in enumerate(nf) if f.hp > 0] if e.all_enemies else ([t] if t is not None else [])
                 if e.damage:
                     for j in hit_targets:
@@ -167,7 +168,11 @@ def plan_turn(c: Combat, options: list | None = None) -> Plan:
                                 nf[j].slippery -= 1
                             soak = min(nf[j].block, hit)
                             nf[j].block -= soak
-                            nf[j].hp -= min(hit - soak, nf[j].cap) if nf[j].cap else hit - soak
+                            lost = min(hit - soak, nf[j].cap) if nf[j].cap else hit - soak
+                            if nf[j].shell is not None:
+                                lost = min(lost, nf[j].shell)
+                                nf[j].shell -= lost
+                            nf[j].hp -= lost
                 for j in hit_targets:
                     nf[j].vuln += e.vulnerable
                     nf[j].weak += e.weak

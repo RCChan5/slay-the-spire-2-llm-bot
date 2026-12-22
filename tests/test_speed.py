@@ -255,6 +255,8 @@ def card_at(x, name):
 
 ask2 = Line("Choose 2 cards to Remove.", (830, 1000, 200, 24), 1.0)
 grid4 = [l for x in (0.194, 0.341, 0.487, 0.632) for l in card_at(x, "Strike")] + [ask2]
+check("cards to add asked for", botmod.many_prompt([Line("Choose 2 Common Cards to Add to Your Deck.", (800, 1000, 250, 24), 1.0)],
+                                                  1050)[1:], (2, "add"))
 check("two cards asked for", (botmod.many_prompt(grid4, 1050), botmod.many_prompt(
     [Line("Choose a card to Remove.", (830, 1000, 200, 24), 1.0)], 1050)), (("Choose 2 cards to Remove.", 2, "remove"), None))
 
