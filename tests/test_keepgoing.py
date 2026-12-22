@@ -66,7 +66,7 @@ def twice(m):
     return loop(m) if m < 16 else busy(m) if m < 60 else Facts(lines=["this screen needs you; stopping"], running=False, floor=11)
 
 
-check("the next run may be given up too once it has got somewhere", [w for _, w in play(Keeper(0), 78, twice)],
+check("the next run may be given up too once it has got somewhere", [w for _, w in play(Keeper(0), 80, twice)],
       ["start", "give up", "start", "start", "give up"])
 k = Keeper(0)
 play(k, 16, loop)
@@ -170,3 +170,4 @@ check("with the words on the screen and what was tried", ("Strange Screen" in (o
 check("no lessons from a run that was given up", json.loads((root / "data" / "run.json").read_text())["reviewed"], True)
 
 print(f"test_keepgoing: {passed} passed, {failed} failed")
+raise SystemExit(failed > 0)
