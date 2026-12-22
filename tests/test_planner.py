@@ -182,6 +182,14 @@ c = Combat(35, 80, 0, 1, 3, 7, cards, [Enemy(12, 20, 0.7, 0.7, 0, 1)])
 best = plan_turn(c)
 check("nothing attacking, 1 energy, Infection in hand: Defend blocks its 3 damage", describe(c, best).startswith("Defend"), True)
 
+hard = Enemy(20, 24, 0.75, 0.7, 0, 1, intent_attack=False)
+hard.statuses["Hard to Kill"] = 9
+c = Combat(60, 80, 0, 1, 3, 2, hand(("Ultimate Strike", 1, "Deal 14 damage.", "Attack")), [hard])
+check("Hard to Kill 9: a 14 damage hit takes 9", "deal 9" in plan_turn(c).why, True)
+c = Combat(60, 80, 0, 1, 3, 2, hand(("Ultimate Strike", 1, "Deal 14 damage.", "Attack"),
+                                    ("Twin Strike", 1, "Deal 6 damage 2 times.", "Attack")), [hard])
+check("two small hits beat one big one there", [c.hand[a.card].name for a in plan_turn(c).actions], ["Twin Strike"])
+
 B = ("Bloodletting", 0, "Lose 3 HP. Gain .", "Skill")
 b = hand(B)[0].effects
 check("Bloodletting: its energy is known though the icons are not read", (b.self_loss, b.energy, b.known), (3, 2, True))

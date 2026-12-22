@@ -58,7 +58,7 @@ from .ocr import Line
 from .route import RunInfo, choose_room
 from .run import Run, read_top_bar
 from .screen import (DIGITS, FRAC, Card, Combat, assign_intents, join_text, parse_intent_tooltip,
-                     read_card_choice, read_combat, screen_kind)
+                     read_card_choice, read_combat, screen_kind, settle_slots)
 from .status import StatusBook, icon_center, name_from_tooltip, red_icon
 from .window import GameWindow, bring_to_front, find_game, find_settled, grab, is_foreground
 
@@ -512,6 +512,7 @@ class Bot:
                     who.status_slots.append((fx, fy, int(t)))
             if key is not None:
                 self.slot_cache[key] = list(who.status_slots)
+        settle_slots(c.enemies)
         hovered = self.intent_details(img, c)
         for x, who in owners:
             powers = self.monster_powers(who) if who is not c else []
@@ -1667,7 +1668,7 @@ class Bot:
         return p.quality >= 0.8 or (p.aoe and p.scaling >= 1 and p.quality >= 0.4)
 
     def read_whole_map(self, from_bottom: bool = False):
-        self.say("  reading the whole map (scrolling)")
+        self.say("  reading the whole map; it scrolls for about 20 seconds (normal, not stuck)")
         if from_bottom:
             # A new act or run: the game may not open the map at the start, so go to the bottom first
             # (user's note, 2026-11-13). Mid-act reads start where the map already is.

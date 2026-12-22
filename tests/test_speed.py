@@ -161,8 +161,9 @@ check("the Ancient at the bottom", spot is not None and abs(spot[0] - 0.509) < 0
 # An intent tooltip that was not read must not turn an attack into "nothing is attacking".
 from stsbot.screen import Combat as _C, Enemy as _E, parse_intent_tooltip
 check("intent tooltips: attack, other, unread", [parse_intent_tooltip(t)[0] for t in (
-    "Aggressive This enemy intends to Attack for 15 damage.", "This enemy intends to gain Block.", "", "Bowlbug")],
-      [True, False, None, None])
+    "Aggressive This enemy intends to Attack for 15 damage.", "This enemy intends to gain Block.", "", "Bowlbug",
+    "Sleeping zz This enemy is doing nothing this turn. Slumber Awakens upon taking attack damage 3 times.")],
+      [True, False, None, None, False])
 real_red = botmod.red_icon
 
 
@@ -298,8 +299,16 @@ from stsbot.status import name_from_tooltip
 check("status tooltips: the title, not a status in the text", [name_from_tooltip(t, ["Reattach"]) for t in (
     "Rupture Whenever you lose HP on your turn, gain 1 Strength.", "Strength Increases attack damage by 3.",
     "Something New At the start of your turn, gain 2 Strength.", "Reattach Revives with 25 HP.",
-    "Decimillipede Vulnerable Takes 50% more damage from Attacks.")],
-      ["Rupture", "Strength", None, "Reattach", "Vulnerable"])
+    "Decimillipede Vulnerable Takes 50% more damage from Attacks.",
+    "1x3 Hard to Kill Reduce all damage taken and HP lost by Exoskeleton to 9. 25/25",
+    "Weird Thing Apply 1 Weak and 1 Vulnerable to ALL enemies.")],
+      ["Rupture", "Strength", None, "Reattach", "Vulnerable", "Hard to Kill", None])
+from stsbot.screen import settle_slots
+row = [_E(45, 45, 0.49, 0.7), _E(43, 43, 0.59, 0.7), _E(86, 86, 0.81, 0.7)]
+row[0].status_slots = [(0.45, 0.72, 2), (0.47, 0.72, 1), (0.52, 0.72, 4)]  # one row, also past the middle
+row[1].status_slots = [(0.65, 0.72, 15), (0.68, 0.72, 3)]  # under the left end of the Beetle's wide bar
+settle_slots(row)
+check("icons go to the enemy whose bar they start under", [[s[2] for s in e.status_slots] for e in row], [[2, 1, 4], [], [15, 3]])
 
 from stsbot.run import Run, TopBar, read_top_bar
 bar_of = lambda *words: read_top_bar([Line(t, (int(x * 1867) - 10, 30, 20, 20), 1.0) for t, x in words], 1867, 1050)
