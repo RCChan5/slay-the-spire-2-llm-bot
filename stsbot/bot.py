@@ -31,8 +31,10 @@ from .draft import choose
 from .mapdraw import IMAGES, draw_on_map, pick_picture
 from .mapread import ancient_point, find_rooms, boss_point, read_map
 from .pause import pause
-from .planner import describe, plan_turn
-from .potions import choose_potion, filled_slots, from_tooltip, slot_count
+from .planner import Action, describe, hp_cost, plan_turn
+from .potions import (belt_slots, belt_visible, choose_potion, filled_slots, from_tooltip, make_potion, slot_x,
+                      spend_reason, weakest_to_replace)
+from . import potions as pots
 from . import context as cx
 from . import llm
 from .review import review_last_run
@@ -47,7 +49,8 @@ from . import shopread
 from .cards import is_minus, parse
 from . import mapfull, pathplan as pp
 from .route import deck_power
-from .brain import FightChoice, decide_fight, decide_pick, next_queued
+from .brain import (FightChoice, PotionStep, decide_fight, decide_pick, decide_swap, match_potion, next_queued,
+                    potion_target)
 from .builds import deck_builds
 from .handpick import discard_pick, read_prompt, upgrade_pick
 from .deckview import DECK_ICON, clean_name, merge_pages, page_names, preview_names, same_card
@@ -216,7 +219,14 @@ class Bot:
         self.reuse: tuple | None = None  # (time, img, lines, W, H) read right after a card play
         self.times: dict[str, float] = {}  # seconds spent on this decision, for the log
         self.blocked: set[tuple[int, str]] = set()
-        self.potion_cache: dict[tuple, object] = {}  # (turn, slot) -> Potion  # (turn, card) the game would not let it play
+        self.belt: dict[int, object] | None = None  # slot -> Potion, read at the start of a fight; None: not read yet
+        self.belt_tries: dict[int, int] = {}  # how often a slot's tooltip was hovered this fight
+        self.potion_nudges: set[int] = set()  # the turns the LLM was asked twice about potions this fight
+        self.fighting = False  # a fight is on, also while one of its choice screens covers it
+        self.last_fight: Combat | None = None  # the fight as last read
+        self.choice_until = 0.0  # a potion was just used that shows cards to choose from
+        self.choice_tries = 0
+        self.swaps: set[str] = set()  # potion rewards a held potion was thrown out for, on this loot screen
         LOGS.mkdir(exist_ok=True)
         self.log_path = LOGS / time.strftime("%Y%m%d.jsonl")
 
@@ -868,52 +878,210 @@ class Bot:
         names = lambda c: sorted(x.name.rstrip("+t1il") for x in c.hand)
         return names(after) != names(before)
 
-    def potion_step(self, img, c: Combat, plan) -> bool:
-        """Use a potion when the belt is full (keep one slot open) or to survive. True if one was used."""
+    # ---------- potions
+    def read_potion(self, slot: int):
+        """Hover a belt slot and read its tooltip."""
+        x = slot_x(slot)
+        x0, x1, y0, y1 = region = (x - 0.03, x + 0.32, 0.07, 0.26)
+        self.move(x, pots.SLOT_Y)
+        img = self.hover_wait(region, timeout=0.8, min_wait=0.15)
+        H, W = img.shape[:2]
+        lines = self.ocr.read(img[int(y0 * H):int(y1 * H), int(x0 * W):int(x1 * W)])
+        name, text = shopread.read_tooltip(lines, H)
+        return make_potion(slot, name, text) if name and text else from_tooltip(slot, join_text(lines, H))
+
+    def fight_belt(self, img) -> list:
+        """The potions held. Their tooltips are read once, at the start of the fight; after that only the icons
+        are looked at, and a slot is hovered again only if a potion appeared in it (or its text was not read)."""
+        if not belt_visible(img, self.state.ascension):  # covered or dimmed: what was read still holds
+            return list((self.belt or {}).values())
         filled = filled_slots(img, self.state.ascension)
-        if not filled:
-            return False
-        slots = slot_count(self.state.ascension)
-        incoming = sum(e.incoming for e in c.enemies if e.hp > 0)
-        if len(filled) < slots and max(0, incoming - plan.block_after) < c.hp:
-            return False  # room on the belt and no danger: keep them
-        potions = []
+        new_fight = self.belt is None
+        if new_fight:
+            self.belt, self.belt_tries, self.potion_nudges = {}, {}, set()
+        self.belt = {i: p for i, p in self.belt.items() if i in filled}
+        looked = False
         for i in filled:
-            key = (c.turn, i)
-            if key not in self.potion_cache:
-                from .potions import SLOT_X, SLOT_Y
-                text = self.tooltip(SLOT_X[i], SLOT_Y, (SLOT_X[i] - 0.03, SLOT_X[i] + 0.32, 0.07, 0.26))
-                self.potion_cache[key] = from_tooltip(i, text)
-            potions.append(self.potion_cache[key])
-        self.move(*REST)
-        ch = choose_potion(potions, slots, incoming, plan.block_after, c.hp, c.max_hp, [e.hp for e in c.enemies])
-        if ch.why:
-            self.say("  potion: " + ch.why)
-        if ch.potion is None:
-            return False
-        self.log(kind="potion", potion=ch.potion.name, text=ch.potion.text, why=ch.why)
+            if (i not in self.belt or not self.belt[i].text) and self.belt_tries.get(i, 0) < 2:
+                self.belt_tries[i] = self.belt_tries.get(i, 0) + 1
+                self.belt[i] = self.read_potion(i)
+                looked = True
+        if looked:
+            self.move(*REST)
+        if new_fight or looked:
+            self.say(f"  potions ({len(filled)}/{belt_slots(img, self.state.ascension)}): "
+                     + ("; ".join(f"{p.name} ({p.text})" if p.text else "one not read" for p in self.belt.values())
+                        or "none"))
+        return list(self.belt.values())
+
+    def fight_kind(self, c: Combat) -> str:
+        """"boss", "elite" or "normal": from the enemies' names, else from the room chosen on the map."""
+        types = {(cx.monster(n) or {}).get("type") for n in self.name_cache.values() if n} if cx.available() else set()
+        for kind in ("boss", "elite"):
+            if kind in types:
+                return kind
+        if types - {None}:
+            return "normal"
+        return self.last_room if self.last_room in ("boss", "elite") else "normal"
+
+    def potion_menu(self) -> dict[str, tuple[float, float]]:
+        """The buttons of an open potion menu: {"throw" or "drink" or "discard": point}."""
+        return {t.lower(): (fx, fy) for t, fx, fy in self.crop_read(self.frame(), 0.2, 0.65, 0.12, 0.33, 1.0)
+                if t.lower() in ("throw", "drink", "use", "discard")}
+
+    def slot_emptied(self, slot: int) -> bool:
+        for _ in range(3):
+            pause(0.4)
+            img = self.frame()
+            if belt_visible(img, self.state.ascension) and slot not in filled_slots(img, self.state.ascension):
+                return True
+        return False
+
+    def use_potion(self, c: Combat, p, target: int | None, why: str, source: str) -> bool:
+        """Throw or drink it. False (and it is left alone for this fight) if the game does not take it."""
+        aim = "" if target is None else f" -> enemy {target + 1}"
+        self.say(f"  using potion: {p.name}{aim} ({why}) [{source}]")
+        self.log(kind="potion", potion=p.name, text=p.text, why=why, target=target, source=source, turn=c.turn,
+                 fight=self.fight_kind(c), hp=c.hp)
         self.guard()
-        inputs.click(self.win, ch.potion.x, 0.0356)
+        inputs.click(self.win, p.x, pots.SLOT_Y)
         self.remember_pointer()
         pause(0.5)
-        self.guard()
-        inputs.click(self.win, *ch.potion.use_point)
-        self.remember_pointer()
-        pause(0.5)
-        if ch.target is not None:
+        menu = self.potion_menu()
+        button = next((menu[b] for b in ("throw", "drink", "use") if b in menu), None)
+        used = False
+        if button is None and "discard" in menu and menu["discard"][1] < 0.22:
+            self.say("  the menu offers only Discard; left alone")
+        else:
             self.guard()
-            inputs.click(self.win, *c.enemies[ch.target].body_point)
+            inputs.click(self.win, *(button or p.use_point))
             self.remember_pointer()
-        self.move(*REST)
-        pause(0.8)
-        after = filled_slots(self.frame(), self.state.ascension)
-        if ch.potion.slot in after:
-            inputs.key(self.win, "esc")  # the menu or aiming is still open: back out
-            self.say("  the potion was not used (menu closed); playing cards instead")
-            self.potion_cache.clear()
+            pause(0.5)
+            if target is not None:
+                self.guard()
+                inputs.click(self.win, *c.enemies[target].body_point)
+                self.remember_pointer()
+            self.move(*REST)
+            used = self.slot_emptied(p.slot)
+            alive = [e for e in c.enemies if e.hp > 0]
+            if not used and target is None and "throw" in menu and alive:
+                self.guard()  # thrown at one enemy after all: it waits for the target
+                inputs.click(self.win, *min(alive, key=lambda e: e.hp).body_point)
+                self.remember_pointer()
+                self.move(*REST)
+                used = self.slot_emptied(p.slot)
+        if not used and p.opens_choice and not belt_visible(self.frame(), self.state.ascension):
+            used = True  # its cards are up and cover the belt
+        self.intent_read = None  # Weak, Strength or damage: read the numbers again
+        self.slot_cache.clear()
+        if not used:
+            if self.potion_menu():  # only then: with no menu open, Esc would pause the game
+                inputs.key(self.win, "esc")
+            self.save_shot(self.frame(), "potion_failed")
+            self.say(f"  {p.name} was not used; left alone for this fight")
+            self.log(kind="potion_failed", potion=p.name)
+            p.failed = True
             return False
-        self.potion_cache.clear()
+        self.belt.pop(p.slot, None)
+        self.belt_tries.pop(p.slot, None)
+        if p.opens_choice:
+            self.choice_until = time.time() + 15
         return True
+
+    def fight_choice_lines(self, lines, W, H):
+        """The lines of a "choose 1 of 3 cards" screen over a fight (Power Potion), or None. Its title is put in
+        if a potion just opened it and only the cards were read."""
+        if any(re.fullmatch(r"choose\s*a\s*card\W*", l.text.strip(), re.I) for l in lines):
+            return lines
+        if time.time() < self.choice_until:
+            rows = [l.center[1] / H for l in lines if l.text.strip().lower() in KIND_WORDS and 0.3 < l.center[1] / H < 0.75]
+            if len(rows) >= 2 and max(rows) - min(rows) < 0.05:
+                return lines + [Line("Choose a Card", (int(0.45 * W), int(0.2 * H), int(0.1 * W), 20), 1.0)]
+        return None
+
+    def fight_card_step(self, img, lines, W, H) -> None:
+        """Pick one of the cards a potion (or a card) offers in a fight. It goes to the hand, not to the deck."""
+        if self.choice_tries >= 5:
+            self.choice_tries = 0
+            raise Stuck("the card choice in the fight did not go away")
+        if self.choice_tries == 0:
+            self.save_shot(img, "fight_choice")  # to check the layout
+        self.choice_tries += 1
+        offers = read_card_choice(lines, W, H)
+        if len(offers) < 2 and self.choice_tries < 3:
+            self.say("fight choice: the cards were not read; looking again")
+            pause(0.6)
+            return
+        if offers:
+            names = [cx.proper_name(clean_name(o.name)) if cx.available() else clean_name(o.name) for o in offers]
+            names = [o.name if n == "Unknown card" else n for n, o in zip(names, offers)]
+            from .builds import tier_value
+            best = max(range(len(names)), key=lambda i: tier_value(names[i]) or 0.0)
+            pick, reason, source = best, "highest-rated card", "rules"
+            c = self.last_fight
+            if self.use_llm and len(names) > 1 and c is not None:
+                pick, reason, source = decide_pile_pick(
+                    "Choose one of these cards to add to your Hand now, for this fight only. (It is usually free to play "
+                    "this turn.) Pick the one that helps most right now.", names, c, list(self.name_cache.values()), best,
+                    {n: o.text for n, o in zip(names, offers)})
+            self.say(f"fight choice: {', '.join(names)}; {source}: {names[pick]} ({reason})")
+            self.log(kind="fight_choice", cards=names, pick=names[pick], source=source, reason=reason)
+            point = offers[pick].x, offers[pick].y + 0.12
+        else:
+            self.say("fight choice: the cards were not read; taking the middle one")
+            self.log(kind="fight_choice", cards=[], pick="middle", source="rules", reason="not read")
+            point = 0.5, 0.5
+        self.guard()
+        inputs.click(self.win, *point)
+        self.remember_pointer()
+        self.move(*REST)
+        pause(1.0)
+
+    def swap_potion(self, row, W, H) -> bool:
+        """A potion reward that does not fit the full belt: throw out a held one if the new one is better.
+        True if a slot was freed."""
+        fy = row.center[1] / H
+        x0, x1, y0, y1 = region = (0.2, 0.385, max(0.0, fy - 0.06), min(1.0, fy + 0.2))
+        self.move(row.center[0] / W, fy)
+        img = self.hover_wait(region, timeout=1.0, min_wait=0.3)
+        name, text = shopread.read_tooltip(self.ocr.read(img[int(y0 * H):int(y1 * H), int(x0 * W):int(x1 * W)]), H)
+        if not (name and text and difflib.SequenceMatcher(None, name.lower(), row.text.lower()).ratio() > 0.6):
+            self.say(f"  {row.text}: its tooltip was not read; left")
+            return False
+        new = make_potion(-1, name, text)
+        held = [self.read_potion(i) for i in filled_slots(img, self.state.ascension)]
+        self.move(*REST)
+        fallback = weakest_to_replace(new, held)
+        st = self.state
+        out, reason, source = fallback, "the rules' choice", "rules"
+        if self.use_llm:
+            out, reason, source = decide_swap(new, held, st.hp or 1, st.max_hp or 1, st.floor, st.build, fallback)
+        self.say(f"  belt full, {name} offered: " + (f"throwing out {held[out].name}" if out is not None else "leaving it")
+                 + f" ({reason}) [{source}]")
+        self.log(kind="potion_swap", new=name, text=text, held=[p.name for p in held], source=source, reason=reason,
+                 out=None if out is None else held[out].name, floor=st.floor)
+        if out is None:
+            return False
+        self.guard()
+        inputs.click(self.win, held[out].x, pots.SLOT_Y)
+        self.remember_pointer()
+        pause(0.5)
+        menu = self.potion_menu()
+        if "discard" not in menu:
+            self.save_shot(self.frame(), "potion_failed")
+            self.say("  no Discard button read; belt left as it is")
+            if menu:
+                inputs.key(self.win, "esc")
+            return False
+        self.guard()
+        inputs.click(self.win, *menu["discard"])
+        self.remember_pointer()
+        self.move(*REST)
+        if self.slot_emptied(held[out].slot):
+            return True
+        self.save_shot(self.frame(), "potion_failed")
+        self.say("  the potion was not thrown out; belt left as it is")
+        return False
 
     def enemy_names(self, c: Combat) -> list[str]:
         """Each enemy's name, read once per fight by hovering it (the name shows under its health bar)."""
@@ -1050,8 +1218,16 @@ class Bot:
                     f" -> enemy {ch.action.target + 1}" if ch.action.target is not None else "")
                 self.say(f"  LLM would play: {what} ({ch.reason}) [{llm.last['seconds']:.1f}s]")
             return False
-        if self.potion_step(img, c, plan):
-            return True
+        self.fighting, self.last_fight = True, c
+        belt = self.fight_belt(img)
+        spend = spend_reason(self.fight_kind(c), len(belt), belt_slots(img, self.state.ascension), hp_cost(plan), c.hp)
+        potions = [p for p in belt if p.usable] if spend else []  # an empty belt, or nothing to spend them on: no question
+        if potions:
+            incoming = sum(e.incoming for e in c.enemies if e.hp > 0)
+            rule = choose_potion(potions, spend, incoming, plan.block_after, c.hp, c.max_hp, [e.hp for e in c.enemies])
+            if not self.use_llm and rule.potion is not None:
+                self.use_potion(c, rule.potion, rule.target, rule.why, "rules")
+                return True
         self.pending_play = {c.hand[a.card].name for a in plan.actions[1:]}
         first = plan.actions[0] if plan.actions else None
         t0 = time.time()
@@ -1063,25 +1239,52 @@ class Bot:
             q = self.fight_queue
             new_cards: list[str] = []
             queued = None
+            if spend == "emergency" and potions and q and not q["potions"]:
+                q = None  # planned without the potions, which are needed now
             if q and q["turn"] == c.turn:
                 new_cards = sorted((hand_now - q["expect"]).elements())
                 if not new_cards and q["rest"]:
-                    queued = next_queued(c, q["rest"][0])
+                    step = q["rest"][0]
+                    if isinstance(step, PotionStep):
+                        p = match_potion(step.name, potions)
+                        queued = PotionStep(p.name, potion_target(p, c, step.target)) if p else None
+                    else:
+                        queued = next_queued(c, step)
                     incoming = sum(e.incoming for e in c.enemies if e.hp > 0)
-                    e = c.hand[queued.card].effects if queued is not None else None
+                    e = c.hand[queued.card].effects if isinstance(queued, Action) else None
                     if (e is not None and e.block and not (e.damage or e.draw or e.energy or e.strength)
                             and c.block >= incoming):
                         queued = None  # block already covers it: ask again rather than waste the card
-            if queued is not None:
+            if isinstance(queued, PotionStep):
+                ch = FightChoice(None, "following the plan: " + q["reason"], "llm plan", q["rest"][1:], queued)
+            elif queued is not None:
                 ch = FightChoice(queued, "following the plan: " + q["reason"], "llm plan", q["rest"][1:])
             else:
                 names = self.enemy_names(c)
-                ch = decide_fight(c, options, names, self.relics, plan, new_cards, self.fight_build_plan())
+                nudge = bool(potions) and len(self.potion_nudges) < 2 and c.turn not in self.potion_nudges and (
+                    c.turn != 2 or spend == "emergency")
+                if nudge:
+                    self.potion_nudges.add(c.turn)
+                ch = decide_fight(c, options, names, self.relics, plan, new_cards, self.fight_build_plan(),
+                                  potions, spend, belt_slots(img, self.state.ascension), len(belt), nudge)
+            if potions and ch.potion is None and rule.potion is not None and (
+                    ch.source == "simulator"
+                    or (spend == "emergency" and not any(isinstance(s, PotionStep) for s in ch.rest))):
+                # No answer from the LLM, or it would die holding a potion that helps.
+                ch = FightChoice(None, rule.why, "rules", [], PotionStep(rule.potion.name, rule.target))
+            if ch.potion is not None:
+                p = match_potion(ch.potion.name, potions)
+                self.fight_queue = {"turn": c.turn, "expect": +hand_now, "rest": ch.rest, "potions": True,
+                                    "reason": ch.reason if queued is None else q["reason"]}
+                if not self.use_potion(c, p, ch.potion.target, ch.reason, ch.source):
+                    self.fight_queue = None
+                return True
             first = ch.action
             if first is not None:
                 after = hand_now.copy()
                 after[c.hand[first.card].name.rstrip("+")] -= 1
                 self.fight_queue = {"turn": c.turn, "expect": +after, "rest": ch.rest,
+                                    "potions": bool(potions) or (queued is not None and q["potions"]),
                                     "reason": ch.reason if queued is None else q["reason"]}
             else:
                 self.fight_queue = None
@@ -1131,7 +1334,7 @@ class Bot:
         return True
 
     # ---------- rewards
-    def loot_step(self, lines, W, H) -> bool:
+    def loot_step(self, lines, W, H, img=None) -> bool:
         """Loot screen: take each reward top to bottom (the card reward opens the card choice), then go on."""
         rows = [l for l in lines if 0.4 < l.center[0] / W < 0.62 and 0.33 < l.center[1] / H < 0.68
                 and "loot" not in l.text.lower() and re.search(r"[A-Za-z]{3}", l.text)]
@@ -1145,6 +1348,17 @@ class Bot:
         self.guard()
         if todo:
             r = todo[0]
+            if (img is not None and self.loot_clicks.get(r.text, 0) == 1 and r.text not in self.swaps
+                    and not re.search(r"\bcard\b|\bgold\b", r.text, re.I)
+                    and ("potion" in r.text.lower() or not (cx.available() and cx.relic(r.text)))
+                    and len(filled_slots(img, self.state.ascension)) >= belt_slots(img, self.state.ascension)):
+                # It was clicked and is still there while the belt is full: a potion without room.
+                self.swaps.add(r.text)
+                freed = self.swap_potion(r, W, H)
+                self.loot_clicks[r.text] = 0 if freed else 99
+                self.move(*REST)
+                pause(0.4)
+                return True
             self.loot_clicks[r.text] = self.loot_clicks.get(r.text, 0) + 1
             inputs.click(self.win, r.center[0] / W, r.center[1] / H)
         else:
@@ -1153,6 +1367,7 @@ class Bot:
                          + ": " + ", ".join(r.text for r in rows))
             inputs.click(self.win, *LOOT_PROCEED)
             self.loot_clicks.clear()
+            self.swaps.clear()
         self.remember_pointer()
         self.move(*REST)
         pause(0.8)
@@ -2081,7 +2296,7 @@ class Bot:
             self.say("shop: the wares or the gold could not be read; looking again")
             return False
         st.gold = gold
-        slots = slot_count(st.ascension)
+        slots = belt_slots(img, st.ascension)
         run = sh.ShopRun(gold, st.deck, st.hp or 1, st.max_hp or 1, st.floor, st.build, st.build_floor,
                          list(self.relics), len(filled_slots(img, st.ascension)), slots)
         offered = {"card": [], "relic": [], "potion": [], "removal": []}
@@ -2375,6 +2590,14 @@ class Bot:
             if self.pile_pick_step(img, lines, W, H, pile):
                 self.idle_since = time.time()
             return False
+        # Before the hand prompts: the offered cards' texts can carry their words ("Choose a Card ... Exhaust").
+        choice = (self.fight_choice_lines(lines, W, H) if self.play and self.fighting
+                  and kind in ("combat", "enemy_turn", "unknown", "card_choice") else None)
+        if choice is not None:
+            self.fight_card_step(img, choice, W, H)
+            self.idle_since = time.time()
+            return False
+        self.choice_tries = 0
         prompt = read_prompt(" ".join(l.text for l in lines if 0.08 < l.center[1] / H < 0.8))
         if prompt is not None and kind in ("combat", "unknown", "enemy_turn"):
             if self.hand_prompt_step(img, lines, W, H, prompt):
@@ -2389,6 +2612,7 @@ class Bot:
             self.chest_looks = 0
         if kind not in ("combat", "enemy_turn", "unknown"):
             self.name_cache.clear()  # out of the fight: the next fight's enemies are read fresh
+            self.fighting, self.belt = False, None  # and so is the belt
             self.intent_cache.clear()  # keyed by turn: the last fight's must not answer for this one
             self.clear_intents.clear()
             self.shell_seen = None
@@ -2483,7 +2707,7 @@ class Bot:
                                                    and 0.4 < l.center[0] / W < 0.62))
             if self.play or sig != self.last_summary:
                 self.last_summary = sig
-                step = self.loot_step(lines, W, H) if kind == "loot" else self.card_choice_step(img, lines, W, H)
+                step = self.loot_step(lines, W, H, img) if kind == "loot" else self.card_choice_step(img, lines, W, H)
                 if step:
                     self.idle_since = time.time()
             pause(0.4)
@@ -2493,6 +2717,7 @@ class Bot:
         # fights until "Add a card to your deck" was left behind as "could not take".)
         if kind not in ("unknown",):
             self.loot_clicks.clear()
+            self.swaps.clear()
             self.card_skipped = False
         if kind == "combat":
             if self.play:

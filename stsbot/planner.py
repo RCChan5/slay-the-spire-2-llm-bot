@@ -8,9 +8,9 @@ powers and draws. Cards whose text was not understood are left out rather than g
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
-from .screen import Combat
+from .screen import Card, Combat
 
 UPGRADE_HAND_VALUE = 1.5  # Armaments: a card in hand gets better for the rest of the fight
 CLEAR_BAD_VALUE = 7.0  # discarding or exhausting a curse or status card: no more dead draws this fight
@@ -158,8 +158,9 @@ def plan_turn(c: Combat, options: list | None = None) -> Plan:
                 hit_targets = [j for j, f in enumerate(nf) if f.hp > 0] if e.all_enemies else ([t] if t is not None else [])
                 if e.damage:
                     for j in hit_targets:
-                        per = e.damage + strength
-                        if nf[j].vuln:
+                        potion = e.kind == "Potion"  # Strength and Vulnerable do not change a potion's damage
+                        per = e.damage + (0 if potion else strength)
+                        if nf[j].vuln and not potion:
                             per = int(per * 1.5)
                         for _ in range(hits):
                             hit = per
@@ -185,6 +186,18 @@ def plan_turn(c: Combat, options: list | None = None) -> Plan:
         options.append(Plan([], _score(start, start, c.block, 0, 0, 0, self_damage, hp_loss, power_value)[0],
                             "end turn now", c.block))
     return best
+
+
+def plan_with(c: Combat, name: str, effects) -> tuple[Combat, Plan]:
+    """The best plan if a potion may be used too: it plays like a card that costs nothing."""
+    c2 = replace(c, hand=c.hand + [Card(name, 0, 0.0, 0.0, effects)])
+    return c2, plan_turn(c2)
+
+
+def hp_cost(p: Plan) -> int:
+    """The HP the plan's turn costs (kills and Weak counted)."""
+    m = re.search(r"take (\d+) of", p.why)
+    return int(m.group(1)) if m else 0
 
 
 def describe(c: Combat, p: Plan) -> str:

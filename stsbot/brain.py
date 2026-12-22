@@ -16,12 +16,13 @@ from __future__ import annotations
 import difflib
 import re
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 from . import context as cx
 from .review import learned_rules
 from . import giant, llm
 from .cards import parse
-from .planner import Action, Plan, describe
+from .planner import Action, Plan, describe, plan_with
 from .screen import Combat
 from . import shop as sh
 
@@ -134,6 +135,75 @@ Reply with JSON only: {"plan": [{"card": "<card name from hand>", "target": <ene
 An empty plan means end the turn now."""
 
 
+POTION_RULES = """
+
+You also hold potions. A potion costs no energy and works once in the whole run; use it at any point of the turn by
+putting {"potion": "<potion name>", "target": <enemy number or 0>} in the plan among the cards. Order matters: Strength,
+energy, draw, Weak and Vulnerable potions before the cards they help. Holding a potion is allowed when using it now would
+be a waste, for example block when nothing attacks."""
+POTION_REASONS = {
+    "emergency": "This turn would KILL you even with the best cards. Use every potion that helps you survive.",
+    "elite": "This is an ELITE fight: this is what potions are for. Use one as soon as it saves HP or shortens the "
+             "fight; do not end the fight with potions that would have helped.",
+    "boss": "This is a BOSS fight: this is what potions are for. Use lasting ones (Strength, Powers) early. If the fight "
+            "is dangerous, use everything you have before it ends.",
+    "full": "The belt is FULL, so the next potion found would be lost. Spend one potion in this fight, the one that "
+            "helps most here; keep the ones that are better against an elite or boss.",
+}
+
+
+def potion_lines(c: Combat, potions, reason: str, slots: int, held: int) -> list[str]:
+    out = ["", f"Potions ({held} held, {slots} slots). {POTION_REASONS.get(reason, '')}"]
+    for p in potions:
+        out.append(f"- {p.name or 'potion'}: {p.text}"
+                   + (" (aimed at one enemy: give the target)" if p.needs_target else "")
+                   + (" (you then choose the card)" if p.opens_choice else ""))
+        e = p.effects
+        if e is not None and not e.draw and (e.damage or e.block or e.weak or e.vulnerable or e.strength or e.energy):
+            c2, plan = plan_with(c, p.name or "potion", e)
+            if any(a.card == len(c.hand) for a in plan.actions):
+                out.append(f"  simulator's best turn with it: {describe(c2, plan)}")
+    return out
+
+
+class PotionStep(NamedTuple):
+    """A potion in the LLM's plan for this turn."""
+    name: str
+    target: int | None  # enemy index, or None
+
+
+def match_potion(name: str, potions):
+    """The held potion the LLM means, or None."""
+    names = [p.name for p in potions]
+    m = difflib.get_close_matches(str(name), names, n=1, cutoff=0.7)
+    return potions[names.index(m[0])] if m else None
+
+
+def potion_target(p, c: Combat, t: int | None) -> int | None:
+    """The enemy to throw it at: the one asked for if it lives, else the weakest."""
+    alive = [j for j, e in enumerate(c.enemies) if e.hp > 0]
+    if not p.needs_target or not alive:
+        return None
+    return t if t in alive else min(alive, key=lambda j: c.enemies[j].hp)
+
+
+def _potion_step(step, potions, c: Combat) -> PotionStep | None:
+    """The step as a potion, also when the LLM wrote the potion's name under "card"."""
+    if not isinstance(step, dict) or not potions:
+        return None
+    name = step.get("potion")
+    if not name and str(step.get("card")) not in [h.name for h in c.hand]:
+        name = step.get("card")
+    p = match_potion(name, potions) if name else None
+    if p is None:
+        return None
+    try:
+        t = int(step.get("target")) - 1
+    except (TypeError, ValueError):
+        t = None
+    return PotionStep(p.name, potion_target(p, c, t))
+
+
 def _enemy_lines(c: Combat, names: list[str]) -> list[str]:
     out = []
     for i, e in enumerate(c.enemies, 1):
@@ -177,7 +247,7 @@ def shown_now(card) -> str:
 
 
 def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[str], new_cards: list[str] = (),
-                 build_plan: str = "") -> str:
+                 build_plan: str = "", potion_info: list[str] = ()) -> str:
     incoming = sum(e.incoming for e in c.enemies if e.hp > 0)
     lines = [f"Turn {c.turn}. HP {c.hp}/{c.max_hp}, block {c.block}, energy {c.energy}/{c.max_energy}."
              + (f" Your statuses: {', '.join(f'{k} {v}' for k, v in c.statuses.items())}." if c.statuses else ""),
@@ -204,6 +274,7 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
     if new_cards:
         lines.append(f"Just drawn (new since your last plan): {', '.join(new_cards)}. Re-plan the order with them.")
     lines += ["", "Enemies:"] + _enemy_lines(c, names)
+    lines += potion_info
     if relics:
         lines += ["", "Relics: " + "; ".join(cx.relic_line(r) or r for r in relics)]
     if build_plan:
@@ -229,7 +300,9 @@ class FightChoice:
     action: Action | None  # None: end the turn
     reason: str
     source: str  # "llm" or "simulator"
-    rest: list = field(default_factory=list)  # the LLM's later plays this turn: [(card name, target 0-based or None)]
+    # The LLM's later plays this turn: (card name, target 0-based or None) or PotionStep
+    rest: list = field(default_factory=list)
+    potion: PotionStep | None = None  # use this potion now (action is None then, but the turn does not end)
 
 
 def _match_card(name: str, c: Combat, energy: int) -> int | None:
@@ -251,10 +324,13 @@ def _match_card(name: str, c: Combat, energy: int) -> int | None:
     return i
 
 
-def _rest(plan) -> list:
+def _rest(plan, potions=(), c: Combat | None = None) -> list:
     out = []
     for step in plan[1:]:
-        if isinstance(step, dict) and step.get("card"):
+        potion = _potion_step(step, potions, c) if potions else None
+        if potion is not None:
+            out.append(potion)
+        elif isinstance(step, dict) and step.get("card"):
             try:
                 t = int(step.get("target")) - 1
             except (TypeError, ValueError):
@@ -274,50 +350,84 @@ def _wasted_block(c: Combat, e) -> bool:
 
 
 def decide_fight(c: Combat, options: list[Plan], names: list[str], relics: list[str], fallback: Plan,
-                 new_cards: list[str] = (), build_plan: str = "") -> FightChoice:
-    user = fight_prompt(c, options, names, relics, new_cards, build_plan)
-    for attempt in range(2):
-        ans = llm.ask(FIGHT_SYSTEM, user, kind=f"fight, turn {c.turn}" + (", new cards" if new_cards else ""))
-        if not isinstance(ans, dict):
-            break
-        plan = ans.get("plan")
-        reason = str(ans.get("reason", ""))[:200]
-        if plan == [] or plan is None:
-            playable = [h.name for h in c.hand if _match_card(h.name, c, c.energy) is not None]
-            if attempt == 0 and c.energy > 0 and playable and fallback.actions:
-                # Seen live: "end turn" with 1 energy and a Strike in hand, which the simulator wanted to play.
-                # Ask once more, saying what is left; the second answer stands (the LLM has the final say).
-                user += (f"\n\nYou chose to end the turn with {c.energy} energy left, but these cards can still be "
-                         f"played: {', '.join(dict.fromkeys(playable))}. The simulator would play "
-                         f"{c.hand[fallback.actions[0].card].name}. Use all energy unless a card is harmful. "
-                         "Choose again.")
-                continue
-            return FightChoice(None, reason or "end turn", "llm")
-        first = plan[0] if isinstance(plan, list) and plan else None
-        if isinstance(first, dict):
-            i = _match_card(str(first.get("card", "")), c, c.energy)
-            if i is not None:
-                e = c.hand[i].effects
-                alive = [j for j, en in enumerate(c.enemies) if en.hp > 0]
-                t = None
-                if e is not None and e.needs_target and alive:
-                    try:
-                        t = int(first.get("target", 0)) - 1
-                    except (TypeError, ValueError):
-                        t = -1
-                    if t not in alive:
-                        t = min(alive, key=lambda j: c.enemies[j].hp)  # a bad target: the weakest living enemy
-                if attempt == 0 and _wasted_block(c, e):
-                    # Seen live (with an earlier 8B model): it blocks against attacks that are not coming. Ask once more,
-                    # saying so; its second answer stands (the LLM has the final say).
-                    user += (f"\n\nYour plan starts with {c.hand[i].name}, a block card, but no damage is coming this "
-                             "turn: block is wasted. Choose again: attacks, Powers or setup first.")
-                    continue
-                return FightChoice(Action(i, t), reason, "llm", _rest(plan))
-        user += ("\n\nYour last answer was not a legal play (card not in hand, too expensive, or unplayable). "
-                 "Choose again from the hand above.")
+                 new_cards: list[str] = (), build_plan: str = "", potions=(), reason: str = "", slots: int = 3,
+                 held: int = 0, nudge: bool = False) -> FightChoice:
+    """potions: the ones that may be used now, with the reason (potions.spend_reason); nudge: ask once more if
+    the plan uses none of them."""
+    info = potion_lines(c, potions, reason, slots, held or len(potions)) if potions else []
+    system = FIGHT_SYSTEM + (POTION_RULES if potions else "")
+    user = fight_prompt(c, options, names, relics, new_cards, build_plan, info)
+    kept: FightChoice | None = None  # a legal answer without a potion, while asking about potions once more
+    attempts = 2
+    attempt = 0
+    while attempt < attempts:
+        ch, objection = _fight_answer(c, llm.ask(system, user, kind=f"fight, turn {c.turn}"
+                                                 + (", new cards" if new_cards else "")), fallback, attempt, potions)
+        attempt += 1
+        if ch is None and not objection:
+            break  # no usable JSON
+        if ch is not None and potions and nudge and ch.potion is None and not any(
+                isinstance(s, PotionStep) for s in ch.rest):
+            nudge = False
+            kept = ch
+            attempts, attempt = 1, 0  # one more question; the plan above stands if it is not answered well
+            user += ("\n\nYour plan uses no potion. " + POTION_REASONS.get(reason, "") + " Look again at: "
+                     + ", ".join(p.name or "potion" for p in potions)
+                     + ". Give the whole plan again, with a potion if one helps now; the same plan stands if none does.")
+            continue
+        if ch is not None:
+            return ch
+        user += objection
+    if kept is not None:
+        return kept
     a = fallback.actions[0] if fallback.actions else None
     return FightChoice(a, "simulator (the LLM gave no legal play)", "simulator")
+
+
+def _fight_answer(c: Combat, ans, fallback: Plan, attempt: int, potions) -> tuple[FightChoice | None, str]:
+    """The LLM's answer as a choice, or None with what to tell it before asking again ("" when it gave no JSON)."""
+    if not isinstance(ans, dict):
+        return None, ""
+    plan = ans.get("plan")
+    reason = str(ans.get("reason", ""))[:200]
+    if plan == [] or plan is None:
+        playable = [h.name for h in c.hand if _match_card(h.name, c, c.energy) is not None]
+        if attempt == 0 and c.energy > 0 and playable and fallback.actions:
+            # Seen live: "end turn" with 1 energy and a Strike in hand, which the simulator wanted to play.
+            # Ask once more, saying what is left; the second answer stands (the LLM has the final say).
+            return None, (f"\n\nYou chose to end the turn with {c.energy} energy left, but these cards can still be "
+                          f"played: {', '.join(dict.fromkeys(playable))}. The simulator would play "
+                          f"{c.hand[fallback.actions[0].card].name}. Use all energy unless a card is harmful. "
+                          "Choose again.")
+        return FightChoice(None, reason or "end turn", "llm"), ""
+    if isinstance(plan, list):  # a potion that is not held (or not offered now): the rest of the plan still counts
+        plan = [s for s in plan if not (isinstance(s, dict) and s.get("potion") and not s.get("card")
+                                        and _potion_step(s, potions, c) is None)] or plan
+    first = plan[0] if isinstance(plan, list) and plan else None
+    potion = _potion_step(first, potions, c)
+    if potion is not None:
+        return FightChoice(None, reason, "llm", _rest(plan, potions, c), potion), ""
+    if isinstance(first, dict):
+        i = _match_card(str(first.get("card", "")), c, c.energy)
+        if i is not None:
+            e = c.hand[i].effects
+            alive = [j for j, en in enumerate(c.enemies) if en.hp > 0]
+            t = None
+            if e is not None and e.needs_target and alive:
+                try:
+                    t = int(first.get("target", 0)) - 1
+                except (TypeError, ValueError):
+                    t = -1
+                if t not in alive:
+                    t = min(alive, key=lambda j: c.enemies[j].hp)  # a bad target: the weakest living enemy
+            if attempt == 0 and _wasted_block(c, e):
+                # Seen live (with an earlier 8B model): it blocks against attacks that are not coming. Ask once more,
+                # saying so; its second answer stands (the LLM has the final say).
+                return None, (f"\n\nYour plan starts with {c.hand[i].name}, a block card, but no damage is coming this "
+                              "turn: block is wasted. Choose again: attacks, Powers or setup first.")
+            return FightChoice(Action(i, t), reason, "llm", _rest(plan, potions, c)), ""
+    return None, ("\n\nYour last answer was not a legal play (card not in hand, too expensive, or unplayable). "
+                  "Choose again from the hand above.")
 
 
 # ---------- card rewards
@@ -407,17 +517,44 @@ against a big attack, a key Power or draw). Never pick a curse or status card un
 Reply with JSON only: {"pick": "<exact card name>", "reason": "<one short sentence>"}."""
 
 
-def decide_pile_pick(prompt: str, cards: list[str], c: Combat, names: list[str], fallback: int) -> tuple[int, str, str]:
+def decide_pile_pick(prompt: str, cards: list[str], c: Combat, names: list[str], fallback: int,
+                     texts: dict[str, str] | None = None) -> tuple[int, str, str]:
+    """texts: what the screen says of cards that are not in the card list."""
     incoming = sum(e.incoming for e in c.enemies if e.hp > 0)
     lines = [f"Prompt: {prompt}", f"HP {c.hp}/{c.max_hp}, incoming damage this enemy turn: {incoming}.", "",
              "Enemies:"] + _enemy_lines(c, names) + ["", "Cards to choose from:"]
-    lines += [f"- {cx.card_line(n)}" for n in cards]
+    lines += [f"- {cx.card_line(n)}" if cx.card(n) or n not in (texts or {}) else f"- {n}: {texts[n]}" for n in cards]
     ans = llm.ask(PILE_SYSTEM, "\n".join(lines), kind="pile pick")
     if isinstance(ans, dict):
         m = difflib.get_close_matches(str(ans.get("pick", "")).strip(), cards, n=1, cutoff=0.5)
         if m:
             return cards.index(m[0]), str(ans.get("reason", ""))[:200], "llm"
     return fallback, "the highest-rated card (the LLM gave no usable answer)", "rules"
+
+
+# ---------- a potion reward with a full belt
+SWAP_SYSTEM = """You manage the potion belt in Slay the Spire 2 for a bot playing the Ironclad. The belt is full and a new
+potion is offered. Throw out the weakest potion held if the new one is better, or leave the new one. Potions are spent on
+elites and bosses: prefer big damage, Strength, strong block or healing, and free Powers over small effects. Thrown out
+is gone for good, so keep the belt if they are about equal.
+
+Reply with JSON only: {"throw_out": "<exact name of the held potion>" or "none", "reason": "<one short sentence>"}."""
+
+
+def decide_swap(new, held: list, hp: int, max_hp: int, floor: int, build: str, fallback: int | None
+                ) -> tuple[int | None, str, str]:
+    """Which held potion (index) to throw out for the new one; None: leave the new one."""
+    lines = [f"Floor {floor}. HP {hp}/{max_hp}. Build: {build}.", "", f"New potion: {new.name}: {new.text}", "", "Held:"]
+    lines += [f"- {p.name}: {p.text or '(text not read)'}" for p in held]
+    ans = llm.ask(SWAP_SYSTEM, "\n".join(lines), kind="potion swap")
+    if isinstance(ans, dict) and ans.get("throw_out"):
+        reason = str(ans.get("reason", ""))[:200]
+        if str(ans["throw_out"]).strip().lower() == "none":
+            return None, reason, "llm"
+        p = match_potion(ans["throw_out"], held)
+        if p is not None:
+            return held.index(p), reason, "llm"
+    return fallback, "the rules' choice (the LLM gave no usable answer)", "rules"
 
 
 # ---------- a card from the deck for an effect (Enchant, Transform, ...)

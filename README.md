@@ -18,7 +18,7 @@ Highlights:
   walks it, re-planning at forks when things change.
 - **Learns from every run:** after a death or a win the LLM reviews the run's log and keeps a short list of
   rules that go into its future prompts.
-- **Everything else a run needs:** rewards, campfires, upgrades and removals, potions (one slot kept free),
+- **Everything else a run needs:** rewards, campfires, upgrades and removals, potions (planned with the cards),
   events, treasure, Neow, new runs, and pausing whenever you touch the mouse.
 - **Dashboard** (local page): run status, settings, the LLM's answers streaming in, what it learned, and a
   button to draw a picture from a folder on the map.
@@ -112,11 +112,19 @@ The bot writes `what_i_learned.md` and `learned_rules.md` there itself after eac
    need a stronger deck), A10 two Act 3 bosses (HP matters more late in Act 3). The ascension number is
    read from the character badge on the top bar.
 
-10. **Potions** (`stsbot/potions.py`): the belt is read from the top bar (three slots, two from A4) and
-    each potion's tooltip gives its name and effect. Rule: **keep one slot open**. When every slot is full,
-    the potion that helps most in this fight is used, so the next potion reward has room. In an emergency
-    (the coming attacks would kill even after the best plays) whatever helps is used, full belt or not.
-    Potions it cannot judge (for example ones that open a card choice) are never used automatically.
+10. **Potions** (`stsbot/potions.py`, `brain.decide_fight`): the belt is read once, at the start of each fight
+    (names and effects from the tooltips; the slots are counted on the picture, so A4 and slot relics are right).
+    An empty belt is not thought about at all. Otherwise potions are for **elites and bosses**, and when **every
+    slot is full** one is spent in any fight, so the next potion has room. Then Qwen4 plans them together with the
+    cards: which, when in the turn, at which enemy, or none yet. It sees the simulator's best turn with each, and
+    is asked once more if its plan uses none (at most twice a fight). If the coming attacks would kill even after
+    the best plays, a potion that helps is used in any fight, whatever the LLM says. Without the LLM the rules
+    pick. `SPEND_IN` and `SPEND_WHEN_FULL` at the top of `potions.py` change when they are spent.
+    - Potions that open a card choice (Power Potion): Qwen4 picks the card. It goes to the hand, not the deck.
+    - A potion reward with a full belt: Qwen4 compares it with the ones held and throws out the weakest if the
+      new one is better, else leaves it.
+    - A potion the game does not take is left alone for the rest of the fight. One that works by itself at death
+      is never drunk.
 
 11. **Builds** (`stsbot/builds.py`): card picks know the Ironclad builds from Slay the Spire 2 guides
     (FinalBoss, PCGamesN, slay-the-spire-2.pages.dev), each with key cards, support cards and what it still
@@ -325,6 +333,7 @@ Every decision is logged to `logs/YYYYMMDD.jsonl` (state, plan, score, card text
 .venv\Scripts\python -m tests.test_draft     # card reward choices, no game needed
 .venv\Scripts\python -m tests.test_route     # route choices (made-up maps + saved map shots)
 .venv\Scripts\python -m tests.test_potions   # potion rules
+.venv\Scripts\python -m tests.test_potionplay   # potions in play: a stand-in model and game
 .venv\Scripts\python -m tests.test_shop      # what to buy, on made-up shops
 .venv\Scripts\python -m tests.test_shopread  # reading the shop and buying, with a stand-in game
 .venv\Scripts\python -m tests.test_builds    # build-aware card picks
