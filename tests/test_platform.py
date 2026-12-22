@@ -237,15 +237,28 @@ check("80%80 is a health number, 50% more is not", [l.text for l in o.read(np.ze
 # ---------- waits that end on time although macOS stretches sleeps
 from stsbot import pause as pausemod  # noqa: E402
 
-real, late = pausemod.time.sleep, pausemod.LATE
-pausemod.LATE, took = 0.13, []
-pausemod.time.sleep = lambda s: real(s + 0.1)
-for want in (0.001, 0.015, 0.3):
-    t0 = pausemod.time.perf_counter()
+clock = [0.0]
+
+
+class LateClock:  # a sleep ends 0.2 s late, a look at the clock takes 0.1 ms
+    @staticmethod
+    def sleep(s):
+        clock[0] += s + 0.2
+
+    @staticmethod
+    def perf_counter():
+        clock[0] += 0.0001
+        return clock[0]
+
+
+real_time, late, took = pausemod.time, pausemod.LATE, []
+pausemod.time, pausemod.LATE = LateClock, 0.22
+for want in (0.001, 0.015, 0.3, 1.5):
+    t0 = clock[0]
     pausemod.pause(want)
-    took.append(pausemod.time.perf_counter() - t0 - want)
-pausemod.time.sleep, pausemod.LATE = real, late
-check("waits last as long as asked", [0 <= t < 0.02 for t in took], [True] * 3)
+    took.append(clock[0] - t0 - want)
+pausemod.time, pausemod.LATE = real_time, late
+check("waits last as long as asked", [0 <= t < 0.002 for t in took], [True] * 4)
 
 # ---------- a full-screen game sliding in from the side
 from stsbot import window as windowmod  # noqa: E402

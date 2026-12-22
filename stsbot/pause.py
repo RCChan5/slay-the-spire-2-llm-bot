@@ -11,7 +11,7 @@ from __future__ import annotations
 import sys
 import time
 
-LATE = 0.13 if sys.platform == "darwin" else 0.0  # how much later than asked a sleep may end
+LATE = 0.22 if sys.platform == "darwin" else 0.0  # how much later than asked a sleep may end (up to 0.2 measured)
 
 
 def pause(seconds: float) -> None:
