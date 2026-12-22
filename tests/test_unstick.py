@@ -83,5 +83,31 @@ for old in ("qwen3:14b", "qwen3-vl:8b-instruct", "qwen3.6:35b-a3b-q4_K_M", None)
 dashboard.api_settings(dashboard.SettingsIn(draw=True, still=5, model="qwen3:14b"))
 check("an old page saves an older model: Qwen4 is stored", json.loads(dashboard.SETTINGS.read_text())["model"], llm.MODEL)
 
+# The model's memory: loaded again only once it holds much more than its own size.
+sent: list[str] = []
+sizes = {"/api/ps": 24e9, "/api/tags": 22e9}
+
+
+def memory_urlopen(req, timeout=None):
+    url = req if isinstance(req, str) else req.full_url
+    path = url[url.index("/api"):]
+    sent.append(path)
+    if path in sizes:
+        return io.BytesIO(json.dumps({"models": [{"name": llm.MODEL, "size": sizes[path]}]}).encode())
+    if path == "/api/generate":
+        check("unloading names the model and keeps nothing", json.loads(req.data), {"model": llm.MODEL, "keep_alive": 0})
+    return io.BytesIO(b'{"message": {"content": "{}"}, "done": true}')
+
+
+llm.urllib.request.urlopen = memory_urlopen
+check("normal size: left alone", (llm.free_memory(), "/api/generate" in sent), ("", False))
+sizes["/api/ps"] = 55e9
+sent.clear()
+check("55 GB instead of 22: unloaded, then loaded again", (llm.free_memory()[-12:], sent),
+      ("loaded again", ["/api/ps", "/api/tags", "/api/generate", "/api/chat"]))
+sizes["/api/ps"] = 0
+sent.clear()
+check("not loaded: nothing to do", (llm.free_memory(), "/api/generate" in sent), ("", False))
+
 print(f"test_unstick: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

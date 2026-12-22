@@ -116,5 +116,14 @@ with tempfile.TemporaryDirectory() as d:
     r.see(TopBar(floor=1))
     check("floor 1 after floor 5 is a new run", len(r.deck.cards), 10)
 
+    r = Run()
+    r.deck.cards.append(DeckCard("Anger", "Attack", "Deal 6 damage.", 0))
+    r.floor = 2
+    r.see(TopBar(floor=3))
+    note = r.see(TopBar(floor=2))
+    check("floor 2 read as 3 and as 2 again: the deck stays", (note, r.floor, len(r.deck.cards)), (None, 2, 11))
+    r.new_run()
+    check("the bot's own new run still starts fresh", (r.floor, len(r.deck.cards)), (0, 10))
+
 print(f"test_route: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
