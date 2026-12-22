@@ -20,7 +20,7 @@ from typing import NamedTuple
 
 from . import context as cx
 from .review import learned_rules
-from . import llm
+from . import giant, llm
 from .cards import parse
 from .planner import Action, Plan, describe, plan_with
 from .screen import Combat
@@ -246,6 +246,9 @@ def _enemy_lines(c: Combat, names: list[str]) -> list[str]:
         if shell is not None:
             out.append(f"   HARDENED SHELL: it can lose only {shell} more HP this turn. Spend the energy beyond that on "
                        "block, Powers or other enemies.")
+        eruption = giant.prompt_line(e, name)
+        if eruption:
+            out.append(eruption)
         known = cx.monster_line(name) if name != "enemy" else ""
         if known:
             out.append(f"   known: {known}")
