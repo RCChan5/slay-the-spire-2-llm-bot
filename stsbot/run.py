@@ -135,8 +135,14 @@ class Run:
         if bar.floor is not None:
             # A new run starts at floor 1 or 2 with a starter-sized deck; anything else is a misread
             # (an upgrade screen once read the floor as 0 on floor 26).
+            # A drop of up to 3 floors is no new run either: the floor before was read too high (2 read as 3 wiped
+            # the deck in the middle of a fight). The bot's own new runs come through new_run().
             starter_sized = bar.deck_count is None or bar.deck_count <= 14
-            new_run = bar.floor < self.floor and 1 <= bar.floor <= 2 and starter_sized
+            early = 1 <= bar.floor <= 2 and starter_sized
+            new_run = early and self.floor - bar.floor > 3
+            if early and 0 < self.floor - bar.floor <= 3:
+                self.floor = bar.floor
+                self.save()
             if bar.floor < self.floor and not new_run:
                 bar.floor = None  # floors only go up within a run: a drop that is not a new run is a misread
         if bar.floor is not None:
