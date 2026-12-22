@@ -4,8 +4,9 @@
   counts turns (the enemies' order of moves, for one).
 - How many cards were played this turn. With Tender (Hunter Killer) each one lowers Strength and Dexterity by 1 until
   the end of the turn, so the order of the cards matters.
-- Whether the next block card is doubled (Pael's Legion, then asleep on the next turn; Vambrace, once a fight). While it is,
-  every card in hand shows the doubled number, but only the first one played gives it.
+- Whether the next block card is doubled (Pael's Legion, then asleep on the next turn; Vambrace, once a fight; the Power
+  Unmovable, the first one each turn). While it is, every card in hand shows the doubled number, but only the first
+  one played gives it.
 """
 
 from __future__ import annotations
@@ -31,6 +32,8 @@ class TurnWatch:
         self.rage = 0  # Rage: block for each Attack this turn
         self.powers = 0  # Powers played this fight
         self.tender = False
+        self.unmovable = False  # the Power Unmovable is in play
+        self.guarded = False  # a card has given block this turn
         self.asleep_until = 0  # the first turn on which a block card is doubled again
         self.spent = False  # Vambrace has done its work
 
@@ -47,7 +50,8 @@ class TurnWatch:
                 self.turn = read if gap and gap == self.gap and read > 0 else self.turn + 1
                 self.gap = read - self.turn
                 self.cards, self.ended = 0, None
-                self.exhausted, self.rage = False, 0
+                self.exhausted = self.guarded = False
+                self.rage = 0
                 self.kinds = dict.fromkeys(self.kinds, 0)
         c.turn = self.turn
         return read if read != self.turn else None
@@ -74,6 +78,8 @@ class TurnWatch:
             self.rage += e.rage
         gives = e is not None and e.block and not (e.per_exhausted and all(  # Second Wind with nothing to exhaust
             x.effects and x.effects.kind == "Attack" for j, x in enumerate(c.hand) if j != i))
+        self.guarded |= bool(gives)
+        self.unmovable |= c.hand[i].name.startswith("Unmovable")
         if gives and c.double_in == 0:
             self.asleep_until, self.spent = c.turn + DOUBLERS["Pael's Legion"], True
 
@@ -84,23 +90,40 @@ class TurnWatch:
         if self.tender:
             c.tender = True
             c.statuses[TENDER] = self.cards
+        self.unmovable |= "Unmovable" in c.statuses
+        c.unmovable, c.guarded = self.unmovable, self.guarded
+        if c.double_in is None and not self.unmovable:
+            return
         # A text that could not be read comes from the deck or the starter list (it has a note) and is never doubled.
-        block = [(card.effects, base) for card, base in zip(c.hand, bases)
+        lowered = self.cards if self.tender else 0
+        block = [(card.effects, _times_shown(card.effects.block, base, c.statuses, lowered))
+                 for card, base in zip(c.hand, bases)
                  if card.effects and card.effects.block and not card.effects.notes]
-        if c.double_in is None:
-            return
-        plain = "Dexterity" not in c.statuses and "Frail" not in c.statuses and not (self.tender and self.cards)
-        if c.double_in:  # it should be asleep, but the cards tell
-            if not (plain and any(base and e.block >= 2 * base for e, base in block)):
+        if c.double_in is not None and not self.unmovable:  # the cards tell whether the relic is awake
+            plain = "Dexterity" not in c.statuses and "Frail" not in c.statuses and not lowered
+            seen = [n for _, n in block if n and plain]
+            if c.double_in and 2 in seen:
+                c.double_in = self.asleep_until = 0
+            elif c.double_in == 0 and 1 in seen:
+                c.double_in = 1 if c.double_every else None
+                self.asleep_until, self.spent = c.turn + 1, True
+            if c.double_in != 0:
                 return
-            c.double_in = self.asleep_until = 0
-        elif plain and any(base and e.block <= base for e, base in block):
-            c.double_in = None if not c.double_every else 1  # the cards show no doubling: it is asleep after all
-            self.asleep_until, self.spent = c.turn + 1, True
-            return
-        for e, _ in block:
-            e.block //= 2
-            e.spent_block //= 2
+        for e, n in block:
+            n = n or (2 if c.double_in == 0 or self.unmovable and not self.guarded else 1)
+            e.block //= n
+            e.spent_block //= n
+
+
+def _times_shown(shown: int, base: int, statuses: dict[str, int], lowered: int = 0) -> int:
+    """How often the block on a card counts what the card itself gives (1, 2 or 4). Kept texts can be from before or after
+    the doubling, so each card is judged alone. lowered: what Tender takes off.
+    0: the card's block without statuses is not known."""
+    if not base:
+        return 0
+    n, share = statuses.get("Dexterity", 0), 0.75 if "Frail" in statuses else 1
+    own = {max(1, int((base + d) * share)) for d in (n, -n, n - lowered)}  # the minus of a small number is not always read
+    return min((abs(shown - k * x), k) for x in own for k in (1, 2, 4))[1]
 
 
 def _gives_tender(m: dict) -> bool:

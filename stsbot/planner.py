@@ -166,12 +166,13 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
     seen: set = set()
 
     def go(used: frozenset, out: frozenset, energy: int, foes: list[_Foe], block: int, strength: int, powers: int, draws: int,
-           actions: list[Action], taint: int = 0, stung: int = 0):
-        """out: cards exhausted by others. taint: what Vital Spark added to each enemy hit. stung: HP lost to Thorns."""
+           actions: list[Action], taint: int = 0, stung: int = 0, given: bool = False):
+        """out: cards exhausted by others. taint: what Vital Spark added to each enemy hit. stung: HP lost to Thorns.
+        given: a card of this plan gave block."""
         nonlocal best
         key = (tuple(sorted(hand[i].name for i in used)), tuple(sorted(hand[i].name for i in out)), energy,
                tuple((f.hp, f.vuln, f.weak, f.block, f.slippery) for f in foes),
-               block, strength, taint, stung)
+               block, strength, taint, stung, given)
         if key in seen:
             return
         seen.add(key)
@@ -226,8 +227,12 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
             gain = max(0, e.block - less + agile) * times if e.block else 0
             if e.spent_block and spent:
                 gain += max(0, e.spent_block - less + agile)
-            if c.double_in == 0 and e.kind != "Potion" and not any(g.block for g in gone) and gain:
-                gain *= 2  # only the first block card is doubled
+            if gain and e.kind != "Potion" and not given:  # only the first block card is doubled
+                if c.double_in == 0:
+                    gain *= 2
+                if not c.guarded and (c.unmovable or any(hand[j].name.startswith("Unmovable") for j in used)):
+                    gain *= 2
+            now_given = given or bool(gain) and e.kind != "Potion"
             if c.statuses.get("No Block") and e.kind != "Potion":
                 gain = 0
             if e.kind == "Attack":
@@ -273,7 +278,7 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
                 go(used | {i}, out | set(gone_now), energy - cost + gives, nf, left + gain + more.block,
                    strength + e.strength + more.strength, powers + (1 if e.kind == "Power" else 0),
                    draws + (0 if relics.no_draw else e.draw * times + more.draw), actions + [Action(i, t)],
-                   taint + (sum(f.spark for f in foes if f.hp > 0) if e.kind == "Skill" else 0), sting)
+                   taint + (sum(f.spark for f in foes if f.hp > 0) if e.kind == "Skill" else 0), sting, now_given)
 
     go(frozenset(), frozenset(), c.energy, start, c.block, 0, 0, 0, [])
     if options is not None:

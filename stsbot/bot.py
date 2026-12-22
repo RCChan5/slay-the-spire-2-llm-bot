@@ -499,9 +499,10 @@ class Bot:
 
     # ---------- card text
     def text_key(self, c: Combat, card: Card) -> tuple:
-        # The text only changes with the player's statuses (Strength, Weak), Tender and a relic that doubles block,
-        # so it is kept across turns.
-        more = (("Tender", self.watch.cards) if self.watch.tender else (), c.double_in == 0)
+        # The text only changes with the player's statuses (Strength, Weak), Tender and what doubles block (a relic,
+        # Unmovable), so it is kept across turns.
+        more = (("Tender", self.watch.cards) if self.watch.tender else (),
+                (c.double_in == 0) + (self.watch.unmovable and not self.watch.guarded))
         return card.name, tuple(sorted((k, v) for k, v in c.statuses.items() if k in TEXT_STATUSES)), more
 
     def recheck_texts(self, c: Combat) -> None:
