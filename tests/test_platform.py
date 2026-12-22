@@ -110,6 +110,12 @@ check("an unsure digit is left out", [k.cost for k in c.hand], [None])
 asked.clear()
 check("no energy count: not a fight, no second look", (add_numbers(recognize, fight, texts[2:]), asked), (texts[2:], []))
 
+from stsbot.screen import screen_kind  # noqa: E402
+
+menu = [ocr.Line(t, (1200, 800 + 60 * i, 200, 40), 1.0)
+        for i, t in enumerate(("Singleplayer", "Multiplayer", "Timeline", "Settings", "Quit"))]
+check("the main menu of a new profile (no Compendium yet)", screen_kind(menu, 2560, 1440), "main_menu")
+
 # ---------- finding the game and its picture on a Mac
 mac = window._system
 check("the names the game may go by", [mac.is_game_name(n) for n in ("SlayTheSpire2", "Slay the Spire 2")], [True] * 2)

@@ -121,7 +121,9 @@ def screen_kind(lines: list[Line], W: int, H: int) -> str:
         return "loot"
     if "legend" in texts and "unknown" in texts:
         return "map"
-    if "compendium" in texts and ("singleplayer" in texts or "continue" in texts):
+    # A new profile has no Compendium yet, but Multiplayer, Timeline and Quit are there from the start.
+    if ("compendium" in texts or ("multiplayer" in texts and "timeline" in texts and "quit" in texts)) and (
+            "singleplayer" in texts or "continue" in texts):
         return "main_menu"
     if "standard" in texts and "daily" in texts and "custom" in texts:
         return "mode_select"
