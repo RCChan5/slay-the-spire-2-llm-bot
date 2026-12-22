@@ -128,6 +128,27 @@ MENU = [Line(t, (1200, y, 200, 40), 1.0) for t, y in (("Resume", 575), ("Setting
 LEGEND = [Line("Legend", (2100, 480, 100, 30), 1.0), Line("Unknown", (2200, 540, 100, 30), 1.0)]
 check("the pause menu over the map", (screen_kind(LEGEND + MENU, 2560, 1440), screen_kind(LEGEND, 2560, 1440)), ("paused", "map"))
 
+PAEL = [("You must quell your flames.", 0.425, 0.629), ("Father can free you...", 0.407, 0.658), ("Pael's Tears", 0.321, 0.726),
+        ("If you end your turn with unspent , gain an additional next turn.", 0.469, 0.755), ("Pael's Tooth", 0.322, 0.814),
+        ("Remove 5 cards from your Deck. After each combat, randomly add 1 back Upgraded.", 0.498, 0.844),
+        ("Pael's Blood", 0.321, 0.902), ("PAEL", 0.062, 0.921),
+        ("At the start of your turn, draw 1 additional card.", 0.407, 0.931), ("Melting Dragon", 0.062, 0.954)]
+real_cx, texts = botmod.cx, {t: PAEL[i + 1][0] for i, (t, _, _) in enumerate(PAEL) if t.startswith("Pael's")}
+botmod.cx = NS(available=lambda: True, relic=lambda n: {"name": n, "text": texts[n], "offered_by": "Pael"} if n in texts else None)
+pael = [Line(t, (int(x * 1867) - 50, int(y * 1050) - 10, 100, 20), 1.0) for t, x, y in PAEL]
+offers = botmod.ancient_offers(pael, 1867, 1050)
+check("an Ancient's three relics", [o.title for o in offers], ["Pael's Tears", "Pael's Tooth", "Pael's Blood"])
+check("no Ancient on another screen", botmod.ancient_offers(pael[:3], 1867, 1050), [])
+b5, asked, clicked = Bot.__new__(Bot), [], []
+b5.play, b5.win, b5.say, b5.grid_tries, b5.state = True, None, lambda m: None, (-1, "", 0), NS(floor=18)
+b5.guard = b5.remember_pointer = lambda: None
+b5.move = lambda *a: None
+b5.pick_relic = lambda relics, place, **k: asked.append([n for n, _ in relics]) or 1
+real_inputs, botmod.inputs = botmod.inputs, NS(click=lambda win, x, y: clicked.append(round(y, 2)))
+b5.ancient_step(offers)
+botmod.inputs, botmod.cx = real_inputs, real_cx
+check("removing 5 cards at once is left out; the pick is clicked", (asked, clicked), ([["Pael's Tears", "Pael's Blood"]], [0.9]))
+
 from stsbot.mapread import Room, ancient_point
 paper = np.full((1050, 1867, 3), (110, 140, 160), np.uint8)
 above = [Room("enemy", x, 0.45, 0.9) for x in (0.35, 0.5, 0.65)]

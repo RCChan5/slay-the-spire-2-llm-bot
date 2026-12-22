@@ -80,6 +80,8 @@ TEAM_MIN = 120  # changed colourful pixels around a room that count as a vote ma
 REST = (0.5, 0.3)  # where the pointer waits, away from cards and tooltips
 # Player statuses that change the numbers printed on cards (others, like Flame Barrier, do not).
 TEXT_STATUSES = {"Strength", "Weak", "Frail", "Dexterity", "Vigor", "?"}
+MANY_CARDS = re.compile(r"\b(remove|transform|enchant|upgrade|choose|duplicate)\s+(up to\s+)?([2-9]|\d\d)\s+(?!random)[^.]*\bcards\b",
+                        re.I)
 CHEST_RELIC = (0.5, 0.42)  # a single relic above an open chest
 KIND_WORDS = {"attack": "Attack", "skill": "Skill", "power": "Power", "curse": "Curse", "status": "Status"}
 
@@ -95,6 +97,18 @@ def set_state(state: str, why: str = "") -> None:
                               encoding="utf-8")
     except OSError:
         pass
+
+
+def ancient_offers(lines, W, H) -> list:
+    """The relics an Ancient offers, as options (title, text, x, y): at least two titles that the relic list
+    knows as something an Ancient offers. [] on any other screen."""
+    out = []
+    for o in read_options(lines, W, H, NEOW_REGION):
+        known = cx.relic(o.title) if cx.available() else None
+        if known and known.get("offered_by"):
+            o.title, o.text = known["name"], " ".join((known.get("text") or o.text).split())
+            out.append(o)
+    return out if len(out) > 1 else []
 
 
 def looks_like_event(lines, W, H) -> bool:
@@ -1250,12 +1264,23 @@ class Bot:
             known = cx.relic(name)
             relics.append((known["name"] if known else name, text))
         self.move(*REST)
-        st = self.state
         self.say("treasure: " + ", ".join(n for n, _ in relics))
-        pick, reason, source = 0, "the only relic", "rules"
+        pick = self.pick_relic(relics, "chest", kind="treasure", step="relic")
+        self.guard()
+        inputs.click(self.win, *spots[pick])
+        self.remember_pointer()
+        self.move(*REST)
+        self.last_room = ""
+        pause(1.2)
+        return True
+
+    def pick_relic(self, relics: list[tuple[str, str]], place: str, **log) -> int:
+        """Which of the relics (name, text) to take; a relic can decide the build."""
+        st = self.state
+        pick, reason, source = 0, "the only relic" if len(relics) == 1 else "the first relic", "rules"
         if self.use_llm:
             ch = decide_relic(relics, st.deck, st.floor, st.build, st.build_floor, st.hp or 1, st.max_hp or 1,
-                              self.relics)
+                              self.relics, place)
             pick, reason, source = ch.pick, ch.reason, ch.source
             if ch.build != st.build:
                 if ch.build != "flexible" and not st.build_floor:
@@ -1264,15 +1289,27 @@ class Bot:
                 st.build = ch.build
                 st.save()
         self.say(f"  {source}: take {relics[pick][0]} ({reason}) [{llm.last['seconds']:.1f}s]")
-        self.log(kind="treasure", step="relic", relics=[n for n, _ in relics], pick=relics[pick][0], reason=reason,
-                 source=source, build=st.build)
+        self.log(**log, relics=[n for n, _ in relics], pick=relics[pick][0], reason=reason, source=source,
+                 build=st.build)
+        return pick
+
+    def ancient_step(self, offers) -> None:
+        """An Ancient (the start of acts 2 and 3) offers relics, laid out like Neow's options: the LLM picks one."""
+        self.say("ancient: " + ", ".join(o.title for o in offers))
+        # Several cards to choose on one grid: the bot can only choose one, so such a relic is a last resort.
+        easy = [o for o in offers if not MANY_CARDS.search(o.text)] or offers
+        for o in offers:
+            if o not in easy:
+                self.say(f"  {o.title}: left out, the bot cannot choose several cards at once yet")
+        pick = self.pick_relic([(o.title, o.text) for o in easy], "gift from an Ancient", kind="ancient")
+        if not self.play:
+            return
+        self.count_grid_try("ancient")
         self.guard()
-        inputs.click(self.win, *spots[pick])
+        inputs.click(self.win, easy[pick].x, easy[pick].y)
         self.remember_pointer()
         self.move(*REST)
-        self.last_room = ""
-        pause(1.2)
-        return True
+        pause(1.5)
 
     def deck_strong(self) -> bool:
         p = deck_power(self.state.deck, self.state.floor)
@@ -2128,6 +2165,15 @@ class Bot:
                 step = self.campfire_step(lines, W, H) if kind == "campfire" else self.upgrade_step(img, lines, W, H)
                 if step:
                     self.idle_since = time.time()
+            pause(0.5)
+            return False
+        offers = ancient_offers(lines, W, H) if kind == "unknown" else []
+        if offers:
+            sig = "ancient|" + str(self.state.floor)
+            if self.play or sig != self.last_summary:
+                self.last_summary = sig
+                self.ancient_step(offers)
+                self.idle_since = time.time()
             pause(0.5)
             return False
         if kind == "neow":
