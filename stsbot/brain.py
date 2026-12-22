@@ -149,6 +149,10 @@ def _enemy_lines(c: Combat, names: list[str]) -> list[str]:
             out.append(f"   SLIPPERY {slip}: its next {slip} hits deal only 1 damage each. Use cheap or multi-hit "
                        "attacks first (Whirlwind, Twin Strike, Thunderclap, Pommel Strike) to use the stacks up; save "
                        "big single hits (Bash, Heavy Blade) for after. Block is still worth playing.")
+        cap = e.statuses.get("Hard to Kill", 0)
+        if cap:
+            out.append(f"   HARD TO KILL {cap}: no single hit takes more than {cap} HP. Big hits (Bash, Ultimate Strike) "
+                       "are wasted on it; use several small or multi-hit attacks.")
         known = cx.monster_line(name) if name != "enemy" else ""
         if known:
             out.append(f"   known: {known}")

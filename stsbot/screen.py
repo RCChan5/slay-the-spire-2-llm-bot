@@ -204,8 +204,11 @@ def read_combat(lines: list[Line], W: int, H: int) -> Combat | None:
         if not DIGITS.match(t) or not enemies:
             continue
         e = min(enemies, key=lambda e: abs(e.x - fx))
+        right = min((o for o in enemies if o.x > fx), key=lambda o: o.x, default=None)
         if abs(fy - e.y) < 0.02 and e.x - 0.12 < fx < e.x - 0.035:
             e.block = int(t)
+        elif right is not None and right is not e and abs(fy - right.y) < 0.02 and right.x - 0.2 < fx < right.x - 0.12:
+            right.block = int(t)  # a very wide bar (Slumbering Beetle): its shield is nearer to the neighbour
         elif (0.712 < fy < 0.765 and abs(fx - e.x) < 0.1) or (0.025 < fy - e.y < 0.05 and abs(fx - e.x) < 0.18):
             # under its bar: some bars sit higher than usual, and long ones have icons far from their middle
             e.status_slots.append((fx, fy, int(t)))
@@ -238,6 +241,22 @@ def read_combat(lines: list[Line], W: int, H: int) -> Combat | None:
         if c.cost is None:
             c.cost = next((o.cost for o in hand if o.name == c.name and o.cost is not None), None)
     return Combat(hp, max_hp, block, energy, max_energy, turn, hand, enemies, player_x, status_slots=player_slots)
+
+
+def settle_slots(enemies: list[Enemy]) -> None:
+    """Status icons start at the left end of their owner's bar. A very wide bar (Slumbering Beetle) has them nearer
+    to its left neighbour: a row of icons that starts right of an enemy's middle belongs to the next enemy."""
+    row = sorted((e for e in enemies if e.hp > 0), key=lambda e: e.x)
+    for e, after in zip(row, row[1:]):
+        slots, last, moving = sorted(e.status_slots), None, False
+        for s in slots:
+            if last is None or s[0] - last > 0.05:  # a new row of icons
+                moving = s[0] > e.x + 0.03
+            last = s[0]
+            if moving:
+                e.status_slots.remove(s)
+                if all(abs(s[0] - o[0]) > 0.01 for o in after.status_slots):
+                    after.status_slots.append(s)
 
 
 def assign_intents(enemies: list[Enemy], digits: list[tuple[str, float, float]]):

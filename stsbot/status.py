@@ -19,7 +19,7 @@ ICONS = ROOT / "data" / "status_icons"
 KNOWN = ["Vulnerable", "Weak", "Strength", "Dexterity", "Frail", "Artifact", "Ritual", "Thorns", "Metallicize",
          "Plated Armor", "Poison", "Regen", "Intangible", "Barricade", "Shrink", "Shrunk", "Enrage", "Curl Up",
          "Angry", "Sharp Hide", "Spore Cloud", "Slow", "Constrict", "Entangled", "No Draw", "Hex", "Rage",
-         "Slippery",
+         "Slippery", "Hard to Kill",
          # Powers of the player's cards. Their texts name other statuses ("gain 1 Strength").
          "Rupture", "Demon Form", "Feel No Pain", "Dark Embrace", "Corruption", "Juggernaut", "Flame Barrier",
          "Crimson Mantle", "Aggression", "Hellraiser", "Juggling", "Inferno", "Pyre", "Stampede", "Unmovable",
@@ -48,7 +48,9 @@ def name_from_tooltip(text: str, more: list[str] = ()) -> str | None:
     found = []
     for k in {*KNOWN, *more}:
         for m in re.finditer(rf"\b{re.escape(k)}\b", text, re.I):
-            if not re.search(r"(\d|\b(gains?|loses?|apply|applies|your|additional|more|of|all))\s*$", text[:m.start()], re.I):
+            # A bare number before it is fine: an intent beside the tooltip reads as "1x3 Hard to Kill Reduce ...".
+            if not re.search(r"\b(gains?|loses?|apply|applies|and|your|additional|more|of|all)\s*(\d+\s*)?$",
+                             text[:m.start()], re.I):
                 found.append((m.start(), -len(k), k))
                 break
     return min(found)[2] if found else None
