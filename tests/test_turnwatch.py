@@ -1,0 +1,169 @@
+"""The turn number, Tender and the relics that double block (run: python -m tests.test_turnwatch)."""
+
+import random
+
+from stsbot import context as cx, lookahead as la
+from stsbot.brain import fight_prompt
+from stsbot.cards import effects_for
+from stsbot.planner import plan_turn
+from stsbot.screen import Card, Combat, Enemy
+from stsbot.status import name_from_tooltip
+from stsbot.turnwatch import TurnWatch
+
+passed = failed = 0
+LEGION = ["Pael's Legion"]
+
+
+def check(what, got, want):
+    global passed, failed
+    if got == want:
+        passed += 1
+    else:
+        failed += 1
+        print(f"FAIL {what}: got {got!r}, want {want!r}")
+
+
+def card(name, cost, text, kind):
+    return Card(name, cost, 0.4, 0.82, effects_for(name, text, kind))
+
+
+def fight(turn=2, cards=(), foe=60, damage=0, hits=1, energy=3, **more):
+    return Combat(60, 80, 0, energy, 3, turn, list(cards), [Enemy(foe, 121, 0.7, 0.7, damage, hits)], **more)
+
+
+def names(c, p):
+    return [c.hand[a.card].name for a in p.actions]
+
+
+def strike(): return card("Strike", 1, "Deal 6 damage.", "Attack")
+def defend(block=5): return card("Defend", 1, f"Gain {block} Block.", "Skill")
+def shrug(block=8): return card("Shrug It Off", 1, f"Gain {block} Block. Draw 1 card.", "Skill")
+def inflame(): return card("Inflame", 1, "Gain 2 Strength.", "Power")
+def ricochet(): return card("Ricochet+", 2, "Deal 4 damage to a random enemy 5 times.", "Attack")
+
+
+# ---------- the turn number
+def turns(reads):
+    """The turns the bot counts when it ends each turn and the screen shows these numbers."""
+    w, out = TurnWatch(), []
+    for i, n in enumerate(reads):
+        c = fight(n, [strike()] * (1 + i % 2))
+        w.see(c)
+        out.append(c.turn)
+        c.energy = 0
+        w.end_turn(c)
+    return out
+
+
+check("numbers read right", turns([1, 2, 3, 4]), [1, 2, 3, 4])
+check("run 5: read as 1, 2, 5, 9, 4", turns([1, 2, 5, 9, 4]), [1, 2, 3, 4, 5])
+check("the same number twice", turns([1, 2, 2, 4]), [1, 2, 3, 4])
+check("a first number read wrong is put right later", turns([7, 2, 3, 4])[-1], 4)
+w, c = TurnWatch(), fight(2, [strike()])
+w.see(c)
+check("the same turn", (w.see(fight(9, [strike()])), w.turn), (9, 2))
+w.end_turn(c)
+check("End Turn was clicked and nothing happened yet", (w.see(fight(2, [strike()])), w.turn), (None, 2))
+
+# ---------- Tender
+check("Tender's tooltip is not Dexterity",
+      name_from_tooltip("Tender Whenever you play a card, lose 1 Strength and 1 Dexterity this turn."), "Tender")
+hand = [inflame(), ricochet(), defend(), strike()]
+c = fight(4, hand, 28, 17)
+check("without Tender Inflame and Ricochet+ kill", names(c, plan_turn(c)), ["Inflame", "Ricochet+"])
+c = fight(4, hand, 28, 17, tender=True)
+check("with Tender they do not, as in run 5", "kill 0" in plan_turn(c).why, True)
+c = fight(4, [strike(), defend()], 60, 5, energy=2, tender=True)
+check("block comes first when it is needed in full", names(c, plan_turn(c)), ["Defend", "Strike"])
+
+GOOP = {"name": "Test Killer", "moves": [{"id": "GOOP", "effects": [{"type": "apply_power", "power": "Tender",
+        "amount": 1, "target": "player"}]}, {"id": "BITE", "effects": []}],
+        "state_machine": {"initial": "GOOP", "states": {}}}
+w = TurnWatch()
+for turn, want in ((1, False), (2, True)):
+    c = fight(turn, [strike()])
+    w.see(c)
+    w.mark(c, [GOOP], [0])
+    check(f"Tender on turn {turn} is known from the monster", c.tender, want)
+    w.end_turn(fight(turn, [], energy=0))
+c = fight(3, [strike(), strike()])
+w.see(c)
+w.played(c, 0)
+c = fight(3, [strike()], energy=2)
+w.see(c)
+w.mark(c, [GOOP], [0])
+check("the cards played are counted", c.statuses["Tender"], 1)
+check("Qwen4 is told what Tender does", "TENDER: each card" in fight_prompt(c, [], ["Test Killer"], []), True)
+
+rules = {n: la.CardRule(x.effects, 1) for n, x in (("Strike", strike()), ("Defend", defend()))}
+f = la.Fight(rules, [la.Foe(None, 60, 60)], random.Random(1), 60, 80, ["Strike"] * 5)
+f.tender, f.hand = True, ["Defend", "Defend", "Strike"]
+f.play(0, None)
+f.play(0, None)
+f.play(0, 0)
+check("played on: 5 and 4 block, 4 damage", (f.block, f.foes[0].hp), (9, 56))
+f.end_turn()
+check("it is over with the turn", (f.strength, f.dexterity), (0, 0))
+
+# ---------- Pael's Legion
+w = TurnWatch()
+
+
+def with_legion(turn, *cards, bases=(5, 8), relics=LEGION):
+    c = fight(turn, cards, 60, 28)
+    w.see(c)
+    c.double_in, c.double_every = w.doubles_in(relics)
+    w.mark(c, [None], list(bases))
+    return c
+
+
+c = with_legion(1, defend(10), shrug(16))
+check("awake: the cards' own block", [x.effects.block for x in c.hand], [5, 8])
+check("only the first one counts double: 16 + 5", plan_turn(c).block_after, 21)
+check("the bigger one is played first", names(c, plan_turn(c))[0], "Shrug It Off")
+check("Qwen4 is told", "FIRST block card" in fight_prompt(c, [], ["Ogre"], []), True)
+w.played(c, 1)
+c = with_legion(1, defend())
+check("asleep: nothing is doubled or halved", (c.double_in, c.hand[0].effects.block), (3, 5))
+for turn, want in ((2, 2), (3, 1), (4, 0)):
+    w.end_turn(fight(turn - 1, [], energy=0))
+    check(f"turn {turn}", with_legion(turn, defend(10 if turn == 4 else 5)).double_in, want)
+w = TurnWatch()
+c = with_legion(3, defend())
+check("the cards show that it is asleep", (c.double_in, c.hand[0].effects.block), (1, 5))
+w = TurnWatch()
+c = with_legion(1, Card("Defend", 1, 0.4, 0.82, effects_for("Defend", "", "")))
+check("a text from the starter list is not halved", (c.double_in, c.hand[0].effects.block), (0, 5))
+w = TurnWatch()
+c = with_legion(1, defend(10), relics=["Vambrace"])
+w.played(c, 0)
+check("Vambrace works once", with_legion(1, defend(), relics=["Vambrace"]).double_in, None)
+check("no such relic", with_legion(1, defend(), relics=[]).double_in, None)
+
+f = la.Fight(rules, [la.Foe(None, 60, 60)], random.Random(1), 60, 80, ["Defend"] * 5)
+f.double_in, f.double_every, f.hand = 0, 3, ["Defend", "Defend"]
+f.play(0, None)
+f.play(0, None)
+check("played on: 10 + 5", (f.block, f.double_in), (15, 3))
+for _ in range(3):
+    f.end_turn()
+check("awake again three turns later", f.double_in, 0)
+
+# ---------- relics and their fakes
+real_data = cx._data
+TABLE = {"anchor": {"name": "Anchor", "text": "Start each combat with 10 Block."},
+         "anchor?": {"name": "Anchor???", "text": "Start each combat with 4 Block."},
+         "vajra": {"name": "Vajra", "text": "Start each combat with 1 Strength."},
+         "merchantsrug?": {"name": "The Merchant's Rug???", "text": "Poor imitation. Does nothing."}}
+cx._data = lambda: ({}, {}, {}, TABLE, "")
+check("the real one, by name", cx.relic("Anchor")["name"], "Anchor")
+check("the fake one, by name", cx.relic("Anchor???")["name"], "Anchor???")
+check("run 5: the real one's description", cx.relic_in("Anchor Start each combat with 10 Block.")["name"], "Anchor")
+check("the ??? was not read", cx.relic_in("Anchor Start each combat with 4 Block.")["name"], "Anchor???")
+check("no twin", cx.relic_in("Vajra Start each combat with 1 Strength.")["name"], "Vajra")
+check("not in the list", cx.relic_in("Odd Thing Does something new."), None)
+check("its line for the LLM", cx.relic_line("Anchor"), "Anchor: Start each combat with 10 Block.")
+cx._data = real_data
+
+print(f"{passed} passed, {failed} failed")
+raise SystemExit(1 if failed else 0)

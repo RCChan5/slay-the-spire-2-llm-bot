@@ -283,6 +283,13 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
              f"Incoming damage this enemy turn: {incoming} (read from the intents on screen)"
              + (". Nothing is attacking: spend the turn on damage, Powers and setup, not block." if incoming == 0 else "."),
              "", "Hand:"]
+    if c.double_in == 0:
+        lines.insert(2, "The FIRST block card you play now gives DOUBLE its block (a relic), the others do not: play the one "
+                        "with the most block first.")
+    if c.tender:
+        lines.insert(2, "TENDER: each card you play lowers your Strength and Dexterity by 1 until the end of the turn. The first "
+                        "card counts in full, the second gives 1 less damage per hit and 1 less block, the third 2 less. Play "
+                        "the block or the multi-hit attack that matters most FIRST, and leave out cheap cards that add little.")
     for card in c.hand:
         line = cx.card_line(card.name)
         if cx.card(card.name) is None and card.effects is not None and card.effects.text:
