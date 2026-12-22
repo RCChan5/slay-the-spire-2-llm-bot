@@ -12,6 +12,7 @@ import urllib.request
 from pathlib import Path
 
 OLLAMA = "http://127.0.0.1:11434/api/chat"
+OLLAMA_SHOW = "http://127.0.0.1:11434/api/show"
 MODEL = "qwen3-vl:8b-instruct"
 NO_THINK = {"qwen3.6:35b-a3b-q4_K_M", "qwen3:14b"}  # thinking models: answer directly (thinking takes far too long)  # the user's choice: a fast 8B model that fits on the GPU
 TIMEOUT = 20.0  # seconds; the user allows about 10 per decision, this is the hard stop
@@ -97,6 +98,20 @@ def ask(system: str, user: str, model: str | None = None, kind: str = "", option
         _write_live(entry)
         _add_history(entry)
     return None
+
+
+def capabilities(model: str) -> set[str] | None:
+    """What Ollama says the model can do ("completion", "vision", ...); None if it is not installed.
+    Raises OSError if Ollama does not answer."""
+    req = urllib.request.Request(OLLAMA_SHOW, data=json.dumps({"model": model}).encode(),
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return set(json.loads(r.read().decode()).get("capabilities") or [])
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None
+        raise
 
 
 MODELS = {  # the dashboard's choices (benchmarked 2026-11-13 on the bot's own decisions, tools/llmbench.py)

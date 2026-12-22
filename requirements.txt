@@ -5,4 +5,5 @@ paddleocr==3.7.*
 fastapi
 uvicorn
 pydantic
+psutil
 # paddlepaddle-gpu 3.4 for CUDA 12.9: install from PaddlePaddle's own index (see paddlepaddle.org.cn)

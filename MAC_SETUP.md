@@ -71,8 +71,9 @@ Things to watch for:
   taller, so run the game in a 16:9 window or on a 16:9 monitor, and leave the title bar out of the picture.
 - **OCR speed.** Reading a full screen took about 0.6 s on the RTX 5080. Measure it early: it decides how fast each
   turn is.
-- **Unstick.** The unstick step sends a screenshot to whichever model is selected. `qwen3:14b` cannot read pictures,
-  so point that step at `qwen3-vl:8b-instruct`.
+- **Unstick.** The unstick step sends a screenshot to the selected model if Ollama says it can read pictures.
+  `qwen3:14b` cannot, so with it selected that step uses `qwen3-vl:8b-instruct`: keep both pulled. If it is missing,
+  the bot's log says to run `ollama pull qwen3-vl:8b-instruct`.
 
 A good order: window and picture first (`python -m tools.snap`), then `python -m tests.test_screen`, then the mouse,
 then `python -m stsbot` (it only prints what it would play), and `--play` last.
