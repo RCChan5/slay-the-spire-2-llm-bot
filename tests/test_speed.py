@@ -319,6 +319,10 @@ for act, act_floor, floor in ((1, 0, 1), (1, 0, 16), (2, 18, 18), (2, 18, 20), (
 check("rooms left before the boss", left, [15, 0, 14, 12, 0])
 
 from stsbot.status import name_from_tooltip
+real_monster, botmod.cx.monster = botmod.cx.monster, lambda n: n in ("Bowlbug (Rock)", "Terror Eel") or None
+check("the monster's name among other words", [botmod.known_ending(t.split()) for t in (
+    "ttacks any Bowlbug (Rock)", "Bowlbug (Rock) ecomes", "Some New Thing", "")], ["Bowlbug (Rock)", "Bowlbug (Rock)", "New Thing", ""])
+botmod.cx.monster = real_monster
 check("Vigor is a status", name_from_tooltip("22 Vigor Terror Eel's next Attack deals 6 additional damage."), "Vigor")
 check("status tooltips: the title, not a status in the text", [name_from_tooltip(t, ["Reattach"]) for t in (
     "Rupture Whenever you lose HP on your turn, gain 1 Strength.", "Strength Increases attack damage by 3.",

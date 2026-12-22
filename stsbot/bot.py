@@ -111,6 +111,15 @@ def set_state(state: str, why: str = "") -> None:
         pass
 
 
+def known_ending(words: list[str]) -> str:
+    """The monster's name among the words read under its bar: the shortest ending that the monster list knows, or the
+    longest known piece when other words follow it ("Bowlbug (Rock) ecomes"), else the last two words."""
+    n = len(words)
+    pieces = [words[k:] for k in range(n - 1, -1, -1)] + [words[a:a + size] for size in range(n - 1, 0, -1)
+                                                         for a in range(n - size, -1, -1)]
+    return next((p for p in (" ".join(w) for w in pieces) if cx.monster(p)), " ".join(words[-2:]))
+
+
 def ancient_offers(lines, W, H) -> list:
     """The relics an Ancient offers, as options (title, text, x, y): at least two titles that the relic list
     knows as something an Ancient offers. [] on any other screen."""
@@ -1148,14 +1157,8 @@ class Bot:
                 words = " ".join(l.text for l in sorted(lines, key=lambda l: (l.center[1], l.box[0]))
                                  if re.search(r"[A-Za-z]{3}", l.text)).split()
                 # Tooltip words can come first ("ttacks any Bowlbug (Rock)"): the name is the shortest
-                # ending of the text that the monster list knows, else the last two words.
-                name = ""
-                for k in range(len(words) - 1, -1, -1):
-                    if cx.monster(" ".join(words[k:])):
-                        name = " ".join(words[k:])
-                        break
-                if not name:
-                    name = " ".join(words[-2:])
+                # ending of the text that the monster list knows (see known_ending).
+                name = known_ending(words)
                 self.name_cache[key] = name if cx.monster(name) else name  # kept even if unknown: still useful
                 if name:
                     self.say(f"  enemy: {name}" + ("" if cx.monster(name) else " (not in the monster list)"))
