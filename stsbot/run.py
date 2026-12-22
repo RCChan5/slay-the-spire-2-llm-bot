@@ -73,6 +73,7 @@ class Run:
     route_map: list = field(default_factory=list)  # every room of the last whole-map read: [kind, x, y]
     act_fights: int = 0  # normal fights and elites entered this act before the current plan
     act_elites: int = 0
+    just_started: bool = False  # the bot started this run and has not seen its floor yet (not saved)
 
     def save(self):
         RUN_FILE.parent.mkdir(exist_ok=True)
@@ -119,6 +120,8 @@ class Run:
             self.save()
         if bar.floor is not None and self.floor and bar.floor > self.floor + 3:
             bar.floor = None  # a jump of several floors at once is a misread (5 read as 57 once)
+        if bar.floor is not None and self.just_started and bar.floor > 3:
+            bar.floor = None  # a run cannot start there (floor 1 was read as 10 with the map icon beside it)
         if bar.floor is not None:
             # A new run starts at floor 1 or 2 with a starter-sized deck; anything else is a misread
             # (an upgrade screen once read the floor as 0 on floor 26).
@@ -127,6 +130,7 @@ class Run:
             if bar.floor < self.floor and not new_run:
                 bar.floor = None  # floors only go up within a run: a drop that is not a new run is a misread
         if bar.floor is not None:
+            self.just_started = False
             if bar.floor < self.floor:
                 self.deck = Deck.starter(self.character, self.ascension)
                 self.drawn_images, self.drawn_floors = [], []
@@ -145,6 +149,7 @@ class Run:
         """A new run was started: starter deck, floor 0, nothing drawn yet."""
         self.deck = Deck.starter(self.character, self.ascension)
         self.floor = 0
+        self.just_started = True
         self.drawn_images, self.drawn_floors = [], []
         self.build, self.build_floor = "flexible", None
         self.reviewed = False

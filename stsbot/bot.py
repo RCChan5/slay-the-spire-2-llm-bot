@@ -1313,6 +1313,8 @@ class Bot:
                 return True
             asc = next((l.text for l in lines if 0.33 < l.center[0] / W < 0.4 and 0.7 < l.center[1] / H < 0.8
                         and DIGITS.match(l.text.strip())), "?")
+            if asc == "?" and any("no ascension" in l.text.lower() for l in lines):
+                asc = "0"
             self.say(f"character: the Ironclad, ascension {asc} as selected in the game; embarking")
             self.guard()
             inputs.click(self.win, *CHAR_CONFIRM)
