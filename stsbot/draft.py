@@ -64,12 +64,27 @@ def load_ratings() -> dict[str, float]:
         return {}
 
 
+def deck_needs(deck: Deck) -> set[str]:
+    """The gaps this deck still has: "aoe", "block", "draw"."""
+    needs = set()
+    if not deck.count(lambda d: parse(d.text, d.kind).all_enemies):
+        needs.add("aoe")
+    if deck.count(lambda d: d.name.rstrip("+") not in BASICS and parse(d.text, d.kind).block) < 3:
+        needs.add("block")
+    if deck.count(lambda d: parse(d.text, d.kind).draw) < 2:
+        needs.add("draw")
+    return needs
+
+
 def value(name: str, cost: int | None, kind: str, text: str, deck: Deck, floor: int = 1,
-          ratings: dict[str, float] | None = None, in_deck: bool = False) -> tuple[float, list[str]]:
+          ratings: dict[str, float] | None = None, in_deck: bool = False,
+          committed: str | None = None) -> tuple[float, list[str]]:
     """How much this card is worth in this deck, with the reasons.
 
     in_deck: valuing a card already in the deck (for the deck's average), so no bonus for what the deck
     lacks and no penalty for copies.
+    committed: the build (a key of builds.BUILDS) the run has committed to, when that is already decided;
+    otherwise the deck's own pieces decide.
     """
     ratings = ratings if ratings is not None else load_ratings()
     if name in ratings:
@@ -122,14 +137,9 @@ def value(name: str, cost: int | None, kind: str, text: str, deck: Deck, floor: 
 
     # The build the deck is going for.
     state = deck_builds(deck.cards)
-    needs = set()
-    if not deck.count(lambda d: parse(d.text, d.kind).all_enemies):
-        needs.add("aoe")
-    if deck.count(lambda d: d.name.rstrip("+") not in BASICS and parse(d.text, d.kind).block) < 3:
-        needs.add("block")
-    if deck.count(lambda d: parse(d.text, d.kind).draw) < 2:
-        needs.add("draw")
-    bonus, bwhy = build_bonus(name, text, state, needs)
+    if committed:
+        state.committed = committed
+    bonus, bwhy = build_bonus(name, text, state, deck_needs(deck))
     v += bonus
     why += bwhy
 
@@ -163,10 +173,11 @@ class Choice:
     why: str
 
 
-def choose(offers, deck: Deck, floor: int = 1, can_skip: bool = True) -> Choice:
-    """offers: objects with name, cost, kind, text. can_skip=False when the screen has no Skip."""
+def choose(offers, deck: Deck, floor: int = 1, can_skip: bool = True, committed: str | None = None) -> Choice:
+    """offers: objects with name, cost, kind, text. can_skip=False when the screen has no Skip.
+    committed: see value()."""
     ratings = load_ratings()
-    vals = [value(o.name, o.cost, o.kind, o.text, deck, floor, ratings) for o in offers]
+    vals = [value(o.name, o.cost, o.kind, o.text, deck, floor, ratings, committed=committed) for o in offers]
     avg = deck_average(deck, floor, ratings)
     margin = 0.5 + 0.1 * max(0, len(deck.cards) - 10)
     bar = round(avg + margin, 2)

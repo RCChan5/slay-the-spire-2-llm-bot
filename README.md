@@ -279,6 +279,17 @@ The bot writes `what_i_learned.md` and `learned_rules.md` there itself after eac
     The selected model does this itself if Ollama lists it as able to read pictures; otherwise (`qwen3:14b`)
     `qwen3-vl:8b-instruct` does, so keep that one pulled too. If it is missing, the log says how to get it.
 
+30. **Shop decisions** (`stsbot/shop.py`, `brain.decide_shop`): **not connected to the game yet**: the bot still
+    walks in and out of shops, because reading the shop screen has to be built from screenshots
+    (`--capture-shop` saves them to `shots/shop/`). Given what is for sale with its prices, the gold, deck,
+    build, relics, potions and HP, it returns what to buy, best first, never more than the gold covers. The
+    local LLM chooses; an answer that costs too much or names something not for sale is asked again. The
+    rules are the fallback: cards by their draft value above the skip bar (once a build is committed, only
+    cards of that build or that fill a gap), one removal in the order of point 17 (a Strike build keeps its
+    Strikes), relics (the one
+    `decide_relic` prefers first), and potions while one slot stays free. Every 100 gold must bring at least
+    one point of value, else it is kept. Cards with Eternal (such as Ascender's Bane) are never the removal.
+
 ## Run
 
 Easiest: double-click `Start StsBot.cmd`. It stops any copy already running, starts the dashboard (if it is
@@ -306,6 +317,7 @@ Every decision is logged to `logs/YYYYMMDD.jsonl` (state, plan, score, card text
 .venv\Scripts\python -m tests.test_draft     # card reward choices, no game needed
 .venv\Scripts\python -m tests.test_route     # route choices (made-up maps + saved map shots)
 .venv\Scripts\python -m tests.test_potions   # potion rules
+.venv\Scripts\python -m tests.test_shop      # what to buy, on made-up shops
 .venv\Scripts\python -m tests.test_builds    # build-aware card picks
 .venv\Scripts\python -m tests.test_deckview  # deck view page merging
 .venv\Scripts\python -m tests.test_mapdraw   # map drawing helpers
