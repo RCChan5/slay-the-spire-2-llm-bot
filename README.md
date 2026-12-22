@@ -25,6 +25,8 @@ Highlights:
 
 ## Setup
 
+**On a Mac, follow [MAC_SETUP.md](MAC_SETUP.md)** (new, not yet tried in a real game). On Windows:
+
 Windows, Python 3.12, an NVIDIA GPU (PaddleOCR GPU), and [Ollama](https://ollama.com) with
 `qwen3-vl:8b-instruct` (any fast JSON-capable model works; set `MODEL` in `stsbot/llm.py`). The game runs in
 a 16:9 window (measured at 2560x1440).
@@ -57,7 +59,8 @@ The bot writes `what_i_learned.md` and `learned_rules.md` there itself after eac
 
 ## How it works
 
-1. **Window** (`stsbot/window.py`): finds `SlayTheSpire2.exe`'s window and grabs its client area.
+1. **Window** (`stsbot/window.py`): finds the game's window and grabs its client area (`window_win.py`,
+   `window_mac.py`).
 2. **OCR** (`stsbot/ocr.py`): PaddleOCR PP-OCRv5 on the GPU, about 0.6 s for a full 1440p frame.
 3. **Screen** (`stsbot/screen.py`): which screen it is (combat, map, menu, reward), and for combat: HP,
    block, energy, turn, each card's name, cost and position, each enemy's HP and intent number.
@@ -300,6 +303,7 @@ Every decision is logged to `logs/YYYYMMDD.jsonl` (state, plan, score, card text
 ## Tests
 
 ```
+.venv\Scripts\python -m tests.test_platform  # Windows/Mac parts, window and mouse arithmetic
 .venv\Scripts\python -m tests.test_planner   # made-up states, no game needed
 .venv\Scripts\python -m tests.test_draft     # card reward choices, no game needed
 .venv\Scripts\python -m tests.test_route     # route choices (made-up maps + saved map shots)
