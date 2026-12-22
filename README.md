@@ -231,6 +231,10 @@ The bot writes `what_i_learned.md` and the `learned_rules/` folder there itself 
       the last picks, relics and purchases. At most about 700 characters a question; saved in `data/run.json`, so
       a restart keeps them, and cleared by a new run. The end of each fight prints a `notes:` line, and the log's
       `prompt_tokens` says how long each fight question was.
+    - **Longer thinking** (off): elite and boss fights, card picks and routes can think for up to 45 s on Qwen4's "high"
+      level, with one light try after that. Tried on 2026-12-22: on 48 scored questions its answers were no better than
+      light thinking's and took about twice as long. `CAREFUL_FOR` in `stsbot/llm.py` turns it on; `python -m
+      tools.thinkbench` and `python -m tools.thinkeval` compare the two (only while the bot is stopped).
     - `--no-llm` (or the dashboard switch) uses the built-in rules instead. The built-in card values now
       use the tier list in `context/` too.
 21. **Speed** (measured in a 4-player fight: about 13 s per card, the LLM about 1 s of it). The bot now

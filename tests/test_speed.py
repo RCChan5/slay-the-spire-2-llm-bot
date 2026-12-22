@@ -232,7 +232,7 @@ check("the last campfire: on to the boss", map_choice([fire, Room("rest", 0.4, 0
 check("the boss click did nothing: back to the campfire", map_choice([fire], tries=1), ["back"])
 check("rooms above that cannot be entered: back to the campfire", map_choice([fire, Room("elite", 0.5, 0.4, 0.9)]), ["back"])
 
-def asks_llm(kind, secs, in_fight=False):
+def asks_llm(kind, secs, in_fight=False, thought=0.0):
     """Has the LLM been asked what to press after this many seconds on one screen?"""
     b, asked = Bot.__new__(Bot), []
     b.play, b.use_ding, b.dinged, b.unstick_tries, b.unstick_tried = True, False, False, 0, []
@@ -240,6 +240,7 @@ def asks_llm(kind, secs, in_fight=False):
     b.say, b.log = lambda m: None, lambda **k: None
     b.try_unstick = lambda why: asked.append(why) or True
     b.same_sig, b.same_since = (kind, ()), time.time() - secs
+    b.busy_seen = botmod.llm.busy - thought
     b.watch_progress([], 1050, kind)
     return bool(asked)
 
@@ -247,6 +248,8 @@ def asks_llm(kind, secs, in_fight=False):
 check("an unknown screen goes to the LLM soon, others later", [asks_llm(*a) for a in (
     ("unknown", 13), ("unknown", 5), ("event", 13), ("event", 91), ("unknown", 13, True), ("unknown", 37, True))],
       [True, False, False, True, False, True])
+check("the LLM's thinking time does not count as stuck", [asks_llm("combat", 130, True, 60), asks_llm("combat", 160, True, 60)],
+      [False, True])
 
 # "Choose 2 cards to Remove." (the Amalgamator event), as read on the Mac.
 def card_at(x, name):
