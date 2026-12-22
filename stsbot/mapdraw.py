@@ -15,11 +15,12 @@ from __future__ import annotations
 
 import argparse
 import random
-import time
 from pathlib import Path
 
 import cv2
 import numpy as np
+
+from .pause import pause
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
@@ -296,8 +297,8 @@ def draw_on_map(win, inputs_mod, path: Path, guard=None, detail: bool = False, b
         inputs_mod.polyline(win, [tuple(p) for p in st], step_time=STEP_TIME, right=True)  # draws on right-drag
         if after_stroke:
             after_stroke()  # tell the caller where the pointer is now, so its own strokes are not taken for a hand
-        time.sleep(STROKE_PAUSE)
-    time.sleep(0.3)
+        pause(STROKE_PAUSE)
+    pause(0.3)
     return len(strokes)
 
 

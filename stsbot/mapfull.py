@@ -17,12 +17,12 @@ when the next room is off screen.
 
 from __future__ import annotations
 
-import time
 from dataclasses import dataclass, field
 
 import cv2
 import numpy as np
 
+from .pause import pause
 from .mapread import Room, find_rooms, path_dots, ring
 
 NOTCHES = 3  # wheel notches per step
@@ -72,11 +72,11 @@ def capture(win, inputs, grab, settle: float = 0.6, moved=None) -> tuple[list[np
     inputs.move(win, *MAP_CENTER)
     if moved:
         moved()
-    time.sleep(0.15)
+    pause(0.15)
     frames, offsets = [grab(win)], [0.0]
     for _ in range(MAX_STEPS):
         inputs.wheel(win, NOTCHES)
-        time.sleep(settle)
+        pause(settle)
         img = grab(win)
         # The top of the map: the picture did not change at all. (Phase correlation alone once read a
         # real step as no movement on a mid-act map and stopped 5 rows short.)
@@ -141,9 +141,9 @@ def scroll_by(win, inputs, steps: int, settle: float = 0.5, moved=None):
     inputs.move(win, *MAP_CENTER)
     if moved:
         moved()
-    time.sleep(0.1)
+    pause(0.1)
     inputs.wheel(win, NOTCHES * steps)
-    time.sleep(settle)
+    pause(settle)
 
 
 def view_offset(img: np.ndarray, known: list[tuple[str, float, float]]) -> float | None:
@@ -170,7 +170,7 @@ def draw_route(win, inputs, fm: FullMap, route: list[int], start: tuple[float, f
         inputs.click(win, *CLEAR_BUTTON)  # old route lines (and pictures) go
         if after_stroke:
             after_stroke()
-        time.sleep(0.4)
+        pause(0.4)
     pts = ([start] if start else []) + [(fm.rooms[i].x, fm.rooms[i].y) for i in route]
     known = [(r.kind, r.x, r.y) for r in fm.rooms]
     off = (view_offset(grab(win), known) if grab else None)

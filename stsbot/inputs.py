@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import random
 import sys
-import time
 
+from .pause import pause
 from .window import GameWindow, is_foreground
 
 if sys.platform == "win32":
@@ -46,15 +46,15 @@ def move(win: GameWindow, fx: float, fy: float, steps: int = 8, duration: float 
     for i in range(1, steps + 1):
         t = i / steps
         move_px(round(x0 + (tx - x0) * t), round(y0 + (ty - y0) * t))
-        time.sleep(duration / steps)
+        pause(duration / steps)
 
 
 def click(win: GameWindow, fx: float, fy: float, right: bool = False) -> None:
     move(win, fx, fy)
-    time.sleep(0.05 + random.random() * 0.03)
+    pause(0.05 + random.random() * 0.03)
     _check(win)
     _system.button(True, right)
-    time.sleep(0.04)
+    pause(0.04)
     _system.button(False, right)
 
 
@@ -62,9 +62,9 @@ def drag(win: GameWindow, f0: tuple[float, float], f1: tuple[float, float]) -> N
     move(win, *f0)
     _check(win)
     _system.button(True)
-    time.sleep(0.08)
+    pause(0.08)
     move(win, *f1, steps=16, duration=0.25)
-    time.sleep(0.08)
+    pause(0.08)
     _system.button(False)
 
 
@@ -74,13 +74,13 @@ def polyline(win: GameWindow, points: list[tuple[float, float]], step_time: floa
         return
     _check(win)
     move_px(*win.to_screen(points[0][0] * win.width, points[0][1] * win.height))
-    time.sleep(0.02)
+    pause(0.02)
     _system.button(True, right)
     for fx, fy in points[1:]:
         move_px(*win.to_screen(fx * win.width, fy * win.height))
-        time.sleep(step_time)
+        pause(step_time)
     _system.button(False, right)
-    time.sleep(0.02)
+    pause(0.02)
 
 
 def wheel(win: GameWindow, notches: int) -> None:
@@ -88,11 +88,11 @@ def wheel(win: GameWindow, notches: int) -> None:
     _check(win)
     for _ in range(abs(notches)):
         _system.notch(notches > 0)
-        time.sleep(0.05)
+        pause(0.05)
 
 
 def key(win: GameWindow, name: str) -> None:
     _check(win)
     _system.key_event(name, True)
-    time.sleep(0.04)
+    pause(0.04)
     _system.key_event(name, False)

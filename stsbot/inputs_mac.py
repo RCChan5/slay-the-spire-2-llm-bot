@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import time
 
+from .pause import pause
 from .window_mac import frameworks
 
 # Key positions (kVK_* in Carbon's Events.h): the same on every keyboard layout.
@@ -44,7 +44,7 @@ def move_px(sx: int, sy: int) -> None:
         x, y = cursor_pos()
         if abs(x - sx) <= 1 and abs(y - sy) <= 1:
             break
-        time.sleep(0.001)
+        pause(0.001)
 
 
 def button(down: bool, right: bool = False) -> None:

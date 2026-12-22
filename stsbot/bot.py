@@ -29,6 +29,7 @@ from .ocr import Ocr
 from .draft import choose
 from .mapdraw import IMAGES, draw_on_map, pick_picture
 from .mapread import find_rooms, boss_point, read_map
+from .pause import pause
 from .planner import describe, plan_turn
 from .potions import choose_potion, filled_slots, from_tooltip, slot_count
 from . import context as cx
@@ -225,7 +226,7 @@ class Bot:
             self.move(*REST)
         except (UserTookOver, inputs.NotInFront):
             return False
-        time.sleep(1.5)
+        pause(1.5)
         img2 = self.frame()
         lines2, W2, H2 = self.read(img2)
         after = (screen_kind(lines2, W2, H2), tuple(sorted(l.text for l in lines2 if l.center[1] / H2 > 0.07)))
@@ -275,7 +276,7 @@ class Bot:
         set_state("paused", why)
         last, still_since = self.pointer(), time.time()
         while True:
-            time.sleep(0.25)
+            pause(0.25)
             now = self.pointer()
             if abs(now[0] - last[0]) > 3 or abs(now[1] - last[1]) > 3 or not is_foreground(self.win):
                 last, still_since = now, time.time()
@@ -306,7 +307,7 @@ class Bot:
         prev = cv2.resize(self.frame(), (320, 180))
         t0 = time.time()
         while True:
-            time.sleep(0.15)
+            pause(0.15)
             cur_full = self.frame()
             cur = cv2.resize(cur_full, (320, 180))
             full = float(np.mean(cv2.absdiff(prev, cur)))
@@ -326,12 +327,12 @@ class Bot:
             c = img[int(region[2] * H):int(region[3] * H), int(region[0] * W):int(region[1] * W)]
             return cv2.resize(c, (160, 120)) if c.size else c
         t0 = time.time()
-        time.sleep(min_wait)
+        pause(min_wait)
         img = self.frame()
         first = prev = crop(img)
         changed = False
         while time.time() - t0 < timeout:
-            time.sleep(0.05)
+            pause(0.05)
             img = self.frame()
             cur = crop(img)
             if cur.size == 0:
@@ -450,7 +451,7 @@ class Bot:
                 who.statuses[name or "?"] = who.statuses.get(name or "?", 0) + n
         if hovered:
             self.move(*REST)
-            time.sleep(0.2)
+            pause(0.2)
 
     def intent_details(self, img, c: Combat) -> bool:
         """Each intent number's tooltip: attack or not, damage and hits. True if the mouse hovered."""
@@ -483,13 +484,13 @@ class Bot:
         if not any(e.hp > 0 and e.intent_pos is None for e in c.enemies):
             return
         self.intent_retry = c.turn
-        time.sleep(0.5)
+        pause(0.5)
         img = self.frame()
         self.intent_read = None
         assign_intents(c.enemies, self.crop_read(img, 0.45, 1.0, 0.12, 0.665, 2.0))
         if self.intent_details(img, c):
             self.move(*REST)
-            time.sleep(0.2)
+            pause(0.2)
 
     def deck_select_step(self, img, lines, W, H, prompt: str) -> bool:
         """'Choose a card to Enchant.' and the like: a grid of the deck. Once a card is chosen the game shows it
@@ -505,7 +506,7 @@ class Bot:
                 inputs.click(self.win, *CONFIRM)
                 self.remember_pointer()
                 self.move(*REST)
-                time.sleep(1.2)
+                pause(1.2)
             return True
         grid = read_grid(lines, W, H)
         if not grid:
@@ -524,7 +525,7 @@ class Bot:
         inputs.click(self.win, grid[pick].x, grid[pick].y)
         self.remember_pointer()
         self.move(*REST)
-        time.sleep(1.0)
+        pause(1.0)
         return True
 
     def pile_pick_step(self, img, lines, W, H, prompt: str) -> bool:
@@ -562,7 +563,7 @@ class Bot:
         inputs.click(self.win, o.x, o.y + 0.12)
         self.remember_pointer()
         self.move(*REST)
-        time.sleep(1.0)
+        pause(1.0)
         return True
 
     def fight_build_plan(self) -> str:
@@ -625,17 +626,17 @@ class Bot:
         self.guard()
         inputs.click(self.win, ch.potion.x, 0.0356)
         self.remember_pointer()
-        time.sleep(0.5)
+        pause(0.5)
         self.guard()
         inputs.click(self.win, *ch.potion.use_point)
         self.remember_pointer()
-        time.sleep(0.5)
+        pause(0.5)
         if ch.target is not None:
             self.guard()
             inputs.click(self.win, *c.enemies[ch.target].body_point)
             self.remember_pointer()
         self.move(*REST)
-        time.sleep(0.8)
+        pause(0.8)
         after = filled_slots(self.frame(), self.state.ascension)
         if ch.potion.slot in after:
             inputs.key(self.win, "esc")  # the menu or aiming is still open: back out
@@ -716,7 +717,7 @@ class Bot:
                 card.effects.unplayable = True
         if self.play and c.hand:
             self.move(*REST)
-            time.sleep(0.1)
+            pause(0.1)
         self.times["details"] = time.time() - t0
         options: list = []
         plan = plan_turn(c, options)
@@ -810,7 +811,7 @@ class Bot:
             self.turns_played += 1
             self.intent_cache.clear()
             self.intent_read = None
-            time.sleep(1.0)
+            pause(1.0)
         return True
 
     # ---------- rewards
@@ -838,7 +839,7 @@ class Bot:
             self.loot_clicks.clear()
         self.remember_pointer()
         self.move(*REST)
-        time.sleep(0.8)
+        pause(0.8)
         return True
 
     def card_choice_step(self, img, lines, W, H) -> bool:
@@ -889,7 +890,7 @@ class Bot:
             self.state.add(o.name, o.kind, o.text, o.cost)
         self.remember_pointer()
         self.move(*REST)
-        time.sleep(1.0)
+        pause(1.0)
         return True
 
     # ---------- map
@@ -927,7 +928,7 @@ class Bot:
             # Reachable rooms pulse in size; a look mid-pulse can miss one (a campfire was missed three
             # times and the boss was clicked instead). Look again a few times first.
             for _ in range(3):
-                time.sleep(0.35)
+                pause(0.35)
                 img = self.frame()
                 m2 = read_map(img)
                 if any(r.reachable for r in m2.rooms):
@@ -979,7 +980,7 @@ class Bot:
                 self.remember_pointer()
                 self.move(*REST)
                 self.map_tries += 1
-                time.sleep(1.5)
+                pause(1.5)
                 return True
         if not self.play or ch.room is None:
             return False
@@ -993,7 +994,7 @@ class Bot:
         self.remember_pointer()
         self.move(*REST)
         self.map_tries += 1
-        time.sleep(1.5)
+        pause(1.5)
         return True
 
     # ---------- the act's route (context/map_pathing_guide.md)
@@ -1043,7 +1044,7 @@ class Bot:
         t0 = time.time()
         self.say(f"map: waiting up to {TEAM_WAIT:.0f} s for a teammate's vote ({len(reach)} rooms to choose from)")
         while time.time() - t0 < TEAM_WAIT:
-            time.sleep(0.5)
+            pause(0.5)
             self.guard()
             img = self.frame()
             scores = [team_mark(base, img, r.x, r.y) for r in reach]
@@ -1060,7 +1061,7 @@ class Bot:
                 self.move(*REST)
                 self.state.route, self.state.route_pos = [], 0  # the guide plan is re-made if it is needed later
                 self.state.save()
-                time.sleep(1.5)
+                pause(1.5)
                 return True
         self.save_shot(self.frame(), "teammates_none")
         self.say("  no teammate vote seen; planning by the guide instead")
@@ -1133,7 +1134,7 @@ class Bot:
         self.remember_pointer()
         self.move(*REST)
         self.last_room = ""
-        time.sleep(1.2)
+        pause(1.2)
         return True
 
     def deck_strong(self) -> bool:
@@ -1277,7 +1278,7 @@ class Bot:
         s.route_pos += 1
         s.save()
         self.map_tries += 1
-        time.sleep(1.5)
+        pause(1.5)
         return True
 
     # ---------- menus, new runs, Neow
@@ -1290,7 +1291,7 @@ class Bot:
                     inputs.click(self.win, l.center[0] / W, l.center[1] / H)
                     self.remember_pointer()
                     self.move(*REST)
-                    time.sleep(1.2)
+                    pause(1.2)
                     return l.text.strip()
         return None
 
@@ -1318,7 +1319,7 @@ class Bot:
                 self.guard()
                 inputs.click(self.win, *IRONCLAD_PORTRAIT)
                 self.remember_pointer()
-                time.sleep(1.0)
+                pause(1.0)
                 return True
             asc = next((l.text for l in lines if 0.33 < l.center[0] / W < 0.4 and 0.7 < l.center[1] / H < 0.8
                         and DIGITS.match(l.text.strip())), "?")
@@ -1336,7 +1337,7 @@ class Bot:
             self.state.new_run()  # a new deck from the start, not only when the floor number drops
             self.say(f"  new run: tracked deck reset to the starter deck ({len(self.state.deck.cards)} cards)")
             self.log(kind="new_run", ascension=asc)
-            time.sleep(2.5)
+            pause(2.5)
             return True
         if kind == "game_over":
             text = " ".join(l.text for l in lines)
@@ -1356,7 +1357,7 @@ class Bot:
                 self.guard()
                 inputs.click(self.win, 0.5, 0.9)  # most game-over screens go on with a click
                 self.remember_pointer()
-                time.sleep(1.5)
+                pause(1.5)
             return True
         return None
 
@@ -1408,7 +1409,7 @@ class Bot:
         inputs.click(self.win, opts[i].x, opts[i].y)
         self.remember_pointer()
         self.move(*REST)
-        time.sleep(1.5)
+        pause(1.5)
         return True
 
     def event_step(self, img, lines, W, H) -> bool | None:
@@ -1424,7 +1425,7 @@ class Bot:
         if self.play and self.event_seen != (title, len(opts)):
             # The story types itself out letter by letter: read it again once it has had time to finish.
             self.event_seen = (title, len(opts))
-            time.sleep(1.5)
+            pause(1.5)
             img = self.frame()
             lines2, W, H = self.read(img)
             again = self.event_story(img, title)
@@ -1451,7 +1452,7 @@ class Bot:
         inputs.click(self.win, opts[i].x, opts[i].y)
         self.remember_pointer()
         self.move(*REST)
-        time.sleep(1.5)
+        pause(1.5)
         return True
 
     def event_story(self, img, title: str) -> str:
@@ -1475,7 +1476,7 @@ class Bot:
                 inputs.move(self.win, 0.5, 0.6)
                 inputs.wheel(self.win, -3)
                 self.remember_pointer()
-                time.sleep(0.6)
+                pause(0.6)
             img = self.frame()
             lines, W, H = self.read(img)
             cards = read_grid(lines, W, H, min_name_y)
@@ -1492,10 +1493,10 @@ class Bot:
         self.guard()
         inputs.click(self.win, *DECK_ICON)
         self.remember_pointer()
-        time.sleep(1.2)
+        pause(1.2)
         cards = merge_pages(self.read_grid_pages(min_name_y=0.21), screen_count)  # names below the sort bar
         inputs.key(self.win, "esc")
-        time.sleep(0.8)
+        pause(0.8)
         self.move(*REST)
         names = [c.name for c in cards]
         if not cards:
@@ -1528,7 +1529,7 @@ class Bot:
         inputs.click(self.win, *opts[pick])
         self.remember_pointer()
         self.move(*REST)
-        time.sleep(1.5)
+        pause(1.5)
         return True
 
     def upgrade_step(self, img, lines, W, H) -> bool:
@@ -1540,7 +1541,7 @@ class Bot:
                 inputs.move(self.win, 0.5, 0.6)
                 inputs.wheel(self.win, -5)
                 self.remember_pointer()
-                time.sleep(0.7)
+                pause(0.7)
                 img = self.frame()
                 lines, W, H = self.read(img)
             cards = read_grid(lines, W, H)
@@ -1578,11 +1579,11 @@ class Bot:
             inputs.move(self.win, 0.5, 0.6)
             inputs.wheel(self.win, 5 * (len(pages) - 1 - p_i))
             self.remember_pointer()
-            time.sleep(0.7)
+            pause(0.7)
         self.guard()
         inputs.click(self.win, card.x, card.y)
         self.remember_pointer()
-        time.sleep(1.0)
+        pause(1.0)
         self.guard()
         inputs.click(self.win, *CONFIRM)
         self.remember_pointer()
@@ -1592,7 +1593,7 @@ class Bot:
                 c.name = card.name + "+"
                 break
         self.state.save()
-        time.sleep(1.5)
+        pause(1.5)
         return True
 
     def remove_step(self) -> bool:
@@ -1616,11 +1617,11 @@ class Bot:
             inputs.move(self.win, 0.5, 0.6)
             inputs.wheel(self.win, 3 * (len(pages) - 1 - p_i))
             self.remember_pointer()
-            time.sleep(0.7)
+            pause(0.7)
         self.guard()
         inputs.click(self.win, card.x, card.y)
         self.remember_pointer()
-        time.sleep(1.0)
+        pause(1.0)
         # Keep a picture of the selection before confirming (to build a check of which card the game selected).
         (ROOT / "shots").mkdir(exist_ok=True)
         cv2.imwrite(str(ROOT / "shots" / time.strftime("remove_confirm_%H%M%S.png")), self.frame())
@@ -1633,7 +1634,7 @@ class Bot:
                 self.state.deck.cards.remove(c)
                 break
         self.state.save()
-        time.sleep(1.5)
+        pause(1.5)
         return True
 
     def hand_prompt_step(self, img, lines, W, H, prompt) -> bool:
@@ -1649,7 +1650,7 @@ class Bot:
             inputs.click(self.win, *CONFIRM)
             self.remember_pointer()
             self.move(*REST)
-            time.sleep(1.0)
+            pause(1.0)
             return True
         c = read_combat(lines, W, H)
         hand = c.hand if c else []
@@ -1680,8 +1681,8 @@ class Bot:
             self.guard()
             inputs.click(self.win, hand[i].x, hand[i].y + 0.06)
             self.remember_pointer()
-            time.sleep(0.5)
-        time.sleep(0.4)
+            pause(0.5)
+        pause(0.4)
         img2 = self.frame()
         lines2, W2, H2 = self.read(img2)
         cv2.imwrite(str(ROOT / "shots" / time.strftime("hand_prompt_chosen_%H%M%S.png")), img2)
@@ -1693,7 +1694,7 @@ class Bot:
             inputs.click(self.win, *CONFIRM)  # the check mark, as on the other choose-a-card screens
         self.remember_pointer()
         self.move(*REST)
-        time.sleep(1.0)
+        pause(1.0)
         return True
 
     # ---------- main loop
@@ -1712,7 +1713,7 @@ class Bot:
             threading.Thread(target=llm.warm_up, daemon=True).start()
         if self.play:
             bring_to_front(self.win)
-            time.sleep(0.3)
+            pause(0.3)
             self.win = find_settled() or self.win
             try:
                 self.move(*REST)
@@ -1798,7 +1799,7 @@ class Bot:
                 if kind != self.last_summary:
                     self.say(f"screen: {kind}")
                     self.last_summary = kind
-                time.sleep(0.6)
+                pause(0.6)
                 return False
             acted = self.menu_step(kind, img, lines, W, H)
             if acted is False:
@@ -1820,14 +1821,14 @@ class Bot:
             inputs.click(self.win, 0.52, 0.58)  # the closed chest in the middle of the room
             self.remember_pointer()
             self.move(*REST)
-            time.sleep(1.5)
+            pause(1.5)
             return False
         if kind == "remove_select":
             if self.play or kind != self.last_summary:
                 self.last_summary = kind
                 if self.remove_step():
                     self.idle_since = time.time()
-            time.sleep(0.5)
+            pause(0.5)
             return False
         if kind in ("campfire", "upgrade_select"):
             sig = kind + "|" + str(self.state.floor)
@@ -1836,7 +1837,7 @@ class Bot:
                 step = self.campfire_step(lines, W, H) if kind == "campfire" else self.upgrade_step(img, lines, W, H)
                 if step:
                     self.idle_since = time.time()
-            time.sleep(0.5)
+            pause(0.5)
             return False
         if kind == "neow":
             sig = "neow|" + str(self.state.floor)
@@ -1844,7 +1845,7 @@ class Bot:
                 self.last_summary = sig
                 if self.neow_step(img, W, H):
                     self.idle_since = time.time()
-            time.sleep(0.5)
+            pause(0.5)
             return False
         select = next((l.text for l in lines if l.center[1] / H > 0.9 and re.search(
             r"choose\s*(a|\d+)\s*cards?\s*to\s*(enchant|transform|duplicate|copy|imbue|enhance)", l.text, re.I)), None)
@@ -1864,7 +1865,7 @@ class Bot:
                 step = self.loot_step(lines, W, H) if kind == "loot" else self.card_choice_step(img, lines, W, H)
                 if step:
                     self.idle_since = time.time()
-            time.sleep(0.4)
+            pause(0.4)
             return False
         # Off the reward screens: the next loot screen starts with fresh click counts. (They were only
         # cleared on Proceed; after a card pick the screen can close by itself, so counts piled up over
@@ -1882,7 +1883,7 @@ class Bot:
                 if s and s != self.last_summary:
                     self.last_summary = s
                     self.combat_step(img, lines, W, H)
-                time.sleep(0.5)
+                pause(0.5)
             return False
         if (kind == "map" and self.play and bar.deck_count is not None
                 and bar.deck_count != len(self.state.deck.cards) and self.synced_floor != self.state.floor):
@@ -1902,13 +1903,13 @@ class Bot:
                 self.last_summary = sig
                 if self.map_step(img, lines, W, H):
                     self.idle_since = time.time()
-            time.sleep(0.5)
+            pause(0.5)
             return False
         in_shop = self.last_room == "merchant" or (
             0 < self.state.route_pos <= len(self.state.route)
             and self.state.route[self.state.route_pos - 1]["kind"] == "merchant")
         if self.play and in_shop and kind != "map" and self.to_shop:
-            time.sleep(3.0)  # the map fades out first
+            pause(3.0)  # the map fades out first
             img = self.settled_frame()
             lines, W, H = self.read(img)
             if screen_kind(lines, W, H) == "map":
@@ -1924,7 +1925,7 @@ class Bot:
                 self.say("shop: saving screenshots to shots/shop/ while you browse (open the wares, the removal, "
                          "hover items); leave the shop when done and the bot carries on")
                 ding()
-            time.sleep(1.0)
+            pause(1.0)
             return False
         if kind == "map" and self.shop_capture is not None and self.shop_capture.running:
             n = self.shop_capture.stop()
@@ -1939,7 +1940,7 @@ class Bot:
                 inputs.click(self.win, btn.center[0] / W, btn.center[1] / H)
                 self.remember_pointer()
                 self.move(*REST)
-                time.sleep(1.0)
+                pause(1.0)
                 return False
         if kind == "unknown" and looks_like_event(lines, W, H):
             sig = "event|" + "|".join(sorted(o.title for o in read_options(lines, W, H, EVENT_REGION)))
@@ -1947,7 +1948,7 @@ class Bot:
                 self.last_summary = sig
                 if self.event_step(img, lines, W, H):
                     self.idle_since = time.time()
-                time.sleep(0.5)
+                pause(0.5)
                 return False
         if kind != self.last_summary:
             self.say(f"screen: {kind}" + ("" if kind in ("enemy_turn",) else " (not handled yet; waiting)"))
@@ -1963,7 +1964,7 @@ class Bot:
             self.last_stop = f"the {kind} screen needs a person"
             self.stuck_ding("this screen needs you")
             return True
-        time.sleep(0.6)
+        pause(0.6)
         return False
 
 

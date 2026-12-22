@@ -19,6 +19,8 @@ from dataclasses import dataclass
 import mss
 import numpy as np
 
+from .pause import pause
+
 
 @dataclass
 class GameWindow:
@@ -66,7 +68,7 @@ def find_settled(timeout: float = 4.0) -> GameWindow | None:
     win = find_game()
     end = time.time() + timeout
     while win is not None and time.time() < end:
-        time.sleep(0.3)
+        pause(0.3)
         last, win = win, find_game()
         if win == last:
             break

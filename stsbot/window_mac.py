@@ -12,12 +12,12 @@ from __future__ import annotations
 import re
 import subprocess
 import threading
-import time
 from pathlib import PurePosixPath
 
 import cv2
 import numpy as np
 
+from .pause import pause
 from .window import GameWindow, grab_region
 
 # Compared without spaces, punctuation or case, against the app's shown name, its .app and its executable.
@@ -155,7 +155,7 @@ def bring_to_front(win: GameWindow) -> None:
         return
     app.activateWithOptions_(AppKit.NSApplicationActivateAllWindows | AppKit.NSApplicationActivateIgnoringOtherApps)
     for _ in range(10):
-        time.sleep(0.05)
+        pause(0.05)
         if is_foreground(win):
             return
     # Newer macOS versions may ignore that from a program that is not in front itself; opening a running app works.

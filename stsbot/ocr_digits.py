@@ -120,7 +120,8 @@ def add_numbers(recognize, img: np.ndarray, lines: list[Line]) -> list[Line]:
         cx, cy, _, tw, bright = own
         guess = max([max(cx - a, b - cx) for a, b, _ in _bar_runs(img, cx, cy, 0.066)], default=0.0587) / 0.0587
         for z in ZOOMS:
-            want("block", z, cx - 0.063 * z, cy - 0.001, 0.014 * z, 0.026 * z, bright)
+            for w in (0.014, 0.022):  # one digit, or two (10 was missed)
+                want("block", z, cx - 0.063 * z, cy - 0.001, w * z, 0.026 * z, bright)
             for i in range(6):
                 want("stack", z, cx + (STACK_STEP * i - 0.0432) * z, cy + 0.0401 * z, 0.0105 * z, 0.021 * z, bright)
     for cx, cy, hp, tw, bright in bars:
@@ -134,7 +135,8 @@ def add_numbers(recognize, img: np.ndarray, lines: list[Line]) -> list[Line]:
         for z in ZOOMS:
             left = best[1] - 0.0064 * z * best[2] if best else cx - 0.061 * z  # a shield covers the bar's left end
             if best and best[2]:
-                want("block", z, left + 0.002 * z, cy - 0.001, 0.014 * z, 0.026 * z, bright)
+                for w in (0.014, 0.022):
+                    want("block", z, left + 0.002 * z, cy - 0.001, w * z, 0.026 * z, bright)
             for i in range(6):
                 x = (0.022 + STACK_STEP * i) * z
                 if x < 2 * (cx - left) + 0.03:
@@ -150,6 +152,8 @@ def add_numbers(recognize, img: np.ndarray, lines: list[Line]) -> list[Line]:
     for (kind, key, x, y, w, h, _), (t, c) in zip(ask, read([a[-1] for a in ask])):
         if c < SURE or not (INTENT if kind == "intent" else NUM).match(t):
             continue
+        if kind == "block" and t.startswith("0"):
+            continue  # no shield is drawn at 0 block
         k = (kind, key) if kind in ("cost", "intent") else (kind, key, round(x, 3), round(y, 3))
         score = c + 0.02 * len(t)
         if k not in hits or score > hits[k][0]:
