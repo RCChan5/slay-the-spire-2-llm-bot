@@ -47,6 +47,7 @@ from .treasure import closed_chest, find_relics
 from .brain import committed_build, decide_deck_select, decide_event, decide_pile_pick, decide_relic, decide_shop
 from . import shop as sh
 from . import shopread
+from .cards import is_minus, parse
 from . import mapfull, pathplan as pp
 from .route import deck_power
 from .brain import (FightChoice, PotionStep, decide_fight, decide_pick, decide_swap, match_potion, next_queued,
@@ -202,6 +203,7 @@ class Bot:
         self.shell_seen: tuple | None = None  # (turn, enemy x) whose Hardened Shell showed a number
         self.event_added: tuple | None = None  # the event option whose card was put into the tracked deck
         self.floor_x = 0.443  # where the floor number was last read (this is with 3 potion slots)
+        self.minus: dict[str, bool] = {}  # is this fight's Strength or Dexterity below 0?
         self.chest_looks = 0  # how often the middle of an open chest was pointed at
         self.synced_floor = -1
         self.last_room = ""  # the kind of room last chosen on the map (a treasure room needs its chest clicked)
@@ -1127,6 +1129,26 @@ class Bot:
         if done:
             self.say("  " + done)
 
+    def fix_signs(self, c: Combat) -> None:
+        """Give a Strength or Dexterity below 0 its minus: Qwen4 once counted on 21 block when its cards gave 9."""
+        for name, attr, less in (("Dexterity", "block", "Frail"), ("Strength", "damage", "Weak")):
+            n = c.statuses.get(name, 0)
+            if n <= 0:
+                self.minus.pop(name, None)
+                continue
+            pairs = []
+            for card in c.hand:
+                known = cx.card(card.name) if cx.available() else None
+                base = getattr(parse(known.get("text_upgraded" if card.name.endswith("+") else "text") or "",
+                                     str(known.get("type", "")).title()), attr) if known else 0
+                if base and card.effects:
+                    pairs.append((getattr(card.effects, attr), base))
+            found = is_minus(n, pairs, 0.75 if less in c.statuses else 1.0)
+            if found is not None:
+                self.minus[name] = found
+            if self.minus.get(name):
+                c.statuses[name] = -n
+
     def watch_giant(self, c: Combat, names: list[str]) -> list[str]:
         """Remember the Waterfall Giant's Steam Eruption; once it is at 0 HP, put it back into the fight as the
         explosion to block (see giant.py). Returns the enemies' names."""
@@ -1186,6 +1208,7 @@ class Bot:
                 card.cost = costs[card.name]
             if (c.turn, card.name) in self.blocked:
                 card.effects.unplayable = True
+        self.fix_signs(c)
         if self.play and c.hand:
             self.move(*REST)
             pause(0.1)
@@ -1976,6 +1999,7 @@ class Bot:
                 self.state.ascension = int(asc)
             self.review_unreviewed()
             self.state.new_run()  # a new deck from the start, not only when the floor number drops
+            self.event_added = None
             self.say(f"  new run: tracked deck reset to the starter deck ({len(self.state.deck.cards)} cards)")
             self.log(kind="new_run", ascension=asc)
             pause(2.5)
@@ -2046,6 +2070,7 @@ class Bot:
                  pick=opts[i].title, play=self.play)
         if not self.play:
             return False
+        self.track_event_card("Neow", opts[i])
         self.guard()
         inputs.click(self.win, opts[i].x, opts[i].y)
         self.remember_pointer()
@@ -2103,12 +2128,16 @@ class Bot:
     def track_event_card(self, title: str, option) -> None:
         """"Remove 2 Strikes. Add Ultimate Strike to your Deck.": the named card goes into the tracked deck, once
         also when the option has to be clicked again."""
-        m = re.search(r"\bAdd\s+(?:an?\s+|(\d)\s+)?([A-Z][A-Za-z' !-]+?)\s+to\s+your\s+Deck", option.text)
+        m = re.search(r"\bAdd\s+(?:an?\s+|(\d)\s+)?(?:additional\s+)?([A-Z][A-Za-z' !-]+?)\s+to\s+your\s+Deck", option.text)
         what = (self.state.floor, title, option.title)
         if m and what != self.event_added:
             self.event_added = what
-            for _ in range(int(m.group(1) or 1)):
-                self.state.add(clean_name(m.group(2)), "", "", None)
+            names = [clean_name(m.group(2))]
+            if " and " in names[0] and cx.card(names[0]) is None:  # Large Capsule: "Strike and Defend"
+                names = [clean_name(n) for n in names[0].split(" and ")]
+            for n in names * int(m.group(1) or 1):
+                same = next((d for d in self.state.deck.cards if d.name == n), None)
+                self.state.add(n, *((same.kind, same.text, same.cost) if same else ("", "", None)))
             self.state.save()
             self.say(f"  deck: added {m.group(2)}")
 
@@ -2625,6 +2654,7 @@ class Bot:
             self.intent_cache.clear()  # keyed by turn: the last fight's must not answer for this one
             self.clear_intents.clear()
             self.shell_seen = None
+            self.minus.clear()
             self.eruption = giant.Eruption()
             self.statuses.unknown.clear()
             self.slot_cache.clear()

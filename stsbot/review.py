@@ -21,7 +21,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import llm
+from . import llm, rulecheck
 
 ROOT = Path(__file__).resolve().parent.parent
 LOGS = ROOT / "logs"
@@ -33,6 +33,7 @@ MAX_RULES = 15  # learned rules in each prompt; change only this number to feed 
 BUILD_RULES = MAX_RULES * 2 // 3  # how many of them are the build's own; the rest is kept for general rules
 STORY_CHARS = 9000  # what the story is cut to (the model's context is 8192 tokens, about 4 characters each)
 REVIEW_OPTIONS = {**llm.OPTIONS, "num_predict": 1200}
+FIX_TRIES = 2  # how often the LLM may correct a statement that the check proves wrong, before it is dropped
 RULES_OPTIONS = {**llm.OPTIONS, "num_predict": 1800}  # two lists of rules
 
 STATE = re.compile(r"turn (\d+)\s+HP (\d+)/(\d+) block (\d+)")
@@ -124,7 +125,7 @@ def fight_story(f: Fight, n: int, final_hp: int | None, is_last: bool) -> str:
     if not turns:
         return ""
     start_hp, end_hp = turns[0][1], (final_hp if is_last and final_hp is not None else turns[-1][2])
-    who = ", ".join(f.names) if f.names else f.enemies
+    who = ", ".join(rulecheck.fight_names(f.names, f.records[0].get("state", ""))) if f.names else f.enemies
     head = f"Fight {n}" + (f" (floor {f.floor})" if f.floor else "") + f": {who}. "
     head += f"HP {start_hp} -> {end_hp} over {len(turns)} turn(s)."
     lines = [head]
@@ -167,7 +168,26 @@ def fight_story(f: Fight, n: int, final_hp: int | None, is_last: bool) -> str:
         if last:
             lines.append(f"  DIED here. Last state: {last.get('state', '')[:220]}")
             lines.append(f"  last plan: {last.get('plan', '')[:200]}")
+        how = fight_death(f)
+        if how:
+            lines.append("  " + how.text)
     return "\n".join(lines)
+
+
+def fight_death(f: Fight) -> rulecheck.Death | None:
+    states = [(r.get("state", ""), r.get("plan", "")) for r in f.records if r.get("kind") == "combat"]
+    names = rulecheck.fight_names(f.names, states[0][0]) if states else []
+    return rulecheck.death(states, names, f.floor)
+
+
+def event_story(r: dict) -> list[str]:
+    """What was picked, apart from what was not: the LLM once blamed the picked option for the other one's HP cost."""
+    options = rulecheck.real_options(r)
+    if not options:
+        return []  # a card on the screen, read as an event
+    picked = [f"{n} ({t})" for n, t in options if n == r.get("pick")] or [str(r.get("pick"))]
+    others = [f"{n} ({t})" for n, t in options if n != r.get("pick")]
+    return [f"Event {r.get('title')}: picked {picked[0]}." + (f" NOT picked: {'; '.join(others)}." if others else "")]
 
 
 def run_story(run: list[dict], deck: list[str] | None = None, build: str = "", won: bool | None = None) -> str:
@@ -213,7 +233,7 @@ def run_story(run: list[dict], deck: list[str] | None = None, build: str = "", w
         elif k == "remove":
             out.append(f"Removed {r.get('card')}")
         elif k == "event":
-            out.append(f"Event {r.get('title')}: picked {r.get('pick')} of {r.get('options')}")
+            out += event_story(r)
         elif k == "neow":
             out.append(f"Neow: picked {r.get('pick')}")
         elif k == "map" and r.get("choice"):
@@ -232,7 +252,8 @@ Find what went wrong and what went right, from the run story below. Look at: car
 weak cards, skipping when the deck needed something), when and which build it committed to, fights where it
 lost HP it could have blocked (turns where it lost more than the plan predicted), elite and boss fights,
 campfire choices (rest or upgrade), potion use, and what killed it. Be concrete: name cards, enemies, floors.
-State only facts the story shows: do not invent builds, upgrades, relics or cards that are not in it. An
+State only facts the story shows: do not invent builds, upgrades, relics or cards that are not in it. The line "How it
+died" is certain: when it names a cause, one lesson must be about that. An
 enemy whose Strength rises over the fight is scaling: the lesson there is usually to kill it faster.
 
 Reply with JSON only:
@@ -313,11 +334,17 @@ def review(story: str, won: bool, floor: int | None, build: str | None) -> dict 
     return out
 
 
+def _no_potions(texts: list[str], keep=()) -> list[str]:
+    """Without what is about potions: the user set those rules (potions.py), and the LLM's lessons went against them."""
+    return [t for t in texts if t in keep or not re.search(r"\bpotions?\b", t, re.I)]
+
+
 def update_rules(lessons: list[str], build: str | None = None) -> dict[str | None, list[str]]:
     """The new general list (key None) and, with a build, that build's list."""
     old = {None: stored_rules()}
     if build:
         old[build] = stored_rules(build)
+    lessons = _no_potions(lessons)
     if not lessons:
         return old
     from . import context as cx
@@ -333,12 +360,48 @@ def update_rules(lessons: list[str], build: str | None = None) -> dict[str | Non
     new = {}
     for b, key in ((None, "general"), (build, "build"))[:len(old)]:
         got = ans.get(key) if isinstance(ans, dict) else None
-        new[b] = [_clean(r) for r in got if _clean(r)] if isinstance(got, list) else []
+        new[b] = _no_potions([_clean(r) for r in got if _clean(r)], old[b]) if isinstance(got, list) else []
     if not any(new.values()):  # no usable answer: keep the old rules and add the new lessons until the list is full
         new = {b: list(r) for b, r in old.items()}
         new[build] += [l for l in lessons if l not in new[build]]
     # an empty list in a usable answer never wipes the rules already there
     return {b: (r or old[b])[:BUILD_RULES if b else MAX_RULES] for b, r in new.items()}
+
+
+FIX_SYSTEM = """You correct statements about a finished Slay the Spire 2 run. Each statement below is wrong, and the fact
+that proves it is given. Rewrite each one so that it agrees with the fact and still helps the bot, in one short
+sentence. If nothing useful is left, answer "" for it.
+
+Reply with JSON only: {"fixed": ["<statement 1 corrected, or empty>", ...]}, in the same order."""
+
+
+def checked(texts: list[str], f: rulecheck.Facts, build: str | None = None, keep=()) -> tuple[list[str], list[str]]:
+    """(the statements that hold up against the facts, what was done about the others). A wrong one goes back to the
+    LLM with the fact, and is dropped if it stays wrong. Statements in keep are not checked: rules that were already
+    in the file may be the user's own."""
+    good = list(texts)
+    first = {i: (t, p) for i, t in enumerate(texts) if t not in keep and (p := rulecheck.problems(t, f, build))}
+    wrong = dict(first)
+    for _ in range(FIX_TRIES):
+        if not wrong:
+            break
+        ask = "\n".join(f"{n}. {t}\n   FACT: {'; '.join(p)}" for n, (t, p) in enumerate(wrong.values(), 1))
+        ans = llm.ask(FIX_SYSTEM, ask, kind="rule check", options=REVIEW_OPTIONS)
+        fixed = ans.get("fixed") if isinstance(ans, dict) else None
+        if not isinstance(fixed, list) or len(fixed) != len(wrong):
+            continue
+        for i, new in zip(list(wrong), fixed):
+            new = _clean(new) if isinstance(new, str) else ""
+            p = rulecheck.problems(new, f, build)
+            if p:
+                wrong[i] = (new, p)
+            else:
+                good[i] = new
+                del wrong[i]
+    for i in wrong:
+        good[i] = ""
+    notes = [(f"Corrected: {t}" if good[i] else f"Dropped: {t}") + f" (wrong: {'; '.join(p)})" for i, (t, p) in first.items()]
+    return list(dict.fromkeys(t for t in good if t)), notes
 
 
 def write_lessons(r: dict, won: bool, floor: int | None, build: str, asc) -> None:
@@ -350,7 +413,8 @@ def write_lessons(r: dict, won: bool, floor: int | None, build: str, asc) -> Non
     parts = [head, ""]
     if r.get("summary"):
         parts += [r["summary"], ""]
-    for title, key in (("Mistakes", "mistakes"), ("What worked", "what_worked"), ("Lessons", "lessons")):
+    for title, key in (("Mistakes", "mistakes"), ("What worked", "what_worked"), ("Lessons", "lessons"),
+                       ("Checked against the log and card data", "checked")):
         if r.get(key):
             parts.append(f"**{title}**")
             parts += [f"- {x}" for x in r[key]]
@@ -407,13 +471,32 @@ def review_last_run(deck: list[str] | None = None, build: str = "", won: bool | 
     if r is None:
         say(f"review: the LLM gave no answer ({llm.last['error'] or 'unreadable'}); nothing written")
         return False
+    known = rulecheck.facts(load_records(days=1000))
+    r["checked"] = []
+    for key in ("mistakes", "what_worked", "lessons"):
+        r[key], notes = checked(r.get(key, []), known, committed)
+        r["checked"] += notes
+    fights = split_fights(run)
+    how = fight_death(fights[-1]) if fights and not won and over.get("hp") == 0 else None
+    if how and how.lesson and not rulecheck.mentions(r["lessons"], how.enemies):
+        r["lessons"].insert(0, how.lesson)
+        r["checked"].append(f"Added: {how.lesson} (the review left out how the bot died)")
+    old = {None: stored_rules(), **({committed: stored_rules(committed)} if committed else {})}
+    rules = update_rules(r["lessons"], committed)
+    for b in rules:
+        rules[b], notes = checked(rules[b], known, b, keep=old[b])
+        r["checked"] += notes
+        rules[b] = rules[b] or old[b]
+    if how and how.lesson and not rulecheck.mentions([x for rs in rules.values() for x in rs], how.enemies):
+        rules[None] = rules[None][:2] + [how.lesson] + rules[None][2:MAX_RULES - 1]
     write_lessons(r, won, floor, committed or "", asc)
-    rules = update_rules(r.get("lessons", []), committed)
     for b, kept in rules.items():
         write_rules(kept, b)
     say("review: lessons added to context/what_i_learned.md, rules kept: "
         + ", ".join(f"{len(kept)} {b or 'general'}" for b, kept in rules.items()) + f" [{time.time() - t:.0f}s]")
-    for l in r.get("lessons", []):
+    for n in r["checked"]:
+        say(f"  check: {n}")
+    for l in r["lessons"]:
         say(f"  lesson: {l}")
     return True
 

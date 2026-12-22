@@ -102,6 +102,9 @@ check("an empty list in the answer keeps the old one", review.update_rules(["x"]
       {None: ["Kill Strength-scaling enemies fast"], "Barricade": ["Only this"]})
 answers[:] = [{"general": ["G"], "build": ["Not for this run"]}]
 check("a run without a build changes only the general list", review.update_rules(["x"]), {None: ["G"]})
+answers[:] = [{"general": ["G", "Never use a potion only to free a slot"], "build": []}]
+check("lessons on potions never become rules: the user set those", review.update_rules(["x"]), {None: ["G"]})
+check("only potion lessons: the lists stay", review.update_rules(["Save potions for bosses"]), {None: review.stored_rules()})
 check("a flexible run without a commitment has no build", review.run_build([], "flexible"), None)
 
 answers[:] = [None]

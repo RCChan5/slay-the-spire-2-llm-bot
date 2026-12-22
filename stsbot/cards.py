@@ -123,6 +123,16 @@ def effects_for(name: str, text: str, kind: str, known_text: dict[str, tuple[str
     return e
 
 
+def is_minus(n: int, cards: list[tuple[int, int]], share: float = 1.0) -> bool | None:
+    """Is a Strength or Dexterity read as n really -n? The minus of its small number is not read, but the cards show
+    what it does. cards: (number on the card now, number without it); share: 0.75 with Weak or Frail. None: unclear."""
+    votes = 0
+    for now, base in cards:
+        plus, minus = abs(now - int((base + n) * share)), abs(now - int(max(0, base - n) * share))
+        votes += (minus < plus) - (plus < minus)
+    return None if votes == 0 else votes > 0
+
+
 def fill_from_known(e: Effects, known_text: str, kind: str = "") -> Effects:
     """Fill what the screen read missed from the card list's text: end-of-turn damage or HP loss (Infection,
     Burn, Beckon, Regret) and play conditions. The hovered text once came out with its words out of order."""
