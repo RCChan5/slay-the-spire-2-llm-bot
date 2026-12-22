@@ -161,8 +161,9 @@ check("the Ancient at the bottom", spot is not None and abs(spot[0] - 0.509) < 0
 # An intent tooltip that was not read must not turn an attack into "nothing is attacking".
 from stsbot.screen import Combat as _C, Enemy as _E, parse_intent_tooltip
 check("intent tooltips: attack, other, unread", [parse_intent_tooltip(t)[0] for t in (
-    "Aggressive This enemy intends to Attack for 15 damage.", "This enemy intends to gain Block.", "", "Bowlbug")],
-      [True, False, None, None])
+    "Aggressive This enemy intends to Attack for 15 damage.", "This enemy intends to gain Block.", "", "Bowlbug",
+    "Sleeping zz This enemy is doing nothing this turn. Slumber Awakens upon taking attack damage 3 times.")],
+      [True, False, None, None, False])
 real_red = botmod.red_icon
 
 

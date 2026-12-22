@@ -279,6 +279,8 @@ def assign_intents(enemies: list[Enemy], digits: list[tuple[str, float, float]])
 def parse_intent_tooltip(text: str) -> tuple[bool | None, int, int]:
     """(is an attack, damage per hit, hits) from an intent tooltip. None instead of yes or no if the text does not
     say: an unread tooltip once counted as "not an attack", and the bot died without blocking."""
+    if re.search(r"\bdoing\s*nothing\b|\bsleeping\b", text, re.I):  # its powers' texts may name attacks and damage
+        return False, 0, 1
     dmg = re.search(r"(\d+)\s*damage", text)
     attack = True if dmg or re.search(r"\battack", text, re.I) else False if re.search(r"\bintends?\b", text, re.I) else None
     hits = re.search(r"(\d+)\s*times", text)
