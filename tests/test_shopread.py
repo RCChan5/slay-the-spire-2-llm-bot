@@ -346,5 +346,44 @@ b.upgrade_step(None, g.lines(), W, H)
 check("the card upgraded in the game is the one recorded",
       [c.name for c in b.state.deck.cards if c.name.endswith("+")], [g.done + "+"])
 
+# ---------- the relic bar
+real_relic_in = cx.relic_in
+cx.relic_in = lambda text: next(({"name": n} for n in ("Burning Blood", "Vajra", "Sai") if text.startswith(n)), None)
+bar, hovered = [], []
+
+
+def bar_tooltip(x, y, region):
+    k = round((x - botmod.RELIC_X0) / botmod.RELIC_DX)
+    hovered.append(k)
+    return bar[k] if k < len(bar) else ""
+
+
+b = Bot.__new__(Bot)
+b.relics, b.relic_slots, b.relic_end = [], -1, 0
+b.tooltip, b.move, b.say, b.log = bar_tooltip, lambda *a: None, lambda m: None, lambda **k: None
+ROCK = "Odd Rock Gain one gold every turn."
+bright = np.full((720, 1280, 3), 200, np.uint8)  # the map behind the bar: every place looks filled
+bar[:] = ["Burning Blood Heal 6 HP.", ROCK, "Vajra Gain 1 Strength.", "B", "3 Legend", "Sai no"]
+b.read_relics(bright)
+check("scraps of the map are no relics, an unknown relic is", b.relics, ["Burning Blood", ROCK, "Vajra"])
+check("two empty places end the bar", hovered, [0, 1, 2, 3, 4])
+hovered.clear()
+b.read_relics(bright)
+check("nothing new: one look at the next place", (hovered, len(b.relics)), ([3], 3))
+bar[3] = "Sai Gain 7 Block."
+b.read_relics(bright)
+check("a new relic on a bright map is found", b.relics, ["Burning Blood", ROCK, "Vajra", "Sai"])
+dark = bright.copy()
+dark[:, int(1280 * (botmod.RELIC_X0 + 3.5 * botmod.RELIC_DX)):] = 0
+b.read_relics(dark)
+hovered.clear()
+b.read_relics(dark)
+check("a dark map: no look at all while the count stays", (hovered, len(b.relics)), ([], 4))
+bar[1] = ""
+b.relic_slots = -1
+b.read_relics(bright)
+check("one unread place does not end the bar", b.relics, ["Burning Blood", "Vajra", "Sai"])
+cx.relic_in = real_relic_in
+
 print(f"test_shopread: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

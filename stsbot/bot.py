@@ -187,6 +187,11 @@ def boss_name(text: str, act: int) -> str:
     return found or ""
 
 
+def looks_like_relic(tooltip: str) -> bool:
+    """A name and a description, not the scraps of the map behind an empty place ("B", "3 Legend")."""
+    return len(re.findall(r"[A-Za-z]{2,}", tooltip)) >= 4 and "legend" not in tooltip.lower()
+
+
 class Bot:
     def __init__(self, play: bool, max_turns: int | None = None, resume: bool = True, still_secs: float = 5.0,
                  max_runs: int | None = None, draw: bool = True, use_llm: bool = True, stop_at_map: bool = False,
@@ -238,6 +243,7 @@ class Bot:
         self.grid_pick: str | None = None  # the card clicked on a "Choose a card to Enchant." grid
         self.grid_tries = (-1, "", 0)  # (floor, prompt, how often), to give up on a grid that stays
         self.relic_slots = -1  # how many relic icons were there when last read
+        self.relic_end = 0  # places in the bar up to the last real relic
         self.map_tries = 0
         self.room_unfinished = (-1, 0)  # (floor, how often its map opened before the room was finished)
         self.eruption = giant.Eruption()  # the Waterfall Giant's explosion after 0 HP
@@ -1871,19 +1877,31 @@ class Bot:
             if float((cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY) > 80).mean()) < 0.08:
                 break  # an empty slot: the bar ends here
             filled.append(x)
-        if len(filled) == self.relic_slots:
+        same = len(filled) == self.relic_slots
+        if same and len(filled) <= self.relic_end:
             return
-        names = []
-        for x in filled:
-            text = self.tooltip(x, RELIC_Y, (x - 0.01, x + 0.3, RELIC_Y + 0.015, RELIC_Y + 0.22))
+        # The map behind the bar can be bright, and then empty places count as filled. With as many as before, only the
+        # place after the last relic can hold something new.
+        start = self.relic_end if same else 0
+        names, end, gap = list(self.relics) if same else [], start, 0
+        for k in range(start, len(filled)):
+            x = filled[k]
+            text = " ".join(self.tooltip(x, RELIC_Y, (x - 0.01, x + 0.3, RELIC_Y + 0.015, RELIC_Y + 0.22)).split())
             known = cx.relic_in(text)
-            if known:
-                names.append(known["name"])
-            else:  # not in the list: the LLM gets its description as it was read
-                self.say(f"  relic not recognized: {text[:160] or 'no tooltip read'}")
+            if not known and not looks_like_relic(text):
+                gap += 1
+                if same or gap == 2:
+                    break  # the bar ended before this
+                continue
+            if not known:  # not in the list: the LLM gets its description as it was read
+                self.say(f"  relic not recognized: {text[:160]}")
                 self.log(kind="relic_unread", text=text[:300])
-                if text.strip():
-                    names.append(" ".join(text.split())[:200])
+            names.append(known["name"] if known else text[:200])
+            end, gap = k + 1, 0
+        self.relic_end = end
+        if same and names == self.relics:
+            self.move(*REST)
+            return
         self.move(*REST)
         self.relics, self.relic_slots = names, len(filled)
         self.say(f"  relics: {', '.join(names) or 'none read'}")
@@ -2191,6 +2209,7 @@ class Bot:
                 self.state.ascension = int(asc)
             self.review_unreviewed()
             self.state.new_run()  # a new deck from the start, not only when the floor number drops
+            self.relic_slots, self.relic_end = -1, 0
             self.event_added = None
             self.say(f"  new run: tracked deck reset to the starter deck ({len(self.state.deck.cards)} cards)")
             self.log(kind="new_run", ascension=asc, version=VERSION, off=sorted(ideas.off))
