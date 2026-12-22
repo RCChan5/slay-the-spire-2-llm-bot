@@ -25,13 +25,15 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 
+from . import llm
+
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
 LOGS = ROOT / "logs"
 SETTINGS = DATA / "settings.json"
 PORT = 8765
 DEFAULTS = {"draw": True, "still": 5.0, "runs": 1, "llm": True, "mapping": "plan", "route_line": True, "ding": True,
-            "model": "qwen3-vl:8b-instruct"}
+            "model": llm.MODEL}
 MAPPING_MODES = ("plan", "random", "teammates", "off")
 
 app = FastAPI()
@@ -42,9 +44,11 @@ _state = {"busy": "", "message": ""}  # what the dashboard itself is doing (draw
 # ---------- settings and processes
 def load_settings() -> dict:
     try:
-        return {**DEFAULTS, **json.loads(SETTINGS.read_text(encoding="utf-8"))}
+        s = {**DEFAULTS, **json.loads(SETTINGS.read_text(encoding="utf-8"))}
     except (OSError, ValueError):
         return dict(DEFAULTS)
+    s["model"] = llm.known_model(s["model"])  # saved before the older models were dropped
+    return s
 
 
 def save_settings(s: dict):
@@ -188,7 +192,7 @@ class SettingsIn(BaseModel):
     mapping: str = "plan"
     route_line: bool = True
     ding: bool = True
-    model: str = "qwen3-vl:8b-instruct"
+    model: str = DEFAULTS["model"]
 
 
 class DrawIn(BaseModel):
@@ -211,7 +215,7 @@ def status():
         "build": deck_builds(r.deck.cards).describe(),
         "llm_build": r.build + (f" (committed on floor {r.build_floor})" if r.build_floor else ""),
         "settings": load_settings(),
-        "models": __import__("stsbot.llm", fromlist=["MODELS"]).MODELS,
+        "models": llm.MODELS,
         "log": latest_log_lines(),
     }
 
@@ -268,7 +272,7 @@ def api_stop():
 def api_settings(s: SettingsIn):
     save_settings({"draw": s.draw, "still": max(1.0, s.still), "runs": s.runs, "llm": s.llm,
                    "mapping": s.mapping if s.mapping in MAPPING_MODES else "plan", "route_line": s.route_line,
-                   "ding": s.ding, "model": s.model})
+                   "ding": s.ding, "model": llm.known_model(s.model)})
     return {"ok": True, "note": "used the next time the bot starts"}
 
 

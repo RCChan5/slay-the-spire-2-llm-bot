@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -13,9 +14,11 @@ from pathlib import Path
 
 OLLAMA = "http://127.0.0.1:11434/api/chat"
 OLLAMA_SHOW = "http://127.0.0.1:11434/api/show"
-MODEL = "qwen3-vl:8b-instruct"
-NO_THINK = {"qwen3.6:35b-a3b-q4_K_M", "qwen3:14b"}  # thinking models: answer directly (thinking takes far too long)  # the user's choice: a fast 8B model that fits on the GPU
-THINK = {"qwen4:35b-a3b-nvfp4": "low"}  # models that think a little first (better answers, still fast enough)
+# Qwen4 is the only model the bot uses (user's choice, 2026-12-22), in the build made for this computer.
+MAC_MODEL = "qwen4:35b-a3b-nvfp4"  # Ollama's Mac (MLX) build
+PC_MODEL = "qwen4:35b-a3b-q4_K_M"  # the same model for other computers; not tried with the bot yet
+MODEL = MAC_MODEL if sys.platform == "darwin" else PC_MODEL
+THINK = {MAC_MODEL: "low", PC_MODEL: "low"}  # think a little first (better answers, still fast enough on the Mac)
 THINK_TOKENS = 2600  # extra room for them: thinking counts towards num_predict
 TIMEOUT = 20.0  # seconds; the user allows about 10 per decision, this is the hard stop
 REVIEW_TIMEOUT = 120.0  # a run review writes much more
@@ -65,7 +68,7 @@ def ask(system: str, user: str, model: str | None = None, kind: str = "", option
         "format": "json",
         "stream": True,
         "keep_alive": "30m",  # stay loaded between decisions
-        **({"think": False} if model in NO_THINK else {"think": THINK[model]} if model in THINK else {}),
+        **({"think": THINK[model]} if model in THINK else {}),
         "options": opts,
     }).encode()
     req = urllib.request.Request(OLLAMA, data=body, headers={"Content-Type": "application/json"})
@@ -119,15 +122,30 @@ def capabilities(model: str) -> set[str] | None:
         raise
 
 
-MODELS = {  # the dashboard's choices (benchmarked 2026-11-13 on the bot's own decisions, tools/llmbench.py)
-    "qwen3-vl:8b-instruct": "Fast: Qwen3-VL 8B (0.5 s a decision; right 6 of 15 in the benchmark)",
-    "qwen3:14b": "Balanced: Qwen3 14B (0.7 s a decision; right 9 of 15, every fight decision right; fits on the GPU)",
-    "qwen3.6:35b-a3b-q4_K_M": "Smart but slow while playing: Qwen3.6 35B-A3B (right 11 of 15; 10 to 20 s a decision "
-                              "with the game running, part runs from system RAM)",
-    # benchmarked 2026-12-21 on a Mac Studio (M5 Ultra, 96 GB) without the game running
-    "qwen4:35b-a3b-nvfp4": "Mac only: Qwen4 35B-A3B with light thinking (2 to 3 s a decision, slowest 11 s, on an M5 Ultra "
-                           "without the game running; right 11 and 12 of 15; needs Ollama 0.40.21 or newer)",
+MODELS = {  # the dashboard's choices: only this computer's build of Qwen4
+    MODEL: {
+        # benchmarked 2026-12-21 on a Mac Studio (M5 Ultra, 96 GB) without the game running (tools/llmbench.py)
+        MAC_MODEL: "Qwen4 35B-A3B with light thinking (2 to 3 s a decision, slowest 11 s, on an M5 Ultra without the "
+                   "game running; right 11 and 12 of 15; needs Ollama 0.40.21 or newer)",
+        PC_MODEL: "Qwen4 35B-A3B with light thinking (speed on this computer not measured; 37 GB, so part of it runs "
+                  "from system RAM on most graphics cards)",
+    }[MODEL],
 }
+
+
+def known_model(name: str | None) -> str:
+    """The model to use for a saved choice: MODEL if the saved one is no longer offered."""
+    return name if name in MODELS else MODEL
+
+
+def problem() -> str:
+    """Why the model cannot answer, and what to do about it; "" if it can."""
+    try:
+        if capabilities(MODEL) is None:
+            return f"{MODEL} is not installed in Ollama, so the built-in rules play; run: ollama pull {MODEL}"
+    except (OSError, ValueError):
+        return "Ollama is not answering: the built-in rules play until it does (open the Ollama app)."
+    return ""
 
 
 def warm_up():

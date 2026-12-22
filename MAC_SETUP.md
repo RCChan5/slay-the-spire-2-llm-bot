@@ -31,16 +31,16 @@ cp -R ~/stsbot/{context,data,images,models,logs,shots} .
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-ollama pull qwen3:14b
-ollama pull qwen3-vl:8b-instruct
+ollama pull qwen4:35b-a3b-nvfp4
 ```
 
 - The copy from the PC in `~/stsbot` has the Windows-only code. The lines above get the new code next to it and copy
   your own files over; `~/stsbot` stays as it is.
 - On a Mac `requirements.txt` installs `rapidocr` instead of PaddleOCR, and `pyobjc`, which gives Python the Mac's window, screen and mouse functions.
-- `qwen3:14b` makes the decisions. `qwen3-vl:8b-instruct` can read pictures (see the unstick note below).
+- Qwen4 35B (36 GB, needs Ollama 0.40.21 or newer) is the only model the bot uses. An older model saved in
+  `data/settings.json` is replaced by it.
 - The `.cmd` files are Windows launchers and do nothing on a Mac. Use `python -m tools.start` instead (the same
-  thing: dashboard, Ollama check, then the bot) and `python -m tools.stop`. The separate `gui_dashboard` also needs
+  thing: dashboard, then the bot, which checks Ollama) and `python -m tools.stop`. The separate `gui_dashboard` also needs
   Tk, which Homebrew's Python leaves out: `brew install python-tk@3.12`.
 
 ## 2. Check what already works
@@ -91,9 +91,7 @@ Things to watch for:
   of 173 numbers, misses 6 and gets none wrong; shrunk to 1920x1080 it gets one wrong, a block of 23 read as 3.
   `python -m tests.test_fights` (`--small` for 1920x1080) repeats that. That speed decides how fast each
   turn is.
-- **Unstick.** The unstick step sends a screenshot to the selected model if Ollama says it can read pictures.
-  `qwen3:14b` cannot, so with it selected that step uses `qwen3-vl:8b-instruct`: keep both pulled. If it is missing,
-  the bot's log says to run `ollama pull qwen3-vl:8b-instruct`.
+- **Unstick.** The unstick step sends a screenshot to Qwen4, which can read pictures.
 
 ## 4. First try with the game
 

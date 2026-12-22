@@ -1,7 +1,7 @@
 """Start the bot in this window with the dashboard's saved settings (python -m tools.start).
 
 Stops any copy already running, starts the dashboard in the background if it is not up yet and opens it
-in the browser, checks that Ollama answers (without it the built-in rules play), then runs the bot here so
+in the browser, then runs the bot here (it says if Ollama or its model is missing; the built-in rules play then) so
 its log scrolls in this window. Ctrl+C stops the bot; the dashboard keeps running.
 """
 
@@ -51,11 +51,6 @@ def main():
     subprocess.run([sys.executable, "-m", "tools.stop"])
     open_dashboard()
     s = load_settings()
-    if s.get("llm", True):
-        try:
-            urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=3).read()
-        except OSError:
-            print("Ollama is not answering: the built-in rules will play until it does (open the Ollama app).")
     args = [sys.executable, "-u", "-m", "stsbot", "--play", "--still", str(s["still"])]
     if s.get("runs"):  # none or 0 on the dashboard: keep starting new runs
         args += ["--runs", str(int(s["runs"]))]

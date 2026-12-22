@@ -283,7 +283,7 @@ def decide_fight(c: Combat, options: list[Plan], names: list[str], relics: list[
                     if t not in alive:
                         t = min(alive, key=lambda j: c.enemies[j].hp)  # a bad target: the weakest living enemy
                 if attempt == 0 and _wasted_block(c, e):
-                    # Seen live: the 8B model blocks against attacks that are not coming. Ask once more,
+                    # Seen live (with an earlier 8B model): it blocks against attacks that are not coming. Ask once more,
                     # saying so; its second answer stands (the LLM has the final say).
                     user += (f"\n\nYour plan starts with {c.hand[i].name}, a block card, but no damage is coming this "
                              "turn: block is wasted. Choose again: attacks, Powers or setup first.")

@@ -18,13 +18,15 @@ from tkinter import ttk, messagebox, filedialog
 import psutil  # for process detection (optional fallback)
 import os
 
+from . import llm
+
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
 LOGS = ROOT / "logs"
 SETTINGS = DATA / "settings.json"
 PORT = 8765
 DEFAULTS = {"draw": True, "still": 5.0, "runs": 1, "llm": True, "mapping": "plan", "route_line": True, "ding": True,
-            "model": "qwen3-vl:8b-instruct"}
+            "model": llm.MODEL}
 MAPPING_MODES = ("plan", "random", "teammates", "off")
 
 # Global variables for UI updates
