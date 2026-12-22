@@ -44,7 +44,7 @@ def cx_overview():
     return _cx.overview_text()
 
 
-def fake_ask(system, user, model=None, kind=""):
+def fake_ask(system, user, model=None, kind="", careful=False):
     llm.last.update(seconds=0.0, error="", raw="")
     return answers.pop(0) if answers else None
 
