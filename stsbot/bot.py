@@ -25,7 +25,7 @@ import cv2
 import numpy as np
 
 from . import inputs
-from .cards import effects_for, fill_from_known, is_minus, parse
+from .cards import effects_for, fill_from_known
 from .ocr import Ocr
 from .draft import choose
 from .mapdraw import IMAGES, draw_on_map, pick_picture
@@ -44,6 +44,7 @@ from .treasure import closed_chest, find_relics
 from .brain import decide_deck_select, decide_event, decide_pile_pick, decide_relic, decide_shop
 from . import shop as sh
 from . import shopread
+from .cards import is_minus, parse
 from . import mapfull, pathplan as pp
 from .route import deck_power
 from .brain import FightChoice, decide_fight, decide_pick, next_queued
@@ -194,10 +195,10 @@ class Bot:
         self.map_tries = 0
         self.room_unfinished = (-1, 0)  # (floor, how often its map opened before the room was finished)
         self.eruption = giant.Eruption()  # the Waterfall Giant's explosion after 0 HP
-        self.minus: dict[str, bool] = {}  # is this fight's Strength or Dexterity below 0?
         self.shell_seen: tuple | None = None  # (turn, enemy x) whose Hardened Shell showed a number
         self.event_added: tuple | None = None  # the event option whose card was put into the tracked deck
         self.floor_x = 0.443  # where the floor number was last read (this is with 3 potion slots)
+        self.minus: dict[str, bool] = {}  # is this fight's Strength or Dexterity below 0?
         self.chest_looks = 0  # how often the middle of an open chest was pointed at
         self.synced_floor = -1
         self.last_room = ""  # the kind of room last chosen on the map (a treasure room needs its chest clicked)
