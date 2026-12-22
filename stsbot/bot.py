@@ -174,6 +174,7 @@ class Bot:
         self.shop_capture = ShopCapture(ROOT / "shots" / "shop") if capture_shop else None
         self.to_shop = to_shop  # take the shortest way to a shop and stop there, buying nothing
         self.shop_floor = -1  # the floor whose shop is finished: leave it
+        self.shop_opens = 0  # how often in a row the wares did not open
         self.shop_tries = (-1, 0)  # (floor, how often its wares were opened or gone through)
         self.finished = False  # stopped where the user asked: no unstick attempt
         self.grid_pick: str | None = None  # the card clicked on a "Choose a card to Enchant." grid
@@ -1798,7 +1799,9 @@ class Bot:
             return
         tries = self.shop_tries[1] + 1 if self.shop_tries[0] == floor else 1
         self.shop_tries = (floor, tries)
-        if tries > 6:  # each visit takes two: opening the wares and going through them
+        self.shop_opens = self.shop_opens + 1 if kind != "shop" else 0
+        if tries > 6 or self.shop_opens > 3:  # each visit takes two tries: opening the wares and going through them
+            self.shop_opens = 0
             self.say("shop: not getting anywhere here; leaving")
             self.shop_floor = floor
             return
@@ -2293,6 +2296,7 @@ class Bot:
             self.shop_capture = None  # only the next shop is captured
             self.last_room = ""
         if self.play and (kind == "shop" or (kind == "proceed" and self.shop_floor != self.state.floor
+                                             and shopread.in_room(lines, W, H)
                                              and (in_shop or shopread.merchant_here(img)))):
             self.shop_step(kind, img, lines, W, H)
             self.idle_since = time.time()
