@@ -43,7 +43,7 @@ from .ding import ding
 from .devshots import ShopCapture
 from . import unstick
 from .treasure import closed_chest, find_relics
-from .brain import decide_deck_select, decide_event, decide_pile_pick, decide_relic, decide_shop
+from .brain import committed_build, decide_deck_select, decide_event, decide_pile_pick, decide_relic, decide_shop
 from . import shop as sh
 from . import shopread
 from . import mapfull, pathplan as pp
@@ -841,7 +841,6 @@ class Bot:
 
     def fight_build_plan(self) -> str:
         """The committed build's "In fights" lines (a few lines, so fight decisions stay fast); none while flexible."""
-        from .brain import committed_build
         b = committed_build(self.state.build, self.state.build_floor)
         return cx.build_section(b, "In fights") if b else ""
 
@@ -1229,7 +1228,8 @@ class Bot:
                     self.potion_nudges.add(c.turn)
                 ch = decide_fight(c, options, names, self.relics, plan, new_cards, self.fight_build_plan(),
                                   potions, spend, belt_slots(img, self.state.ascension), len(belt), nudge,
-                                  self.state.notes.fight_lines(), self.fight_kind(c))
+                                  self.state.notes.fight_lines(), room=self.fight_kind(c),
+                                  build=committed_build(self.state.build, self.state.build_floor))
             if potions and ch.potion is None and rule.potion is not None and (
                     ch.source == "simulator"
                     or (spend == "emergency" and not any(isinstance(s, PotionStep) for s in ch.rest))):
@@ -2051,7 +2051,8 @@ class Bot:
         if self.use_llm and len(opts) > 1:
             st = self.state
             ch = decide_event(title, story, [(o.title, o.text) for o in opts], st.deck, st.floor, st.build,
-                              st.hp or 1, st.max_hp or 1, st.gold, i if i is not None else 0, st.notes.run_lines())
+                              st.hp or 1, st.max_hp or 1, st.gold, i if i is not None else 0, st.notes.run_lines(),
+                              committed_at=st.build_floor)
             i, source, reason = ch.option, ch.source, ch.reason
         if i is None:
             i = 0

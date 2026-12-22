@@ -1,6 +1,8 @@
 """After a run ends (death or win): turn the run's log into a short story, let the local LLM find the
-mistakes and what worked, append that to context/what_i_learned.md, and rewrite the top 10 rules in
-context/learned_rules.md. Those rules go into every fight and card-pick prompt (see brain.py).
+mistakes and what worked, append that to context/what_i_learned.md, and rewrite the learned rules in
+context/learned_rules/: general.md (any deck) and one file per build, named like the build's guide in
+context/builds/. A decision gets MAX_RULES of them: the committed build's own rules first, then general ones;
+general ones only while no build is committed (see learned_rules and brain.rules_for).
 
     python -m stsbot.review            # review the last run in the logs now (also how the bot calls it)
     python -m stsbot.review --story    # only print the run story, no LLM
@@ -25,10 +27,13 @@ ROOT = Path(__file__).resolve().parent.parent
 LOGS = ROOT / "logs"
 CONTEXT = ROOT / "context"
 LESSONS_FILE = CONTEXT / "what_i_learned.md"
-RULES_FILE = CONTEXT / "learned_rules.md"
-MAX_RULES = 10
+RULES_DIR = CONTEXT / "learned_rules"
+OLD_RULES_FILE = CONTEXT / "learned_rules.md"  # the single list used before; read until general.md exists
+MAX_RULES = 15  # learned rules in each prompt; change only this number to feed more or fewer
+BUILD_RULES = MAX_RULES * 2 // 3  # how many of them are the build's own; the rest is kept for general rules
 STORY_CHARS = 9000  # what the story is cut to (the model's context is 8192 tokens, about 4 characters each)
 REVIEW_OPTIONS = {**llm.OPTIONS, "num_predict": 1200}
+RULES_OPTIONS = {**llm.OPTIONS, "num_predict": 1800}  # two lists of rules
 
 STATE = re.compile(r"turn (\d+)\s+HP (\d+)/(\d+) block (\d+)")
 ENEMIES = re.compile(r"enemies \[(.*)\]")
@@ -238,21 +243,49 @@ Reply with JSON only:
 Give at most 5 of each. Lessons must fit the player's strategy in the play guide rules (commit to a build
 early and skip cards that do not serve it): a lesson against that strategy is wrong."""
 
-RULES_SYSTEM = f"""You keep a bot's list of the most important rules it has learned from playing Slay the Spire 2 as
-the Ironclad. You get the current list and the lessons from the run that just ended. Write the new list:
-keep the rules that still matter, add the new lessons that matter most, merge rules that say the same thing,
-drop vague ones. Never keep a rule that goes against the player's own strategy in the play guide rules
-(pick a build early, stick with it, and skip cards that do not serve it). Each rule is one short instruction the bot can follow in a fight or a card pick. At most
-{MAX_RULES} rules, the most important first.
+RULES_SYSTEM = f"""You keep a bot's lists of the most important rules it has learned from playing Slay the Spire 2 as
+the Ironclad: one general list for any deck, and one list for each build. You get the current lists and the lessons
+from the run that just ended. Write the new lists: keep the rules that still matter, add the new lessons that matter
+most, merge rules that say the same thing, drop vague ones.
 
-Reply with JSON only: {{"rules": ["<rule>", ...]}}"""
+Sort each rule into one list only. "build": it is about this build's cards, engine, upgrades, removals or how this
+build wins and dies. "general": it helps any deck (HP, resting, elites, reading intents, one enemy's behaviour). Drop
+rules about another build. Never keep a rule that goes against the player's own strategy in the play guide rules
+(pick a build early, stick with it, and skip cards that do not serve it). Leave out when to use potions: the bot has
+its own potion rules. Each rule is one short instruction the bot can follow in a fight or a choice. At most
+{MAX_RULES} general rules and {BUILD_RULES} build rules, the most important first.
+
+Reply with JSON only: {{"general": ["<rule>", ...], "build": ["<rule>", ...]}}. Without a build, "build" is []."""
 
 
-def learned_rules() -> list[str]:
+def rules_file(build: str | None = None) -> Path:
+    """The file with this build's rules (named like its guide in context/builds/), or general.md without a build."""
+    if not build:
+        return RULES_DIR / "general.md"
+    from . import context as cx
+    known = cx.find_build(build)
+    stem = cx.build_files()[known].stem if known else re.sub(r"[^a-z0-9]+", "_", build.lower()).strip("_")
+    return RULES_DIR / f"{stem}.md"
+
+
+def stored_rules(build: str | None = None) -> list[str]:
+    """Every rule in this build's file, or in the general one."""
+    p = rules_file(build)
+    if not build and not p.exists():
+        p = OLD_RULES_FILE
     try:
-        return [l[2:].strip() for l in RULES_FILE.read_text(encoding="utf-8").splitlines() if l.startswith("- ")]
+        return [l[2:].strip() for l in p.read_text(encoding="utf-8").splitlines() if l.startswith("- ") and l[2:].strip()]
     except OSError:
         return []
+
+
+def learned_rules(build: str | None = None) -> list[str]:
+    """The MAX_RULES rules for a prompt: the build's own first, then general ones. General rules keep their places
+    unless there are too few of them."""
+    own = stored_rules(build) if build else []
+    general = [r for r in stored_rules() if r not in own]
+    own = own[:max(BUILD_RULES, MAX_RULES - len(general))]
+    return (own + general)[:MAX_RULES]
 
 
 def _clean(t) -> str:
@@ -263,13 +296,13 @@ def _strs(x) -> list[str]:
     return [_clean(v) for v in x if _clean(v)][:5] if isinstance(x, list) else []
 
 
-def review(story: str, won: bool, floor: int | None, build: str) -> dict | None:
+def review(story: str, won: bool, floor: int | None, build: str | None) -> dict | None:
     guide = ""
     from . import context as cx
     if cx.available():
         guide = cx.bot_rules()
     user = (f"The bot's play guide rules:\n{guide}\n\n" if guide else "") + "Run story:\n" + story
-    rules = learned_rules()
+    rules = learned_rules(build)
     if rules:
         user += "\n\nRules it already had from earlier runs:\n" + "\n".join(f"- {r}" for r in rules)
     ans = llm.ask(REVIEW_SYSTEM, user, kind="run review", options=REVIEW_OPTIONS)
@@ -280,20 +313,32 @@ def review(story: str, won: bool, floor: int | None, build: str) -> dict | None:
     return out
 
 
-def update_rules(lessons: list[str]) -> list[str]:
-    old = learned_rules()
+def update_rules(lessons: list[str], build: str | None = None) -> dict[str | None, list[str]]:
+    """The new general list (key None) and, with a build, that build's list."""
+    old = {None: stored_rules()}
+    if build:
+        old[build] = stored_rules(build)
     if not lessons:
         return old
     from . import context as cx
     guide = cx.bot_rules() if cx.available() else ""
+
+    def bullets(rules):
+        return "\n".join(f"- {r}" for r in rules) if rules else "(none yet)"
     user = ((f"The player's play guide rules (the strategy to keep):\n{guide}\n\n" if guide else "")
-            + "Current rules:\n" + ("\n".join(f"- {r}" for r in old) if old else "(none yet)")
-            + "\n\nLessons from the run that just ended:\n" + "\n".join(f"- {l}" for l in lessons))
-    ans = llm.ask(RULES_SYSTEM, user, kind="rules update", options=REVIEW_OPTIONS)
-    rules = [_clean(r) for r in ans.get("rules", []) if _clean(r)] if isinstance(ans, dict) else []
-    if not rules:  # no usable answer: keep the old rules and add the new lessons until the list is full
-        rules = (old + [l for l in lessons if l not in old])
-    return rules[:MAX_RULES]
+            + f"Build of the run: {build or 'none (never committed)'}\n\nCurrent general rules:\n{bullets(old[None])}"
+            + (f"\n\nCurrent rules for the {build} build:\n{bullets(old[build])}" if build else "")
+            + "\n\nLessons from the run that just ended:\n" + bullets(lessons))
+    ans = llm.ask(RULES_SYSTEM, user, kind="rules update", options=RULES_OPTIONS)
+    new = {}
+    for b, key in ((None, "general"), (build, "build"))[:len(old)]:
+        got = ans.get(key) if isinstance(ans, dict) else None
+        new[b] = [_clean(r) for r in got if _clean(r)] if isinstance(got, list) else []
+    if not any(new.values()):  # no usable answer: keep the old rules and add the new lessons until the list is full
+        new = {b: list(r) for b, r in old.items()}
+        new[build] += [l for l in lessons if l not in new[build]]
+    # an empty list in a usable answer never wipes the rules already there
+    return {b: (r or old[b])[:BUILD_RULES if b else MAX_RULES] for b, r in new.items()}
 
 
 def write_lessons(r: dict, won: bool, floor: int | None, build: str, asc) -> None:
@@ -313,15 +358,27 @@ def write_lessons(r: dict, won: bool, floor: int | None, build: str, asc) -> Non
     with LESSONS_FILE.open("a", encoding="utf-8") as f:
         if new:
             f.write("# What I learned\n\nWritten by the bot's local LLM after each run (death or win), newest at the "
-                    "bottom. The top rules it keeps from these are in learned_rules.md and go into its prompts.\n\n")
+                    "bottom. The top rules it keeps from these are in learned_rules/ and go into its prompts.\n\n")
         f.write("\n".join(parts) + "\n")
 
 
-def write_rules(rules: list[str]) -> None:
-    CONTEXT.mkdir(exist_ok=True)
-    RULES_FILE.write_text("# Rules learned from past runs\n\nRewritten by the bot after each run from "
-                          "what_i_learned.md; they go into every fight and card-pick prompt. Edit or delete freely.\n\n"
-                          + "\n".join(f"- {r}" for r in rules) + "\n", encoding="utf-8")
+def write_rules(rules: list[str], build: str | None = None) -> None:
+    p = rules_file(build)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    head = (f"# Rules learned for the {build} build\n\nUsed once the deck commits to this build, before the general rules."
+            if build else "# Rules learned for any deck\n\nUsed in every decision; a committed build's own rules come first.")
+    p.write_text(f"{head} Rewritten by the bot after a run, from what_i_learned.md, the most important first. Edit or "
+                 "delete freely.\n\n" + "\n".join(f"- {r}" for r in rules) + "\n", encoding="utf-8")
+
+
+def run_build(run: list[dict], build: str = "") -> str | None:
+    """The build a run was going for, by its name in context/builds: the given one, else the one the log committed to."""
+    if not build or build == "flexible":
+        build = next((r.get("build") for r in reversed(run) if r.get("kind") == "llm_pick" and r.get("committed_at")), "")
+    if not build or build == "flexible":
+        return None
+    from . import context as cx
+    return cx.find_build(build) or build
 
 
 def review_last_run(deck: list[str] | None = None, build: str = "", won: bool | None = None,
@@ -345,14 +402,17 @@ def review_last_run(deck: list[str] | None = None, build: str = "", won: bool | 
     story = run_story(run, deck, build, won)
     say(f"review: reading the run ({len(run)} log records, story of {len(story)} characters)")
     t = time.time()
-    r = review(story, won, floor, build)
+    committed = run_build(run, build)
+    r = review(story, won, floor, committed)
     if r is None:
         say(f"review: the LLM gave no answer ({llm.last['error'] or 'unreadable'}); nothing written")
         return False
-    write_lessons(r, won, floor, build, asc)
-    rules = update_rules(r.get("lessons", []))
-    write_rules(rules)
-    say(f"review: lessons added to context/what_i_learned.md, {len(rules)} rules kept [{time.time() - t:.0f}s]")
+    write_lessons(r, won, floor, committed or "", asc)
+    rules = update_rules(r.get("lessons", []), committed)
+    for b, kept in rules.items():
+        write_rules(kept, b)
+    say("review: lessons added to context/what_i_learned.md, rules kept: "
+        + ", ".join(f"{len(kept)} {b or 'general'}" for b, kept in rules.items()) + f" [{time.time() - t:.0f}s]")
     for l in r.get("lessons", []):
         say(f"  lesson: {l}")
     return True

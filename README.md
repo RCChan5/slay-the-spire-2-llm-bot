@@ -56,7 +56,7 @@ published here). Without it the bot still plays with its built-in rules. Files i
 | `ironclad_play_guide.md` | Fallback when `builds/` is missing: Markdown with `## Build types at a glance`, `## Build 1:` to `## Build 4:`, `## Rules for the bot` |
 | `map_pathing_guide.md` | Markdown with numbered sections: `## 1.` core idea, `## 3.` fight types, `## 4.`/`## 7.`/`## 8.` Acts 1 to 3, `## 5.` shops, `## 6.` pivots, `## 11.` decision rules |
 
-The bot writes `what_i_learned.md` and `learned_rules.md` there itself after each run.
+The bot writes `what_i_learned.md` and the `learned_rules/` folder there itself after each run.
 
 ## How it works
 
@@ -250,11 +250,15 @@ The bot writes `what_i_learned.md` and `learned_rules.md` there itself after eac
     log into a short story (each fight with its enemies, HP lost each enemy turn against what the plan
     predicted, the death, card picks and skips with reasons, the build, campfires, events) and the local LLM
     reviews it: what happened, mistakes, what worked, lessons. They are added to
-    `context/what_i_learned.md`, and a second call keeps the top 10 rules in `context/learned_rules.md`,
-    which go into every fight and card-pick prompt. Lessons and rules must fit the play guide's strategy
+    `context/what_i_learned.md`, and a second call sorts them into `context/learned_rules/`: `general.md` for
+    any deck, and one file per build, named like the build's guide. Every fight, card, event, relic and shop
+    prompt gets 15 of these rules: general ones until the deck commits to a build, then up to 10 of that build's
+    own first and general ones after them (more general ones if the build has fewer). `MAX_RULES` in
+    `stsbot/review.py` is the 15; `python -m tools.rulestime` times other numbers (stop the bot first). An
+    older single `learned_rules.md` is used as the general list until `general.md` exists. Lessons and rules must fit the play guide's strategy
     (commit to a build, skip what does not serve it). It takes about 5 to 10 seconds, once per run (a restart
     on the game-over screen does not review again). `python -m stsbot.review` reviews the last run by hand;
-    `--story` only prints the story. The dashboard shows the rules and the latest review. Both files are
+    `--story` only prints the story. The dashboard shows the rules in use, all lists and the latest review. These files are
     written by the bot and kept out of git; edit or delete them freely.
 23. **Act route planning** (`stsbot/mapfull.py`, `stsbot/pathplan.py`, `context/map_pathing_guide.md`): on a
     fresh act map the bot scrolls through the whole map (about 3 screens; 3 wheel notches move it 0.222 of
