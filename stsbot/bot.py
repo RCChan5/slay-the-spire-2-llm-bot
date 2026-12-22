@@ -145,6 +145,7 @@ class Bot:
         self.ocr = Ocr()
         self.win: GameWindow | None = None
         self.text_cache: dict[tuple[int, str], tuple[str, str]] = {}
+        self.text_turn: int | None = None  # the turn whose card texts were checked (see recheck_texts)
         self.last_pointer: tuple[int, int] | None = None
         self.turns_played = 0
         self.state = Run.load()
@@ -350,10 +351,36 @@ class Bot:
         return lines, W, H
 
     # ---------- card text
+    def text_key(self, c: Combat, card: Card) -> tuple:
+        # The text only changes with the player's statuses (Strength, Weak), so it is kept across turns.
+        return card.name, tuple(sorted((k, v) for k, v in c.statuses.items() if k in TEXT_STATUSES))
+
+    def recheck_texts(self, c: Combat) -> None:
+        """Once a turn, read one attack again: a status drawn without a number (Shrink: 30% less damage) is not
+        noticed otherwise, and the card texts kept from the turn before would promise too much damage."""
+        if not self.play or c.turn == self.text_turn:
+            return
+        self.text_turn = c.turn
+        for card in c.hand:
+            key = self.text_key(c, card)
+            old = self.text_cache.get(key)
+            before = re.findall(r"(\d+)\s*damage", old[1], re.I) if old else []
+            if not before:
+                continue
+            del self.text_cache[key]
+            new = self.card_text(c, card)
+            now = re.findall(r"(\d+)\s*damage", new[1], re.I)
+            if not now:  # not read this time
+                self.text_cache[key] = old
+            elif now != before:
+                self.say(f"  {card.name} now does {now[0]} damage instead of {before[0]}: reading the cards again")
+                self.text_cache.clear()
+                self.text_cache[key] = new
+            return
+
     def card_text(self, c: Combat, card: Card) -> tuple[str, str]:
         """Hover the card and read its kind and text from the raised card."""
-        # The text only changes with the player's statuses (Strength, Weak), so it is kept across turns.
-        key = (card.name, tuple(sorted((k, v) for k, v in c.statuses.items() if k in TEXT_STATUSES)))
+        key = self.text_key(c, card)
         if key in self.text_cache:
             return self.text_cache[key]
         if not self.play:
@@ -702,6 +729,7 @@ class Bot:
         self.reread_intents(c)
         saved = {d.name: (d.kind, d.text) for d in self.state.deck.cards}
         costs = {d.name: d.cost for d in self.state.deck.cards if d.cost is not None}
+        self.recheck_texts(c)
         for card in c.hand:
             kind, text = self.card_text(c, card)
             card.effects = effects_for(card.name, text, kind, saved)

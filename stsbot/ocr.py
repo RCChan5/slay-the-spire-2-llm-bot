@@ -11,6 +11,7 @@ Adapted from the author's screen assistant.
 from __future__ import annotations
 
 import os
+import re
 import sys
 from dataclasses import dataclass
 
@@ -34,6 +35,7 @@ class Line:
         return x + w / 2, y + h / 2
 
 
+OUT_OF = re.compile(r"^(\d{1,3})\s*%\s*(\d{1,3})$")
 WHOLE_SCREEN = 1200  # pixels; pictures at least this wide are the whole window, not a crop
 
 
@@ -100,7 +102,8 @@ class Ocr:
         """(text, score, corner points) of every line found."""
         if self.device == "onnx":
             r = self._ocr(img)
-            return [] if r.txts is None else zip(r.txts, r.scores, r.boxes)
+            # Now and then the slash of a health number is read as a percent sign ("80%80").
+            return [] if r.txts is None else zip((OUT_OF.sub(r"\1/\2", t) for t in r.txts), r.scores, r.boxes)
         return [found for res in self._ocr.predict(img)
                 for found in zip(res["rec_texts"], res["rec_scores"], res["rec_polys"])]
 
