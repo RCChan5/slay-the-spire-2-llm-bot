@@ -317,7 +317,7 @@ def parse_intent_tooltip(text: str) -> tuple[bool | None, int, int]:
         return False, 0, 1
     # Only what it intends counts: beside it may stand the tooltip of a power ("Increases attack damage by 2.", which
     # made the Knowledge Demon attack when it did not).
-    m = re.search(r"\bintends?|\battack\s*for\b", text, re.I)
+    m = re.search(r"\bintends?|\bto\s+attack\b|\battack\s*for\b", text, re.I)  # "intends" may be cut off
     if m is None:
         return None, 0, 1
     says = text[m.start():]
