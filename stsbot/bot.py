@@ -185,6 +185,7 @@ class Bot:
         self.relic_slots = -1  # how many relic icons were there when last read
         self.map_tries = 0
         self.room_unfinished = (-1, 0)  # (floor, how often its map opened before the room was finished)
+        self.floor_x = 0.443  # where the floor number was last read (this is with 3 potion slots)
         self.chest_looks = 0  # how often the middle of an open chest was pointed at
         self.synced_floor = -1
         self.last_room = ""  # the kind of room last chosen on the map (a treasure room needs its chest clicked)
@@ -498,19 +499,18 @@ class Bot:
             powers = self.monster_powers(who) if who is not c else []
             for fx, fy, n in who.status_slots:
                 name = self.statuses.identify(img, fx, fy)
-                if name is None and powers:
-                    # Not recognised: the monster data says which power it starts with (Vantom: Slippery 9).
-                    left = [p for p in powers if p not in who.statuses]
-                    if len(left) == 1:
-                        name = left[0]
-                        self.statuses.learn(name, img, fx, fy)
-                        self.say(f"  learned status icon from the monster data: {name}")
                 if name is None and self.play and not self.statuses.is_unknown(img, fx, fy):
                     ix, iy = icon_center(fx, fy)
                     text = self.tooltip(ix, iy, (ix - 0.3, ix + 0.3, iy - 0.35, iy + 0.12))
                     hovered = True
-                    name = name_from_tooltip(text)
-                    if name:
+                    name = name_from_tooltip(text, powers)
+                    left = [p for p in powers if p not in who.statuses]
+                    if name is None and not text.strip() and c.turn == 1 and len(left) == 1:
+                        # No tooltip read: the monster data says which power it starts with (Vantom: Slippery 9).
+                        # Not learned: later in a fight this once saved Strength's sword as Reattach.
+                        name = left[0]
+                        self.say(f"  status icon taken from the monster data: {name}")
+                    elif name:
                         self.statuses.learn(name, img, fx, fy)
                         self.say(f"  learned status icon: {name}")
                     else:
@@ -1309,7 +1309,12 @@ class Bot:
                 if any(r.reachable for r in m.rooms):
                     break
             none = not any(r.reachable for r in m.rooms)
-            if none and any(l.text.strip().lower() == "proceed" and l.center[0] / W > 0.8 for l in lines):
+            # With no room above this one the boss is next, and it never reads as a room that can be entered: go for
+            # it first (further down), and back to the room only if that click had no effect.
+            boss_next = (m.current is not None and self.map_tries == 0
+                         and not any(r.y < m.rooms[m.current].y - 0.04 for r in m.rooms))
+            if (none and not boss_next
+                    and any(l.text.strip().lower() == "proceed" and l.center[0] / W > 0.8 for l in lines)):
                 # The room's own Proceed shows through: the map was opened before the room was finished (while
                 # a campfire was still healing), so no room can be entered. Back to the room, and Proceed again.
                 n = self.room_unfinished[1] + 1 if self.room_unfinished[0] == s.floor else 1
@@ -2369,8 +2374,12 @@ class Bot:
             return False
         bar = read_top_bar(lines, W, H)
         if bar.floor is None:  # the floor number is small: read it again larger
-            got = [t for t, fx, fy in self.crop_read(img, 0.42, 0.47, 0.0, 0.065, 2.0) if DIGITS.match(t)]
-            bar.floor = int(got[0]) if got else None
+            # From just right of the stairs icon, which reads as a 1 (floor 5 came out as 15).
+            got = [int(t) for t, fx, fy in self.crop_read(img, self.floor_x - 0.012, self.floor_x + 0.028, 0.0, 0.065, 2.0)
+                   if DIGITS.match(t)]
+            bar.floor = got[0] if got and got[0] >= self.state.floor else None  # a new run needs the clear read
+        else:
+            self.floor_x = bar.floor_x
         note = self.state.see(bar)
         pile = next((l.text for l in lines if l.center[1] / H > 0.9
                      and re.search(r"choose\s*(a|\d+)\s*cards?\s*to\s*(put|add|return|place)", l.text, re.I)), None)
