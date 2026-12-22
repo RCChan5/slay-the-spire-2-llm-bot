@@ -522,9 +522,19 @@ class Bot:
             if key in self.intent_cache:
                 e.intent_attack, dmg, hits = self.intent_cache[key]
             elif self.play:
+                red = red_icon(img, nx, ny)
                 text = self.tooltip(nx + 0.016, ny - 0.02, (nx - 0.3, nx + 0.08, ny - 0.1, ny + 0.14))
                 hovered = True
                 attack, dmg, hits = parse_intent_tooltip(text)
+                if attack is None or (red and not attack):  # once more, nearer the number, on both sides of it
+                    first = text
+                    text = self.tooltip(nx + 0.007, ny - 0.015, (nx - 0.3, nx + 0.3, ny - 0.15, ny + 0.2))
+                    attack, dmg, hits = parse_intent_tooltip(text)
+                    if attack is None or (red and not attack):
+                        attack, dmg, hits = True, 0, 1  # the number on the screen counts: never walk into a hit
+                    self.say(f"  intent {e.intent_damage}: {'red' if red else 'not red'}, tooltip {first[:60]!r}, then "
+                             f"{text[:60]!r}: {'an attack' if attack else 'not an attack'}")
+                    self.log(kind="intent_unclear", number=e.intent_damage, red=red, first=first, second=text, attack=attack)
                 e.intent_text = text
                 e.intent_attack = attack
                 self.intent_cache[key] = (attack, dmg, hits)
