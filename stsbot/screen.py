@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from .relicrules import NONE, Rules
 from .cards import Effects
 from .ocr import Line
 
@@ -81,6 +82,14 @@ class Combat:
     player_x: float = 0.25
     statuses: dict[str, int] = field(default_factory=dict)
     status_slots: list[tuple[float, float, int]] = field(default_factory=list)
+    tender: bool = False  # each card played lowers Strength and Dexterity by 1 until the end of the turn
+    double_in: int | None = None  # turns until the next block card is doubled (0: now, None: never; turnwatch.py)
+    double_every: int = 0  # turns that doubling then sleeps (0: it does not come back)
+    relics: Rules = NONE  # what the relics do in a fight (relicrules.py)
+    attacks: int = 0  # Attacks, Skills and all cards played this turn, and Powers this fight
+    skills: int = 0
+    played: int = 0
+    powers: int = 0
 
     def summary(self) -> str:
         hand = ", ".join(f"{c.name}({c.cost})" for c in self.hand)

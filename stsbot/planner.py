@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field, replace
 
+from .relicrules import NONE, Gain, after_card, at_end
 from .screen import Card, Combat
 
 UPGRADE_HAND_VALUE = 1.5  # Armaments: a card in hand gets better for the rest of the fight
@@ -51,15 +52,48 @@ class _Foe:
     ghost: bool = False  # Intangible: every hit this turn deals 1
     cap: int = 0  # Hard to Kill: no hit takes more HP than this (0: no such power)
 
+    def take(self, hit: int, boot: int = 0) -> None:
+        """One hit. boot: attack damage that gets through counts as at least this (The Boot)."""
+        if self.slippery > 0:  # Slippery: this hit deals 1 and uses a stack
+            hit = 1
+            self.slippery -= 1
+        if self.ghost:
+            hit = min(hit, 1)
+        soak = min(self.block, hit)
+        self.block -= soak
+        lost = hit - soak
+        if 0 < lost < boot and not self.ghost:
+            lost = boot
+        lost = min(lost, self.cap) if self.cap else lost
+        if self.shell is not None:
+            lost = min(lost, self.shell)
+            self.shell -= lost
+        self.hp -= lost
+
+
+def _relic_hits(foes: list[_Foe], gain: Gain) -> None:
+    """Damage from relics. A random target is taken to be the enemy with the most HP: no kill is counted on."""
+    for f in foes:
+        if gain.all and f.hp > 0:
+            f.take(gain.all)
+    for d in gain.one:
+        alive = [f for f in foes if f.hp > 0]
+        if alive:
+            max(alive, key=lambda f: f.hp).take(d)
+
 
 def _score(foes: list[_Foe], start: list[_Foe], block: int, strength: int, powers: int, draws: int,
            self_damage: int = 0, hp_loss: int = 0, power_value: float = 7.0,
-           hp_weight: float = HP_LOSS_WEIGHT) -> tuple[float, str]:
+           hp_weight: float = HP_LOSS_WEIGHT, half: bool = False, most_loss: int = 0) -> tuple[float, str]:
     dealt = sum(max(0, s.hp - f.hp) for s, f in zip(start, foes))
     kills = sum(1 for s, f in zip(start, foes) if s.hp > 0 and f.hp <= 0)
     incoming = sum(int(f.incoming * (0.75 if f.weak else 1.0)) for f in foes if f.hp > 0)
+    if half:  # Diamond Diadem
+        incoming //= 2
     incoming += self_damage  # status cards in hand that hurt at the end of the turn (Infection, Burn)
     loss = max(0, incoming - block) + hp_loss  # hp_loss: Beckon and the like, which block does not stop
+    if most_loss:  # Beating Remnant
+        loss = min(loss, most_loss)
     alive = [f for f in foes if f.hp > 0]
     debuffs = sum(min(f.vuln, 3) * VULN_VALUE + min(f.weak, 3) * WEAK_VALUE for f in alive)
     if not alive:
@@ -99,10 +133,26 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
     power_value = POWER_VALUE * power_weight * (1.4 if c.turn <= 2 else 1.0 if c.turn <= 4 else 0.7)
     if sum(e.hp for e in c.enemies if e.hp > 0) <= 20:
         power_value *= 0.4  # the fight is nearly over
-    self_damage, hp_loss = pain(frozenset())
     by_first: dict = {}
-    score, why = _score(start, start, c.block, 0, 0, 0, self_damage, hp_loss, power_value, hp_weight)
-    best = Plan(score=score, why=why, block_after=c.block)
+    relics = c.relics
+
+    def rate(foes: list[_Foe], used, block: int, strength: int, powers: int, draws: int) -> tuple[float, str, int]:
+        """_score once the relics have acted at the end of the turn, and the block then."""
+        sd, hl = pain(used)
+        half = False
+        if relics is not NONE:
+            cards = [hand[i].effects.kind for i in used if hand[i].effects and hand[i].effects.kind != "Potion"]
+            half = relics.few_cards_half and c.played + len(cards) <= 2
+            end = at_end(relics, block, len(hand) - len(used), c.attacks + cards.count("Attack"), c.turn)
+            block += end.block
+            if end.all or end.one:
+                foes = [replace(f) for f in foes]
+                _relic_hits(foes, end)
+        s, why = _score(foes, start, block, strength, powers, draws, sd, hl, power_value, hp_weight, half, relics.most_loss)
+        return s, why, block
+
+    score, why, after = rate(start, frozenset(), c.block, 0, 0, 0)
+    best = Plan(score=score, why=why, block_after=after)
     seen: set = set()
 
     def go(used: frozenset, energy: int, foes: list[_Foe], block: int, strength: int, powers: int, draws: int,
@@ -114,8 +164,7 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
         if key in seen:
             return
         seen.add(key)
-        sd, hl = pain(used)
-        s, why = _score(foes, start, block, strength, powers, draws, sd, hl, power_value, hp_weight)
+        s, why, after = rate(foes, used, block, strength, powers, draws)
         s += ENERGY_LEFT * energy  # equal outcome for less energy: the most efficient block (user rule)
         played = [hand[i].effects for i in used if hand[i].effects]
         s += UPGRADE_HAND_VALUE * sum(1 for e in played if e.upgrades_hand)
@@ -125,12 +174,14 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
             why += f", pay {own} HP"
         s += CLEAR_BAD_VALUE * min(bad_in_hand, sum(e.clears_hand for e in played))
         if s > best.score + 1e-9:
-            best = Plan(list(actions), s, why, block)
+            best = Plan(list(actions), s, why, block_after=after)
         if options is not None and actions:
             first = (hand[actions[0].card].name, actions[0].target)
             if first not in by_first or s > by_first[first].score:
-                by_first[first] = Plan(list(actions), s, why, block)
+                by_first[first] = Plan(list(actions), s, why, block_after=after)
         if all(f.hp <= 0 for f in foes):
+            return
+        if relics.most_cards and c.played + len(used) >= relics.most_cards:
             return
         tried: set = set()
         for i, card in enumerate(hand):
@@ -148,6 +199,13 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
             if e.cheaper:  # the cost read already counts the Attacks played before this plan
                 cost = max(0, cost - e.cheaper * sum(1 for j in used if hand[j].effects and hand[j].effects.kind == "Attack"))
             hits = e.hits
+            gone = [hand[j].effects for j in used if hand[j].effects and hand[j].effects.kind != "Potion"]
+            less = len(gone) if c.tender and e.kind != "Potion" else 0  # Tender: 1 less for each card before it
+            attacks = c.attacks + sum(g.kind == "Attack" for g in gone) + (e.kind == "Attack")
+            agile = (attacks - (e.kind == "Attack")) // 3 - c.attacks // 3 if "dexterity" in relics.third_attack else 0
+            gain = max(0, e.block - less + agile) if e.block else 0
+            if c.double_in == 0 and e.kind != "Potion" and not any(g.block for g in gone):
+                gain *= 2  # only the first block card is doubled
             if card.x_cost:  # X: all the energy left, once per energy
                 if energy < 1:
                     continue
@@ -166,34 +224,29 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
                 if e.damage:
                     for j in hit_targets:
                         potion = e.kind == "Potion"  # Strength and Vulnerable do not change a potion's damage
-                        per = e.damage + (0 if potion else strength)
+                        per = e.damage if potion else max(0, e.damage + strength - less)
                         if nf[j].vuln and not potion:
-                            per = int(per * 1.5)
+                            per = int(per * (1.5 + relics.vulnerable))
                         for _ in range(hits):
-                            hit = per
-                            if nf[j].slippery > 0:  # Slippery: this hit deals 1 and uses a stack
-                                hit = 1
-                                nf[j].slippery -= 1
-                            if nf[j].ghost:
-                                hit = min(hit, 1)
-                            soak = min(nf[j].block, hit)
-                            nf[j].block -= soak
-                            lost = min(hit - soak, nf[j].cap) if nf[j].cap else hit - soak
-                            if nf[j].shell is not None:
-                                lost = min(lost, nf[j].shell)
-                                nf[j].shell -= lost
-                            nf[j].hp -= lost
+                            nf[j].take(per, 0 if potion else relics.boot)
                 for j in hit_targets:
                     nf[j].vuln += e.vulnerable
                     nf[j].weak += e.weak
-                go(used | {i}, energy - cost + e.energy, nf, block + e.block, strength + e.strength,
-                   powers + (1 if e.kind == "Power" else 0), draws + e.draw, actions + [Action(i, t)])
+                more = None if e.kind == "Potion" else after_card(
+                    relics, e.kind, cost, e.exhaust, attacks, c.skills + sum(g.kind == "Skill" for g in gone) + (e.kind == "Skill"),
+                    c.powers + sum(g.kind == "Power" for g in gone) + (e.kind == "Power"))
+                if more:
+                    _relic_hits(nf, more)
+                more = more or Gain()
+                go(used | {i}, energy - cost + e.energy, nf, block + gain + more.block, strength + e.strength + more.strength,
+                   powers + (1 if e.kind == "Power" else 0), draws + (0 if relics.no_draw else e.draw + more.draw),
+                   actions + [Action(i, t)])
 
     go(frozenset(), c.energy, start, c.block, 0, 0, 0, [])
     if options is not None:
         options.extend(sorted(by_first.values(), key=lambda p: -p.score))
-        options.append(Plan([], _score(start, start, c.block, 0, 0, 0, self_damage, hp_loss, power_value, hp_weight)[0],
-                            "end turn now", c.block))
+        now, _, after = rate(start, frozenset(), c.block, 0, 0, 0)
+        options.append(Plan([], now, "end turn now", block_after=after))
     return best
 
 

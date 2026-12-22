@@ -45,8 +45,10 @@ from .devshots import ShopCapture
 from . import giant, ideas, lookahead, solo, unstick
 from . import runlog
 from .foresee import Foresight, Seen
+from .relicrules import rules as relic_rules
 from .runlog import VERSION
 from .treasure import closed_chest, find_relics
+from .turnwatch import TurnWatch
 from .brain import (committed_build, decide_deck_select, decide_event, decide_pile_pick, decide_relic, decide_shop,
                     decide_upgrade)
 from . import shop as sh
@@ -186,6 +188,11 @@ def boss_name(text: str, act: int) -> str:
     return found or ""
 
 
+def looks_like_relic(tooltip: str) -> bool:
+    """A name and a description, not the scraps of the map behind an empty place ("B", "3 Legend")."""
+    return len(re.findall(r"[A-Za-z]{2,}", tooltip)) >= 4 and "legend" not in tooltip.lower()
+
+
 class Bot:
     def __init__(self, play: bool, max_turns: int | None = None, resume: bool = True, still_secs: float = 5.0,
                  max_runs: int | None = None, draw: bool = True, use_llm: bool = True, stop_at_map: bool = False,
@@ -239,6 +246,7 @@ class Bot:
         self.grid_pick: str | None = None  # the card clicked on a "Choose a card to Enchant." grid
         self.grid_tries = (-1, "", 0)  # (floor, prompt, how often), to give up on a grid that stays
         self.relic_slots = -1  # how many relic icons were there when last read
+        self.relic_end = 0  # places in the bar up to the last real relic
         self.map_tries = 0
         self.room_unfinished = (-1, 0)  # (floor, how often its map opened before the room was finished)
         self.eruption = giant.Eruption()  # the Waterfall Giant's explosion after 0 HP
@@ -250,6 +258,7 @@ class Bot:
         self.shell_seen: tuple | None = None  # (turn, enemy x) whose Hardened Shell showed a number
         self.event_added: tuple | None = None  # the event option whose card was put into the tracked deck
         self.floor_x = 0.443  # where the floor number was last read (this is with 3 potion slots)
+        self.watch = TurnWatch()
         self.minus: dict[str, bool] = {}  # is this fight's Strength or Dexterity below 0?
         self.chest_looks = 0  # how often the middle of an open chest was pointed at
         self.synced_floor = -1
@@ -422,6 +431,7 @@ class Bot:
         self.solo.doubt(time.time())  # or have opened another run
         self.single = False
         self.text_cache.clear()  # the user may have played cards meanwhile
+        self.watch.turn = self.watch.ended = None  # or turns
         self.intent_cache.clear()
         self.clear_intents.clear()
         self.say("resumed")
@@ -489,8 +499,10 @@ class Bot:
 
     # ---------- card text
     def text_key(self, c: Combat, card: Card) -> tuple:
-        # The text only changes with the player's statuses (Strength, Weak), so it is kept across turns.
-        return card.name, tuple(sorted((k, v) for k, v in c.statuses.items() if k in TEXT_STATUSES))
+        # The text only changes with the player's statuses (Strength, Weak), Tender and a relic that doubles block,
+        # so it is kept across turns.
+        more = (("Tender", self.watch.cards) if self.watch.tender else (), c.double_in == 0)
+        return card.name, tuple(sorted((k, v) for k, v in c.statuses.items() if k in TEXT_STATUSES)), more
 
     def recheck_texts(self, c: Combat) -> None:
         """Once a turn, read one attack again: a status drawn without a number (Shrink: 30% less damage) is not
@@ -1233,6 +1245,8 @@ class Bot:
             if name == "Strength" and less not in c.statuses:
                 n = c.statuses[name] = doubled_digit(n, pairs)
             found = is_minus(n, pairs, 0.75 if less in c.statuses else 1.0)
+            if found is None and c.tender and name == "Dexterity" and self.watch.cards:
+                found = n == self.watch.cards  # Tender took it below 0, and no block card in hand shows it
             if found is not None:
                 self.minus[name] = found
             if self.minus.get(name):
@@ -1328,6 +1342,10 @@ class Bot:
         c = read_combat(lines, W, H)
         if c is None:
             return False
+        wrong = self.watch.see(c)
+        if wrong is not None:
+            self.say(f"  the turn number was read as {wrong}; it is turn {c.turn}")
+        c.double_in, c.double_every = self.watch.doubles_in(self.relics)
         # Names clipped by OCR ("Pommel Stril") are put right from the tracked deck, "+" read as "t" too.
         known = {d.name for d in self.state.deck.cards}
         for card in c.hand:
@@ -1365,7 +1383,15 @@ class Bot:
                 card.cost = costs[card.name]
             if (c.turn, card.name) in self.blocked:
                 card.effects.unplayable = True
+        self.watch.mark(c, [cx.monster(n) if n and cx.available() else None for n in names],
+                        [parse(d.get("text_upgraded" if x.name.endswith("+") else "text") or "",
+                               str(d.get("type", "")).title()).block
+                         if cx.available() and (d := cx.card(x.name)) else 0 for x in c.hand])
         self.fix_signs(c)
+        if ideas.on("relics"):
+            c.relics = relic_rules(self.relics)
+        c.attacks, c.skills = self.watch.kinds["Attack"], self.watch.kinds["Skill"]
+        c.played, c.powers = self.watch.cards, self.watch.powers
         if self.play and c.hand:
             self.move(*REST)
             pause(0.1)
@@ -1498,6 +1524,7 @@ class Bot:
                 if self.card_was_played(c):
                     aim = "" if a.target is None else f" -> enemy {a.target + 1}"
                     self.state.notes.played(c.turn, card.name + aim)
+                    self.watch.played(c, a.card)
                     self.state.save()
                     break
                 self.say(f"  {card.name} did not play (drop {i + 1} of {len(drops)} missed)")
@@ -1512,6 +1539,7 @@ class Bot:
             self.guard()
             inputs.click(self.win, *END_TURN)
             self.state.notes.turn_ended(c.turn)
+            self.watch.end_turn(c)
             self.state.save()
             self.remember_pointer()
             self.move(*REST)
@@ -1867,16 +1895,31 @@ class Bot:
             if float((cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY) > 80).mean()) < 0.08:
                 break  # an empty slot: the bar ends here
             filled.append(x)
-        if len(filled) == self.relic_slots:
+        same = len(filled) == self.relic_slots
+        if same and len(filled) <= self.relic_end:
             return
-        names = []
-        for x in filled:
-            text = self.tooltip(x, RELIC_Y, (x - 0.01, x + 0.3, RELIC_Y + 0.015, RELIC_Y + 0.22))
-            words = text.split()
-            name = next((" ".join(words[:k]) for k in (3, 2, 1) if len(words) >= k and cx.relic(" ".join(words[:k]))),
-                        None)
-            if name:
-                names.append(cx.relic(name)["name"])
+        # The map behind the bar can be bright, and then empty places count as filled. With as many as before, only the
+        # place after the last relic can hold something new.
+        start = self.relic_end if same else 0
+        names, end, gap = list(self.relics) if same else [], start, 0
+        for k in range(start, len(filled)):
+            x = filled[k]
+            text = " ".join(self.tooltip(x, RELIC_Y, (x - 0.01, x + 0.3, RELIC_Y + 0.015, RELIC_Y + 0.22)).split())
+            known = cx.relic_in(text)
+            if not known and not looks_like_relic(text):
+                gap += 1
+                if same or gap == 2:
+                    break  # the bar ended before this
+                continue
+            if not known:  # not in the list: the LLM gets its description as it was read
+                self.say(f"  relic not recognized: {text[:160]}")
+                self.log(kind="relic_unread", text=text[:300])
+            names.append(known["name"] if known else text[:200])
+            end, gap = k + 1, 0
+        self.relic_end = end
+        if same and names == self.relics:
+            self.move(*REST)
+            return
         self.move(*REST)
         self.relics, self.relic_slots = names, len(filled)
         self.say(f"  relics: {', '.join(names) or 'none read'}")
@@ -1890,7 +1933,7 @@ class Bot:
             self.chest_looks += 1
             x, y = CHEST_RELIC
             words = self.tooltip(x, y, (x - 0.03, x + 0.3, y - 0.05, y + 0.2)).split()
-            if any(cx.relic(" ".join(words[:k])) for k in (3, 2, 1) if len(words) >= k):
+            if cx.relic_in(" ".join(words)):
                 spots = [CHEST_RELIC]
             self.move(*REST)
         if not spots:
@@ -1899,10 +1942,8 @@ class Bot:
         for x, y in spots:
             text = self.tooltip(x, y, (x - 0.03, x + 0.3, y - 0.05, y + 0.2))
             words = text.split()
-            name = next((" ".join(words[:k]) for k in (3, 2, 1) if len(words) >= k and cx.relic(" ".join(words[:k]))),
-                        " ".join(words[:2]))
-            known = cx.relic(name)
-            relics.append((known["name"] if known else name, text))
+            known = cx.relic_in(text)
+            relics.append((known["name"] if known else " ".join(words[:2]), text))
         self.move(*REST)
         self.say("treasure: " + ", ".join(n for n, _ in relics))
         pick = self.pick_relic(relics, "chest", kind="treasure", step="relic")
@@ -2188,6 +2229,7 @@ class Bot:
                 self.state.ascension = int(asc)
             self.review_unreviewed()
             self.state.new_run()  # a new deck from the start, not only when the floor number drops
+            self.relic_slots, self.relic_end = -1, 0
             self.event_added = None
             self.say(f"  new run: tracked deck reset to the starter deck ({len(self.state.deck.cards)} cards)")
             self.log(kind="new_run", ascension=asc, version=VERSION, off=sorted(ideas.off))
@@ -2547,7 +2589,7 @@ class Bot:
                 if w.price > gold or (w.kind == "potion" and not run.potion_room):
                     continue  # cannot be bought: not worth a hover
                 w.name, w.text = self.ware_tooltip(w)
-                known = cx.relic(w.name) if w.kind == "relic" and w.name else None
+                known = cx.relic(w.name, w.text) if w.kind == "relic" and w.name else None
                 w.name = known["name"] if known else w.name
             if w.name or w.kind == "removal":
                 offered[w.kind].append(w)
@@ -2902,6 +2944,7 @@ class Bot:
             self.shell_seen = None
             self.minus.clear()
             self.eruption = giant.Eruption()
+            self.watch = TurnWatch()
             self.foresight = Foresight(cx.monster)
             self.intent_places.clear()
             self.doubts_checked.clear()
