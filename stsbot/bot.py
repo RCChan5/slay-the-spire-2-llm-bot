@@ -180,6 +180,7 @@ class Bot:
         self.grid_tries = (-1, "", 0)  # (floor, prompt, how often), to give up on a grid that stays
         self.relic_slots = -1  # how many relic icons were there when last read
         self.map_tries = 0
+        self.room_unfinished = (-1, 0)  # (floor, how often its map opened before the room was finished)
         self.chest_looks = 0  # how often the middle of an open chest was pointed at
         self.synced_floor = -1
         self.last_room = ""  # the kind of room last chosen on the map (a treasure room needs its chest clicked)
@@ -1040,14 +1041,26 @@ class Bot:
             acted = self.follow_teammates(m)
             if acted is not None:
                 return acted
-        if self.play and m.current is None and not any(r.reachable for r in m.rooms):
+        if self.play and not any(r.reachable for r in m.rooms):
             for _ in range(3):  # rooms that can be entered pulse, and one look can miss them
                 pause(0.35)
                 img = self.frame()
                 m = read_map(img)
                 if any(r.reachable for r in m.rooms):
                     break
-            ancient = None if any(r.reachable for r in m.rooms) else ancient_point(img, m.rooms)
+            none = not any(r.reachable for r in m.rooms)
+            if none and any(l.text.strip().lower() == "proceed" and l.center[0] / W > 0.8 for l in lines):
+                # The room's own Proceed shows through: the map was opened before the room was finished (while
+                # a campfire was still healing), so no room can be entered. Back to the room, and Proceed again.
+                n = self.room_unfinished[1] + 1 if self.room_unfinished[0] == s.floor else 1
+                self.room_unfinished = (s.floor, n)
+                if n > 3:
+                    raise Stuck("the map opens, but the game does not let the bot leave this room")
+                self.say("map: the room is not finished yet; going back to it")
+                self.log(kind="map", choice="back to the room", play=self.play)
+                self.press(shopread.BACK, 2.5)
+                return True
+            ancient = ancient_point(img, m.rooms) if none and m.current is None else None
             if ancient is not None:
                 if self.map_tries >= 3:
                     raise Stuck("clicking the Ancient at the start of the act had no effect")
@@ -1704,7 +1717,7 @@ class Bot:
         inputs.click(self.win, *opts[pick])
         self.remember_pointer()
         self.move(*REST)
-        pause(1.5)
+        pause(4.0 if pick == "rest" else 1.5)  # Proceed during the healing opens a map with no way on
         return True
 
     def upgrade_step(self, img, lines, W, H) -> bool:
