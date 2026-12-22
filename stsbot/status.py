@@ -19,11 +19,12 @@ ICONS = ROOT / "data" / "status_icons"
 KNOWN = ["Vulnerable", "Weak", "Strength", "Dexterity", "Frail", "Artifact", "Ritual", "Thorns", "Metallicize",
          "Plated Armor", "Poison", "Regen", "Intangible", "Barricade", "Shrink", "Shrunk", "Enrage", "Curl Up",
          "Angry", "Sharp Hide", "Spore Cloud", "Slow", "Constrict", "Entangled", "No Draw", "Hex", "Rage",
-         "Slippery", "Hard to Kill", "Hardened Shell", "Vigor", "Plow",
+         "Slippery", "Hard to Kill", "Hardened Shell", "Vigor",
          # Powers of the player's cards. Their texts name other statuses ("gain 1 Strength").
          "Rupture", "Demon Form", "Feel No Pain", "Dark Embrace", "Corruption", "Juggernaut", "Flame Barrier",
          "Crimson Mantle", "Aggression", "Hellraiser", "Juggling", "Inferno", "Pyre", "Stampede", "Unmovable",
-         "Vicious", "Cruelty", "Plating"]
+         "Vicious", "Cruelty", "Plating",
+         "Plow"]
 
 # Icon position relative to its stack number, and sizes, as fractions of the window.
 ICON_DX, ICON_DY = -0.009, -0.012
