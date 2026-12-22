@@ -81,7 +81,8 @@ The bot writes `what_i_learned.md` and the `learned_rules/` folder there itself 
    blocked. A clear number on screen always wins. The next turn's move goes into the prompt.
    **Looking ahead** (`stsbot/lookahead.py`): the best turn and a few that block less are each played on for three
    turns, six times, with cards drawn at random. The one that loses the least HP in the end goes first to the LLM, so
-   it can take a little damage now to end a fight sooner. It knows no relics and few powers.
+   it can take a little damage now to end a fight sooner. It plays out the
+   Waterfall Giant's explosion and some lasting Powers, but knows no relics.
 6. **Bot** (`stsbot/bot.py`): plays the first card of the best plan by dragging it onto its target,
    reads the screen again, re-plans, and clicks End Turn when nothing is worth playing.
 7. **Intents and statuses**: small numbers are read again at 2x to 3x zoom. In play mode each intent is
@@ -340,15 +341,16 @@ The bot writes `what_i_learned.md` and the `learned_rules/` folder there itself 
 
 ### Additions that can be switched off
 
-`STSBOT_OFF=lookahead,boss` (an environment variable) turns these off by name:
+The environment variables `STSBOT_OFF=lookahead` and `STSBOT_ON=boss,campfire` switch these by name. `boss` and
+`campfire` are off unless switched on: in `tools/ideasbench.py` they did not make the LLM's answers better.
 
 | Name | What it adds |
 | --- | --- |
 | `patterns` | Doubts a missing attack number when the enemy's order of moves says attack |
 | `lookahead` | Plays different turns on for three turns before the LLM chooses |
-| `boss` | Reads the act's boss from the top bar once per act and tells the LLM on picks, shops, events, routes and upgrades |
+| `boss` (off) | Reads the act's boss from the top bar once per act and tells the LLM on picks, shops, events, routes and upgrades |
 | `rules` | Sends only the learned rules that fit the decision (fight, card pick, shop, event, campfire) |
-| `campfire` | The LLM picks which card to upgrade. Resting below 75% HP stays a fixed rule |
+| `campfire` (off) | The LLM picks which card to upgrade. Resting below 75% HP stays a fixed rule |
 
 `python -m tools.ideasbench` asks the LLM the same questions with and without them, while the bot is stopped.
 Every finished run adds a line to `data/runs.jsonl` with the bot's version, the floor and the HP lost;
