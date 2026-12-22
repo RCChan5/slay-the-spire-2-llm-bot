@@ -281,6 +281,11 @@ check("an event that tells of defeat, with HP left (run 6)", (screen_kind([TOP] 
       ("unknown", "game_over"))
 check("a short title counts with HP left", screen_kind([TOP, Line("Victory!", (900, 300, 200, 40), 1.0)], 1920, 1080), "game_over")
 
+DEAD = [Line("0/80", (150, 20, 80, 20), 1.0)] + [Line(t, (900, 250 + 50 * i, 120, 30), 1.0) for i, t in enumerate(
+    ("Devastation", "Death is whimsical today.", "99", "2", "10", "5", "Anchor", "1"))] + [Line("Continue", (900, 900, 120, 40), 1.0)]
+check("a new title with many lines, and no HP left", (screen_kind(DEAD, 1920, 1080), screen_kind([TOP] + DEAD[1:], 1920, 1080)),
+      ("game_over", "unknown"))
+
 # The boss's zoomed-out fight, run 4: Strength 3 under the bar was read as 3 block.
 from stsbot.screen import read_combat  # noqa: E402
 

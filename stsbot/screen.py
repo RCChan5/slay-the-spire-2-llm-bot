@@ -147,7 +147,9 @@ def screen_kind(lines: list[Line], W: int, H: int) -> str:
     # The title changes ("Desecrated", "Defeated!"), the buttons do not. An event's options stand further right.
     # "Main Menu" comes with the run's points, so with many lines; "Continue" could be a button of something else then.
     low = {l.text.strip().lower().rstrip(".!") for l, fx, fy in _frac(lines, W, H) if 0.4 < fx < 0.6 and fy > 0.7}
-    if "main menu" in low or ("continue" in low and len(lines) <= 8):
+    dead = any((m := FRAC.match(l.text.strip())) and int(m.group(1)) == 0 for l, fx, fy in _frac(lines, W, H)
+               if fy < 0.06 and fx < 0.2)  # "Devastation" came with ten lines
+    if "main menu" in low or ("continue" in low and (dead or len(lines) <= 8)):
         return "game_over"
     if "neow" in texts and not re.search(r"\bproceed\b", texts):
         return "neow"
