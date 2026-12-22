@@ -725,54 +725,6 @@
  ],
  "camps": [
   {
-   "seed": 5001,
-   "deck": [
-    "Strike",
-    "Strike",
-    "Strike",
-    "Strike",
-    "Defend",
-    "Defend",
-    "Defend",
-    "Defend",
-    "Bash",
-    "Whirlwind",
-    "Bludgeon",
-    "Hemokinesis",
-    "Shrug It Off",
-    "Breakthrough",
-    "Impervious"
-   ],
-   "hp": 68,
-   "boss": "Waterfall Giant",
-   "rooms": [
-    "elite",
-    "elite",
-    "elite",
-    "rest"
-   ],
-   "cards": [
-    "Bash",
-    "Impervious",
-    "Whirlwind",
-    "Shrug It Off",
-    "Hemokinesis",
-    "Breakthrough",
-    "Bludgeon",
-    "Defend"
-   ],
-   "value": {
-    "Bash": 5.5,
-    "Impervious": 3.6,
-    "Whirlwind": 7.0,
-    "Shrug It Off": 8.5,
-    "Hemokinesis": 3.6,
-    "Breakthrough": 4.5,
-    "Bludgeon": 11.1,
-    "Defend": 8.8
-   }
-  },
-  {
    "seed": 5002,
    "deck": [
     "Strike",
@@ -815,6 +767,49 @@
     "Inflame": 55.2,
     "Defend": 55.0,
     "Strike": 51.0
+   }
+  },
+  {
+   "seed": 5007,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Anger",
+    "Thunderclap",
+    "Iron Wave",
+    "True Grit"
+   ],
+   "hp": 70,
+   "boss": "Waterfall Giant",
+   "rooms": [
+    "enemy",
+    "enemy",
+    "rest"
+   ],
+   "cards": [
+    "Bash",
+    "Iron Wave",
+    "True Grit",
+    "Thunderclap",
+    "Anger",
+    "Defend",
+    "Strike"
+   ],
+   "value": {
+    "Bash": 29.1,
+    "Iron Wave": 37.2,
+    "True Grit": 32.8,
+    "Thunderclap": 33.1,
+    "Anger": 45.9,
+    "Defend": 34.2,
+    "Strike": 35.3
    }
   },
   {
@@ -893,14 +888,14 @@
     "Defend"
    ],
    "value": {
-    "Bash": 43.5,
-    "Impervious": 38.4,
-    "Whirlwind": 44.4,
-    "Shrug It Off": 43.7,
-    "Hemokinesis": 38.9,
-    "Breakthrough": 43.1,
-    "Bludgeon": 50.0,
-    "Defend": 42.4
+    "Bash": 8.8,
+    "Impervious": 3.9,
+    "Whirlwind": 6.3,
+    "Shrug It Off": 15.9,
+    "Hemokinesis": 1.8,
+    "Breakthrough": 5.2,
+    "Bludgeon": 12.3,
+    "Defend": 2.5
    }
   },
   {
@@ -1152,14 +1147,14 @@
     "Defend"
    ],
    "value": {
-    "Bash": 31.5,
-    "Impervious": 28.0,
-    "Whirlwind": 36.8,
-    "Shrug It Off": 34.4,
-    "Hemokinesis": 30.1,
-    "Breakthrough": 29.8,
-    "Bludgeon": 37.1,
-    "Defend": 34.1
+    "Bash": 2.0,
+    "Impervious": 2.7,
+    "Whirlwind": 0.7,
+    "Shrug It Off": 5.9,
+    "Hemokinesis": 1.9,
+    "Breakthrough": 2.5,
+    "Bludgeon": 7.0,
+    "Defend": 2.8
    }
   },
   {
@@ -1286,14 +1281,14 @@
     "Strike"
    ],
    "value": {
-    "Bash": 29.0,
-    "Taunt": 33.6,
-    "Shrug It Off": 29.3,
-    "Iron Wave": 32.0,
-    "Uppercut": 33.2,
-    "Body Slam": 27.0,
-    "Defend": 28.5,
-    "Strike": 28.8
+    "Bash": 12.2,
+    "Taunt": 24.6,
+    "Shrug It Off": 19.8,
+    "Iron Wave": 24.3,
+    "Uppercut": 22.4,
+    "Body Slam": 9.4,
+    "Defend": 17.1,
+    "Strike": 18.8
    }
   },
   {
@@ -1333,14 +1328,14 @@
     "Defend"
    ],
    "value": {
-    "Bash": 42.5,
-    "Impervious": 39.1,
-    "Whirlwind": 43.9,
-    "Shrug It Off": 44.0,
-    "Hemokinesis": 38.8,
-    "Breakthrough": 44.6,
-    "Bludgeon": 49.0,
-    "Defend": 42.4
+    "Bash": 3.8,
+    "Impervious": 8.5,
+    "Whirlwind": 6.3,
+    "Shrug It Off": 11.7,
+    "Hemokinesis": 5.3,
+    "Breakthrough": 5.8,
+    "Bludgeon": 12.7,
+    "Defend": 5.4
    }
   },
   {
@@ -1380,14 +1375,14 @@
     "Defend"
    ],
    "value": {
-    "Bash": 32.3,
-    "Impervious": 29.7,
-    "Whirlwind": 38.8,
-    "Shrug It Off": 35.2,
-    "Hemokinesis": 31.0,
-    "Breakthrough": 30.7,
-    "Bludgeon": 38.6,
-    "Defend": 34.1
+    "Bash": 3.5,
+    "Impervious": 2.7,
+    "Whirlwind": 0.7,
+    "Shrug It Off": 6.8,
+    "Hemokinesis": 1.9,
+    "Breakthrough": 2.5,
+    "Bludgeon": 7.0,
+    "Defend": 3.8
    }
   },
   {
@@ -1428,14 +1423,14 @@
     "Strike"
    ],
    "value": {
-    "Bash": 27.4,
-    "Taunt": 30.3,
-    "Shrug It Off": 28.5,
-    "Iron Wave": 29.3,
-    "Uppercut": 31.0,
-    "Body Slam": 27.0,
-    "Defend": 28.5,
-    "Strike": 28.1
+    "Bash": 6.2,
+    "Taunt": 15.8,
+    "Shrug It Off": 11.3,
+    "Iron Wave": 15.6,
+    "Uppercut": 21.8,
+    "Body Slam": 5.3,
+    "Defend": 9.7,
+    "Strike": 14.4
    }
   }
  ],
@@ -1525,10 +1520,10 @@
     "Taunt"
    ],
    "value": {
-    "Inflame": 45.6,
-    "Thunderclap": 33.8,
-    "Taunt": 38.6,
-    "skip": 34.6
+    "Inflame": 22.7,
+    "Thunderclap": 1.2,
+    "Taunt": 12.0,
+    "skip": 2.6
    }
   },
   {
@@ -1618,10 +1613,10 @@
     "Uppercut"
    ],
    "value": {
-    "Iron Wave": 38.6,
-    "Hemokinesis": 30.6,
-    "Uppercut": 43.9,
-    "skip": 34.6
+    "Iron Wave": 10.4,
+    "Hemokinesis": 1.3,
+    "Uppercut": 11.2,
+    "skip": 2.6
    }
   },
   {
@@ -1708,10 +1703,10 @@
     "Demon Form"
    ],
    "value": {
-    "Anger": 41.2,
-    "Impervious": 47.9,
-    "Demon Form": 28.2,
-    "skip": 34.6
+    "Anger": 7.6,
+    "Impervious": 22.3,
+    "Demon Form": 3.7,
+    "skip": 2.6
    }
   },
   {
@@ -1744,6 +1739,37 @@
     "Pommel Strike": 10.2,
     "Demon Form": 8.0,
     "skip": 11.3
+   }
+  },
+  {
+   "seed": 6011,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash+",
+    "Inflame",
+    "Twin Strike",
+    "Pommel Strike",
+    "Taunt",
+    "Shrug It Off"
+   ],
+   "boss": "Waterfall Giant",
+   "offers": [
+    "Body Slam",
+    "Uppercut",
+    "Hemokinesis"
+   ],
+   "value": {
+    "Body Slam": 13.9,
+    "Uppercut": 22.6,
+    "Hemokinesis": 19.7,
+    "skip": 21.6
    }
   },
   {
@@ -1811,38 +1837,6 @@
    }
   },
   {
-   "seed": 6014,
-   "deck": [
-    "Strike",
-    "Strike",
-    "Strike",
-    "Strike",
-    "Defend",
-    "Defend",
-    "Defend",
-    "Defend",
-    "Bash",
-    "Whirlwind",
-    "Bludgeon",
-    "Hemokinesis",
-    "Shrug It Off",
-    "Breakthrough",
-    "Impervious"
-   ],
-   "boss": "Waterfall Giant",
-   "offers": [
-    "Bludgeon",
-    "Thunderclap",
-    "Taunt"
-   ],
-   "value": {
-    "Bludgeon": 26.3,
-    "Thunderclap": 21.7,
-    "Taunt": 36.1,
-    "skip": 28.0
-   }
-  },
-  {
    "seed": 6015,
    "deck": [
     "Strike",
@@ -1907,6 +1901,38 @@
    }
   },
   {
+   "seed": 6017,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Body Slam",
+    "Shrug It Off",
+    "Shrug It Off",
+    "Taunt",
+    "Iron Wave",
+    "Uppercut"
+   ],
+   "boss": "Waterfall Giant",
+   "offers": [
+    "Taunt",
+    "Iron Wave",
+    "Pommel Strike"
+   ],
+   "value": {
+    "Taunt": 22.1,
+    "Iron Wave": 17.7,
+    "Pommel Strike": 18.5,
+    "skip": 6.0
+   }
+  },
+  {
    "seed": 6018,
    "deck": [
     "Strike",
@@ -1964,36 +1990,6 @@
     "Twin Strike": 22.1,
     "Thunderclap": 12.8,
     "skip": 10.4
-   }
-  },
-  {
-   "seed": 6020,
-   "deck": [
-    "Strike",
-    "Strike",
-    "Strike",
-    "Strike",
-    "Defend",
-    "Defend",
-    "Defend",
-    "Defend",
-    "Bash",
-    "Anger",
-    "Thunderclap",
-    "Iron Wave",
-    "True Grit"
-   ],
-   "boss": "Waterfall Giant",
-   "offers": [
-    "Impervious",
-    "Thunderclap",
-    "Twin Strike"
-   ],
-   "value": {
-    "Impervious": 47.9,
-    "Thunderclap": 33.8,
-    "Twin Strike": 35.1,
-    "skip": 34.6
    }
   }
  ]

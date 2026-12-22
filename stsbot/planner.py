@@ -70,8 +70,9 @@ def _score(foes: list[_Foe], start: list[_Foe], block: int, strength: int, power
     return s, why
 
 
-def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS_WEIGHT) -> Plan:
-    """The best plan. If options is a list, it is filled with the best plan for each different first
+def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS_WEIGHT,
+              power_weight: float = 1.0) -> Plan:
+    """The best plan. power_weight: how much more than usual a Power is worth. If options is a list, it is filled with the best plan for each different first
     play (for the LLM to choose from), best first."""
     from .giant import ERUPTING
     start = [_Foe(e.hp, e.incoming, e.statuses.get("Vulnerable", 0), 0, e.block, e.statuses.get("Slippery", 0),
@@ -93,7 +94,7 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
                 sum(loss[i] for i in left) + sum(per_card[i] for i in left) * len(left))
 
     # A Power pays off over the turns left: worth more early in a fight than near its end.
-    power_value = POWER_VALUE * (1.4 if c.turn <= 2 else 1.0 if c.turn <= 4 else 0.7)
+    power_value = POWER_VALUE * power_weight * (1.4 if c.turn <= 2 else 1.0 if c.turn <= 4 else 0.7)
     if sum(e.hp for e in c.enemies if e.hp > 0) <= 20:
         power_value *= 0.4  # the fight is nearly over
     self_damage, hp_loss = pain(frozenset())

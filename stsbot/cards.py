@@ -71,6 +71,9 @@ def clean(text: str) -> str:
 def parse(text: str, kind: str = "") -> Effects:
     t = clean(text)
     e = Effects(kind=kind, text=t)
+    if kind == "Power":  # what it does on later turns or on a trigger does not happen when it is played
+        t = re.sub(r"(At the (start|end) of (your|each) turn|Whenever|The first time)\b[^.]*\.?|"
+                   r"[^.]*at the start of (each|your) turn\.?", "", t, flags=re.I)
     e.damage = _num(r"Deal\s*(\d+)\s*damage", t)
     e.hits = _num(r"(\d+)\s*times", t) or (2 if re.search(r"damage twice", t, re.I) else 1)
     e.all_enemies = bool(re.search(r"ALL enem", t, re.I))

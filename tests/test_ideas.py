@@ -107,6 +107,48 @@ options = []
 now = plan_turn(giant_c, options)
 check("an erupting Giant is left to the planner", la.ranked(giant_c, options, deck, [set()], [giant.NAME], 1) is options, True)
 check("which blocks", sum(giant_c.hand[a.card].name == "Defend" for a in now.actions), 2)
+# the Giant falls: nothing happens that turn, and it explodes at the end of the next one
+BOSS = {"name": giant.NAME, "moves": [move("ram", 10)], "state_machine": machine(["ram"])}
+
+
+def fallen(hp, hand):
+    rules = {n: la.CardRule(effects_for(n, *CARDS[n][1:]), CARDS[n][0]) for n in CARDS}
+    foe = la.Foe(BOSS, 6, 240, "ram")
+    foe.steam = 30
+    f = la.Fight(rules, [foe], random.Random(1), hp, 80, ["Defend"] * 5)
+    f.hand, f.energy, f.turn = list(hand), 3, 5
+    return f
+
+
+f = fallen(40, ["Strike"])
+f.play(0, 0)
+check("at 0 HP the fight is not over", (f.over, f.view().enemies[0].incoming), (False, 0))
+f.end_turn()
+check("it did nothing, and explodes this turn", (f.hp, f.view().enemies[0].incoming), (40, 30))
+for _ in range(3):
+    f.play(0, None)
+f.end_turn()
+check("block stops a part of it, then the fight is won", (f.hp, f.over), (25, True))
+f = fallen(10, ["Strike"])
+f.play(0, 0)
+f.end_turn()
+f.end_turn()
+check("without the HP for it, the kill was a death", f.hp <= 0, True)
+
+# Powers that act later
+text = "The first time you gain Block from a card each turn, double the amount gained."
+rules = {"Defend": la.CardRule(effects_for("Defend", *CARDS["Defend"][1:]), 1),
+         "Unmovable": la.CardRule(effects_for("Unmovable", text, "Power"), 2, powers=la.powers_of(text))}
+f = la.Fight(rules, [la.Foe(OGRE, 60, 60, "roar")], random.Random(1), 40, 80, [], 4)
+f.hand, f.energy = ["Unmovable", "Defend", "Defend"], 4
+f.play(0, None)
+f.play(0, None)
+f.play(0, None)
+check("Unmovable doubles the first block of a turn", f.block, 15)
+check("a Power's later effects do not count as done when it is played",
+      [(e.block, e.energy, e.strength) for e in (effects_for("X", t, "Power") for t in (
+          "At the start of your turn, lose 1 HP and gain 8 Block.", "Gain 1 Energy at the start of each turn.",
+          "At the start of your turn, gain 2 Strength.", "Gain 2 Strength."))], [(0, 0, 0)] * 3 + [(0, 0, 2)])
 check("the prompt says how the turns go on", "played each one on" in brain.fight_prompt(c, plans, ["Test Ogre"], []), True)
 
 # ---------- the boss
