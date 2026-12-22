@@ -182,5 +182,15 @@ c = Combat(35, 80, 0, 1, 3, 7, cards, [Enemy(12, 20, 0.7, 0.7, 0, 1)])
 best = plan_turn(c)
 check("nothing attacking, 1 energy, Infection in hand: Defend blocks its 3 damage", describe(c, best).startswith("Defend"), True)
 
+B = ("Bloodletting", 0, "Lose 3 HP. Gain .", "Skill")
+b = hand(B)[0].effects
+check("Bloodletting: its energy is known though the icons are not read", (b.self_loss, b.energy, b.known), (3, 2, True))
+c = Combat(50, 80, 0, 1, 3, 2, hand(B, S), [Enemy(60, 60, 0.75, 0.7, 0, 1, intent_attack=False)])
+check("no HP paid for nothing", [c.hand[a.card].name for a in plan_turn(c).actions], ["Strike"])
+c = Combat(50, 80, 0, 0, 3, 2, hand(B, D, D), [Enemy(60, 60, 0.75, 0.7, 20, 1, intent_attack=True)])
+check("3 HP paid to block 10", sorted(c.hand[a.card].name for a in plan_turn(c).actions), ["Bloodletting", "Defend", "Defend"])
+c.hp = 3
+check("never when it would kill", plan_turn(c).actions, [])
+
 print(f"test_planner: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

@@ -111,6 +111,10 @@ def plan_turn(c: Combat, options: list | None = None) -> Plan:
         s += ENERGY_LEFT * energy  # equal outcome for less energy: the most efficient block (user rule)
         played = [hand[i].effects for i in used if hand[i].effects]
         s += UPGRADE_HAND_VALUE * sum(1 for e in played if e.upgrades_hand)
+        own = sum(e.self_loss for e in played)
+        if own:  # HP paid for the cards themselves: gone even if the fight ends now
+            s -= HP_LOSS_WEIGHT * own
+            why += f", pay {own} HP"
         s += CLEAR_BAD_VALUE * min(bad_in_hand, sum(e.clears_hand for e in played))
         if s > best.score + 1e-9:
             best = Plan(list(actions), s, why, block)
@@ -130,6 +134,8 @@ def plan_turn(c: Combat, options: list | None = None) -> Plan:
                 others = [hand[j] for j in range(len(hand)) if j != i and j not in used]
                 if any((o.effects.kind if o.effects else "") != "Attack" for o in others):
                     continue  # Clash: only playable with nothing but Attacks in hand
+            if e.self_loss and e.self_loss + sum(hand[j].effects.self_loss for j in used if hand[j].effects) >= c.hp:
+                continue  # it would kill the player
             cost = card.cost if card.cost is not None else 99
             hits = e.hits
             if card.x_cost:  # X: all the energy left, once per energy
