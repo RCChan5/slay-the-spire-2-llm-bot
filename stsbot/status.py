@@ -19,7 +19,11 @@ ICONS = ROOT / "data" / "status_icons"
 KNOWN = ["Vulnerable", "Weak", "Strength", "Dexterity", "Frail", "Artifact", "Ritual", "Thorns", "Metallicize",
          "Plated Armor", "Poison", "Regen", "Intangible", "Barricade", "Shrink", "Shrunk", "Enrage", "Curl Up",
          "Angry", "Sharp Hide", "Spore Cloud", "Slow", "Constrict", "Entangled", "No Draw", "Hex", "Rage",
-         "Slippery"]
+         "Slippery", "Hard to Kill", "Hardened Shell",
+         # Powers of the player's cards. Their texts name other statuses ("gain 1 Strength").
+         "Rupture", "Demon Form", "Feel No Pain", "Dark Embrace", "Corruption", "Juggernaut", "Flame Barrier",
+         "Crimson Mantle", "Aggression", "Hellraiser", "Juggling", "Inferno", "Pyre", "Stampede", "Unmovable",
+         "Vicious", "Cruelty", "Plating"]
 
 # Icon position relative to its stack number, and sizes, as fractions of the window.
 ICON_DX, ICON_DY = -0.009, -0.012
@@ -38,11 +42,18 @@ def _crop(img: np.ndarray, cx: float, cy: float, hw: float, hh: float) -> np.nda
     return img[y0:y1, x0:x1]
 
 
-def name_from_tooltip(text: str) -> str | None:
-    for k in sorted(KNOWN, key=len, reverse=True):
-        if re.search(rf"\b{re.escape(k)}\b", text, re.I):
-            return k
-    return None
+def name_from_tooltip(text: str, more: list[str] = ()) -> str | None:
+    """The status a tooltip is about: the first name in it that is not an amount in its description ("gain 1
+    Strength" in the text of Rupture once made Rupture's icon count as Strength). more: other names it may be."""
+    found = []
+    for k in {*KNOWN, *more}:
+        for m in re.finditer(rf"\b{re.escape(k)}\b", text, re.I):
+            # A bare number before it is fine: an intent beside the tooltip reads as "1x3 Hard to Kill Reduce ...".
+            if not re.search(r"\b(gains?|loses?|apply|applies|and|your|additional|more|of|all)\s*(\d+\s*)?$",
+                             text[:m.start()], re.I):
+                found.append((m.start(), -len(k), k))
+                break
+    return min(found)[2] if found else None
 
 
 class StatusBook:

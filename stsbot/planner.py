@@ -46,6 +46,8 @@ class _Foe:
     weak: int = 0  # applied this turn only: the shown intent already counts Weak it had before
     block: int = 0
     slippery: int = 0  # Slippery: each of the next N hits deals only 1 damage
+    shell: int | None = None  # Hardened Shell: how much HP it can still lose this turn (None: no such power)
+    cap: int = 0  # Hard to Kill: no hit takes more HP than this (0: no such power)
 
 
 def _score(foes: list[_Foe], start: list[_Foe], block: int, strength: int, powers: int, draws: int,
@@ -69,7 +71,9 @@ def _score(foes: list[_Foe], start: list[_Foe], block: int, strength: int, power
 def plan_turn(c: Combat, options: list | None = None) -> Plan:
     """The best plan. If options is a list, it is filled with the best plan for each different first
     play (for the LLM to choose from), best first."""
-    start = [_Foe(e.hp, e.incoming, e.statuses.get("Vulnerable", 0), 0, e.block, e.statuses.get("Slippery", 0))
+    from .giant import ERUPTING
+    start = [_Foe(e.hp, e.incoming, e.statuses.get("Vulnerable", 0), 0, e.block, e.statuses.get("Slippery", 0),
+                  0 if ERUPTING in e.statuses else e.statuses.get("Hardened Shell"), e.statuses.get("Hard to Kill", 0))
              for e in c.enemies]
     from .handpick import BAD_CARDS
     bad_in_hand = sum(1 for card in c.hand if card.name.rstrip("+") in BAD_CARDS
@@ -111,6 +115,10 @@ def plan_turn(c: Combat, options: list | None = None) -> Plan:
         s += ENERGY_LEFT * energy  # equal outcome for less energy: the most efficient block (user rule)
         played = [hand[i].effects for i in used if hand[i].effects]
         s += UPGRADE_HAND_VALUE * sum(1 for e in played if e.upgrades_hand)
+        own = sum(e.self_loss for e in played)
+        if own:  # HP paid for the cards themselves: gone even if the fight ends now
+            s -= HP_LOSS_WEIGHT * own
+            why += f", pay {own} HP"
         s += CLEAR_BAD_VALUE * min(bad_in_hand, sum(e.clears_hand for e in played))
         if s > best.score + 1e-9:
             best = Plan(list(actions), s, why, block)
@@ -130,6 +138,8 @@ def plan_turn(c: Combat, options: list | None = None) -> Plan:
                 others = [hand[j] for j in range(len(hand)) if j != i and j not in used]
                 if any((o.effects.kind if o.effects else "") != "Attack" for o in others):
                     continue  # Clash: only playable with nothing but Attacks in hand
+            if e.self_loss and e.self_loss + sum(hand[j].effects.self_loss for j in used if hand[j].effects) >= c.hp:
+                continue  # it would kill the player
             cost = card.cost if card.cost is not None else 99
             hits = e.hits
             if card.x_cost:  # X: all the energy left, once per energy
@@ -144,7 +154,7 @@ def plan_turn(c: Combat, options: list | None = None) -> Plan:
                 if sig in tried:
                     continue  # two copies of a card at one target lead to the same states
                 tried.add(sig)
-                nf = [_Foe(f.hp, f.incoming, f.vuln, f.weak, f.block, f.slippery) for f in foes]
+                nf = [_Foe(f.hp, f.incoming, f.vuln, f.weak, f.block, f.slippery, f.shell, f.cap) for f in foes]
                 hit_targets = [j for j, f in enumerate(nf) if f.hp > 0] if e.all_enemies else ([t] if t is not None else [])
                 if e.damage:
                     for j in hit_targets:
@@ -158,7 +168,11 @@ def plan_turn(c: Combat, options: list | None = None) -> Plan:
                                 nf[j].slippery -= 1
                             soak = min(nf[j].block, hit)
                             nf[j].block -= soak
-                            nf[j].hp -= hit - soak
+                            lost = min(hit - soak, nf[j].cap) if nf[j].cap else hit - soak
+                            if nf[j].shell is not None:
+                                lost = min(lost, nf[j].shell)
+                                nf[j].shell -= lost
+                            nf[j].hp -= lost
                 for j in hit_targets:
                     nf[j].vuln += e.vulnerable
                     nf[j].weak += e.weak

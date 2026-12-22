@@ -34,6 +34,35 @@ def clean_name(name: str) -> str:
     return name
 
 
+def same_card(a: str, b: str) -> bool:
+    """The same card name, give or take a letter; an upgraded card is not the plain one."""
+    a, b = clean_name(a), clean_name(b)
+    if "Unknown card" in (a, b) or a.endswith("+") != b.endswith("+"):
+        return False
+    return a == b or difflib.SequenceMatcher(None, a.lower(), b.lower()).ratio() >= 0.85
+
+
+def preview_names(lines, W: int, H: int) -> list[str]:
+    """The big cards shown once a card is chosen on a "Choose a card to ..." grid: [before, after] for an upgrade
+    or an enchantment, [card] for a removal, [] while there is only the grid (which stays readable, dimmed,
+    behind the cards; its columns are at other places). Positions from pictures of all three."""
+    def big(x):
+        kind = [l for l in lines if l.text.strip().lower() in ("attack", "skill", "power", "curse", "status")
+                and abs(l.center[0] / W - x) < 0.007 and abs(l.center[1] / H - 0.514) < 0.012]
+        row = sorted((l for l in lines if abs(l.center[1] / H - 0.331) < 0.009 and abs(l.center[0] / W - x) < 0.06
+                      and re.search(r"[A-Za-z]{2}", l.text)), key=lambda l: l.box[0])
+        if not kind or not row:
+            return ""
+        middle = (row[0].box[0] + row[-1].box[0] + row[-1].box[2]) / 2 / W
+        return " ".join(l.text.strip() for l in row) if abs(middle - x) < 0.01 else ""
+
+    before, after = big(0.355), big(0.647)
+    if before and after:
+        return [before, after]
+    one = big(0.5)
+    return [one] if one else []
+
+
 def merge_pages(pages: list[list[GridCard]], target: int | None = None) -> list[GridCard]:
     """All cards from pages read while scrolling: each name with the most copies seen on one page.
     target: the deck count on screen; extra "Unknown card" entries (an unreadable name standing in for a

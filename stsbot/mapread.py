@@ -154,6 +154,15 @@ def read_map(img: np.ndarray, min_path: float = 0.3) -> MapView:
     return MapView(rooms, rows, current)
 
 
+def ancient_point(img: np.ndarray, rooms: list[Room]) -> tuple[float, float] | None:
+    """The Ancient an act starts with: a large dark drawing below the lowest row of rooms, which has to be
+    clicked before any room can be entered (seen at the start of act 2). None if there is none."""
+    top = max((r.y for r in rooms), default=0.45) + 0.06
+    if top > 0.8:
+        return None
+    return boss_point(img, (0.33, 0.67, top, 0.93), 0.02)
+
+
 def boss_point(img: np.ndarray, region=(0.33, 0.67, 0.12, 0.6), min_share: float = 0.04) -> tuple[float, float] | None:
     """The boss: the large dark drawing at the top of the map. Its centre, or None if there is none."""
     H, W = img.shape[:2]

@@ -77,6 +77,8 @@ check("a card list on top is not the wares", sr.wares_open(wares_lines() + [line
 check("a health bar means a fight", sr.wares_open(wares_lines() + [line(0.6, 0.7, "20/40")], W, H), False)
 tip = [line(0.05, 0.10, "Snecko Oil", 0.06), line(0.06, 0.125, "Draw 7 cards. Randomize the", 0.08), line(0.15, 0.2, "172", 0.02)]
 check("a tooltip: the name, the text, no stray price", sr.read_tooltip(tip, H), ("Snecko Oil", "Draw 7 cards. Randomize the"))
+check("Proceed in the shop's room, and under an event", (sr.in_room(room, W, H), sr.in_room(
+    [line(0.689, 0.23, "The Sunken Statue"), line(0.524, 0.596, "Proceed")], W, H)), (True, False))
 robe = np.zeros((H, W, 3), np.uint8)
 check("no merchant in a dark room", sr.merchant_here(robe), False)
 robe[450:800, 1180:1420] = (150, 85, 30)  # the robe's blue (BGR)
@@ -103,7 +105,7 @@ class Game:
             x = 0.195 + 0.146 * i
             out += [line(x, 0.172, n), line(x, 0.318, "Attack", 0.02), line(x, 0.382, "Deal 6 damage.")]
         if self.screen == "preview":
-            out.append(line(0.5, 0.335, "Bash" if self.wrong_preview else "Strike"))
+            out += [line(0.5, 0.335, "Bash" if self.wrong_preview else "Strike"), line(0.5, 0.517, "Attack")]
         return out
 
     def click(self, win, fx, fy):
@@ -143,7 +145,8 @@ def visit(game, choose=None, **state):
     """Let the bot go through the shop until it is back in the room and done; returns the bot."""
     b = Bot.__new__(Bot)
     b.play, b.use_llm, b.win, b.relics = True, choose is not None, None, []
-    b.shop_floor, b.shop_tries, b.last_pointer = -1, (-1, 0), None
+    b.shop_floor, b.shop_tries, b.shop_opens, b.last_pointer = -1, (-1, 0), 0, None
+    b.grid_pick, b.grid_tries = None, (-1, "", 0)
     b.state = Run(floor=5, deck=Deck.starter(), hp=80, max_hp=80, gold=game.gold, **state)
     b.said = []
     b.say, b.log = b.said.append, lambda **k: None
@@ -198,7 +201,106 @@ check("the rules buy within the gold and leave", (g.gold == b.state.gold, 0 <= g
 g = Game()
 g.lines = lambda: [line(*x) for x in BAR] + [line(0.211, 0.036, "154", 0.03), line(0.894, 0.761, "Proceed")]
 b = visit(g, pick())
-check("the wares never open: give up and leave", (b.shop_floor, len(g.clicks) <= 6), (5, True))
+check("the wares never open: give up and leave", (b.shop_floor, len(g.clicks) <= 3), (5, True))
+
+
+# ---------- choosing a card on a grid (positions from pictures of the game)
+from stsbot.deckview import preview_names, same_card  # noqa: E402
+
+XS = (0.195, 0.341, 0.487, 0.633, 0.778)
+KIND = {"Bash": "Attack", "Strike": "Attack", "Spite": "Attack", "Anger": "Attack", "Pommel Strike": "Attack"}
+
+
+def big(x, name):
+    return [line(x, 0.331, name), line(x, 0.513, KIND.get(name.rstrip("+"), "Skill"))]
+
+
+class Grid:
+    """A card grid of three rows, two on screen. Scrolling stops at its ends."""
+
+    def __init__(self, deck, prompt, after="+", slip=0):
+        self.deck, self.prompt, self.after, self.slip = deck, prompt, after, slip
+        self.top, self.chosen, self.done, self.confirms = 0, None, None, 0
+        self.pointer = (0.486, 0.25)
+
+    def lines(self):
+        out = [] if self.done else [line(0.5, 0.96, self.prompt)]
+        for i, n in enumerate(self.deck[5 * self.top:5 * self.top + 10]):
+            x, y = XS[i % 5], 0.172 + 0.349 * (i // 5)
+            covered = abs(self.pointer[0] + 0.146 - x) < 0.03 and abs(self.pointer[1] - y - 0.08) < 0.1
+            out += [line(x, y, "Until next turn, prevents" if covered else n), line(x, y + 0.146, KIND.get(n.rstrip("+"), "Skill"))]
+        if self.chosen:
+            if self.after is None:
+                out += big(0.5, self.chosen)
+            else:
+                out += big(0.355, self.chosen) + big(0.647, self.chosen + self.after)
+        return out
+
+    def click(self, win, fx, fy):
+        self.pointer = (fx, fy)
+        if abs(fx - botmod.CONFIRM[0]) < 0.02:
+            self.confirms += 1
+            self.done = self.chosen
+        elif abs(fx - sr.BACK[0]) < 0.02:
+            self.chosen = None
+        elif not self.chosen:
+            col, row = min(range(5), key=lambda i: abs(XS[i] - fx)), round((fy - 0.29) / 0.349)
+            i = 5 * (self.top + row - self.slip) + col
+            self.slip = 0  # the first click lands a row off
+            self.chosen = self.deck[i] if 0 <= i < len(self.deck) else None
+
+    def wheel(self, win, n):
+        self.top = min(max(0, (len(self.deck) - 1) // 5 - 1), max(0, self.top + (1 if n < 0 else -1)))
+
+
+def at_grid(game):
+    b = Bot.__new__(Bot)
+    b.play, b.use_llm, b.win, b.said = True, False, None, []
+    b.grid_pick, b.grid_tries = None, (-1, "", 0)
+    b.state = Run(floor=8, deck=Deck.starter(), hp=74, max_hp=80)
+    b.say, b.log = b.said.append, lambda **k: None
+    b.guard = b.remember_pointer = lambda: None
+    b.save_shot = lambda *a: None
+    b.move = lambda fx, fy: setattr(game, "pointer", (fx, fy))
+    b.frame = b.settled_frame = lambda *a: None
+    b.read = lambda img: (game.lines(), W, H)
+    botmod.inputs = type("I", (), {"click": game.click, "wheel": game.wheel,
+                                   "move": lambda win, x, y: setattr(game, "pointer", (x, y))})
+    return b
+
+
+DECK = ["Defend+", "Defend", "Defend", "Bash+", "Spite", "Pommel Strike", "Taunt", "Anger"]
+g = Grid(DECK, "Choose a card to Enchant.", after="")
+check("a plain grid is no preview", preview_names(g.lines(), W, H), [])
+g.chosen = "Pommel Strike"
+check("an enchantment: before and after", preview_names(g.lines(), W, H), ["Pommel Strike"] * 2)
+g.after, g.chosen = None, "Strike"
+check("a removal: one card", preview_names(g.lines(), W, H), ["Strike"])
+check("the same card or not", [same_card(*p) for p in (("Bash+", "Basht"), ("Bash", "Bash+"), ("Strike", "Defend"))],
+      [True, False, False])
+
+g = Grid(DECK, "Choose a card to Enchant.", after="")
+b = at_grid(g)
+b.deck_select_step(None, g.lines(), W, H, g.prompt)
+check("a card is chosen, nothing confirmed yet", (g.chosen, g.confirms), ("Defend+", 0))
+b.deck_select_step(None, g.lines(), W, H, g.prompt)
+check("then it is confirmed once", (g.done, g.confirms), ("Defend+", 1))
+
+UP = ["Strike"] * 4 + ["Defend"] * 4 + ["Spite", "Pommel Strike", "Taunt", "Anger"]
+for slip, name in ((0, "straight away"), (1, "after a click that hit the row above")):
+    g = Grid(UP, "Choose a card to Upgrade.", slip=slip)
+    b = at_grid(g)
+    ok = b.choose_on_grid("Taunt", "upgrade")
+    check(f"Taunt is chosen {name}", (ok, g.chosen, g.confirms), (True, "Taunt", 0))
+g = Grid(UP, "Choose a card to Upgrade.")
+g.top = 1
+b = at_grid(g)
+check("scrolls up to a card on the first page", (b.choose_on_grid("Strike", "upgrade"), g.top), (True, 0))
+g = Grid(UP, "Choose a card to Upgrade.")
+b = at_grid(g)
+b.upgrade_step(None, g.lines(), W, H)
+check("the card upgraded in the game is the one recorded",
+      [c.name for c in b.state.deck.cards if c.name.endswith("+")], [g.done + "+"])
 
 print(f"test_shopread: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

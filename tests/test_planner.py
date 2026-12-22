@@ -2,6 +2,7 @@
 
 import sys
 
+from stsbot.giant import NAME, Eruption, prompt_line
 from stsbot.cards import effects_for, parse
 from stsbot.planner import plan_turn
 from stsbot.screen import Card, Combat, Enemy
@@ -181,6 +182,81 @@ cards = hand(D, ("Infection", None, "At the end of your turn, if this is in your
 c = Combat(35, 80, 0, 1, 3, 7, cards, [Enemy(12, 20, 0.7, 0.7, 0, 1)])
 best = plan_turn(c)
 check("nothing attacking, 1 energy, Infection in hand: Defend blocks its 3 damage", describe(c, best).startswith("Defend"), True)
+
+hard = Enemy(20, 24, 0.75, 0.7, 0, 1, intent_attack=False)
+hard.statuses["Hard to Kill"] = 9
+c = Combat(60, 80, 0, 1, 3, 2, hand(("Ultimate Strike", 1, "Deal 14 damage.", "Attack")), [hard])
+check("Hard to Kill 9: a 14 damage hit takes 9", "deal 9" in plan_turn(c).why, True)
+c = Combat(60, 80, 0, 1, 3, 2, hand(("Ultimate Strike", 1, "Deal 14 damage.", "Attack"),
+                                    ("Twin Strike", 1, "Deal 6 damage 2 times.", "Attack")), [hard])
+check("two small hits beat one big one there", [c.hand[a.card].name for a in plan_turn(c).actions], ["Twin Strike"])
+
+shelled = Enemy(75, 75, 0.75, 0.7, 10, 1, intent_attack=True)
+shelled.statuses["Hardened Shell"] = 6
+c = Combat(60, 80, 0, 2, 3, 2, hand(S, S, D), [shelled])
+check("Hardened Shell 6 left: one Strike, then block", sorted(c.hand[a.card].name for a in plan_turn(c).actions), ["Defend", "Strike"])
+
+B = ("Bloodletting", 0, "Lose 3 HP. Gain .", "Skill")
+b = hand(B)[0].effects
+check("Bloodletting: its energy is known though the icons are not read", (b.self_loss, b.energy, b.known), (3, 2, True))
+c = Combat(50, 80, 0, 1, 3, 2, hand(B, S), [Enemy(60, 60, 0.75, 0.7, 0, 1, intent_attack=False)])
+check("no HP paid for nothing", [c.hand[a.card].name for a in plan_turn(c).actions], ["Strike"])
+c = Combat(50, 80, 0, 0, 3, 2, hand(B, D, D), [Enemy(60, 60, 0.75, 0.7, 20, 1, intent_attack=True)])
+check("3 HP paid to block 10", sorted(c.hand[a.card].name for a in plan_turn(c).actions), ["Bloodletting", "Defend", "Defend"])
+c.hp = 3
+check("never when it would kill", plan_turn(c).actions, [])
+
+# The Waterfall Giant explodes one turn after it is at 0 HP (run 2 of 2026-12-22 ended both turns without block).
+BOSS = Enemy(12, 240, 0.75, 0.7, 13, 1, intent_attack=True, statuses={"Steam Eruption": 36})
+er = Eruption()
+check("no other fight gets a stand-in", er.stand_in(Combat(37, 80, 0, 3, 3, 10, [], [])), None)
+er.see(BOSS, 10)
+check("Steam Eruption: the higher of the number read and 15 + 3 a turn", er.steam, 39)
+check("20 at the start from Ascension 9", Eruption.expected(10, 9), 44)
+check("while it lives nothing changes", er.stand_in(Combat(37, 80, 0, 3, 3, 10, [], [BOSS])), None)
+dying = Combat(37, 80, 0, 1, 3, 10, hand(S, D), [])
+dying.enemies = [er.stand_in(dying)]
+check("the turn it falls: nothing comes", (dying.enemies[0].incoming, plan_turn(dying).actions), (0, []))
+last = Combat(37, 80, 0, 3, 3, 11, hand(S, D, S, D), [])
+last.enemies = [er.stand_in(last)]
+check("the next turn: the explosion", last.enemies[0].incoming, 39)
+check("all block, no attacks", [last.hand[a.card].name for a in plan_turn(last).actions], ["Defend", "Defend"])
+check("it is told as such", ("EXPLODES FOR 39" in prompt_line(last.enemies[0], NAME), "at 0 HP" in prompt_line(BOSS, NAME),
+                             prompt_line(BOSS, "Vantom")), (True, True, ""))
+
+# Lagavulin Matriarch, run 3 of 2026-12-22: "Dexterity 4" on screen was -4.
+from types import SimpleNamespace  # noqa: E402
+
+from stsbot import bot, brain, context as cx  # noqa: E402
+from stsbot.cards import is_minus  # noqa: E402
+from stsbot.ocr import Line  # noqa: E402
+from stsbot.screen import screen_kind  # noqa: E402
+
+check("Dexterity -4: Defend shows 1", is_minus(4, [(1, 5), (4, 8)]), True)
+check("Dexterity +4: Defend shows 9", is_minus(4, [(9, 5)]), False)
+check("with Frail: 5 + 4 gives 6", is_minus(4, [(6, 5)], 0.75), False)
+check("a card whose number was not read says nothing", is_minus(4, [(5, 5)]), None)
+cx.available = lambda: True
+cx.card = lambda n: {"Defend": {"type": "Skill", "text": "Gain 5 Block."}, "Strike": {"type": "Attack", "text": "Deal 6 damage."}}.get(n)
+b = SimpleNamespace(minus={})
+c = Combat(29, 80, 0, 3, 3, 10, hand(("Defend", 1, "Gain 1 Block.", "Skill"), ("Strike", 1, "Deal 4 damage.", "Attack")), [],
+           statuses={"Dexterity": 4, "Strength": 2})
+bot.Bot.fix_signs(b, c)
+check("both get their minus", c.statuses, {"Dexterity": -4, "Strength": -2})
+c2 = Combat(29, 80, 0, 0, 3, 10, [], [], statuses={"Dexterity": 4})
+bot.Bot.fix_signs(b, c2)
+check("and keep it with no card in hand to tell", c2.statuses, {"Dexterity": -4})
+check("Qwen4 is told what the card gives now", "gives 1 block," in brain.shown_now(c.hand[0]), True)
+check("nothing is added when the card is unchanged", brain.shown_now(hand(D)[0]), "")
+
+
+def screen_of(*texts):
+    return screen_kind([Line(t, (900, 200 + 90 * i, 200, 40), 1.0) for i, t in enumerate(texts)], 1920, 1080)
+
+
+check("both end screens of a lost run", (screen_of("Defeated!", "Death is whimsical today.", "Continue"),
+      screen_of("Defeated!", "The Ironclad was cut in half by the Lagavulin Matriarch.", "Main Menu")), ("game_over", "game_over"))
+check("a story about someone defeated is none", screen_of("It was defeated long ago.", "Leave"), "unknown")
 
 print(f"test_planner: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 
 from . import context as cx
 from .review import learned_rules
-from . import llm
+from . import giant, llm
 from .cards import parse
 from .planner import Action, Plan, describe
 from .screen import Combat
@@ -149,10 +149,31 @@ def _enemy_lines(c: Combat, names: list[str]) -> list[str]:
             out.append(f"   SLIPPERY {slip}: its next {slip} hits deal only 1 damage each. Use cheap or multi-hit "
                        "attacks first (Whirlwind, Twin Strike, Thunderclap, Pommel Strike) to use the stacks up; save "
                        "big single hits (Bash, Heavy Blade) for after. Block is still worth playing.")
+        cap = e.statuses.get("Hard to Kill", 0)
+        if cap:
+            out.append(f"   HARD TO KILL {cap}: no single hit takes more than {cap} HP. Big hits (Bash, Ultimate Strike) "
+                       "are wasted on it; use several small or multi-hit attacks.")
+        shell = e.statuses.get("Hardened Shell")
+        if shell is not None:
+            out.append(f"   HARDENED SHELL: it can lose only {shell} more HP this turn. Spend the energy beyond that on "
+                       "block, Powers or other enemies.")
+        eruption = giant.prompt_line(e, name)
+        if eruption:
+            out.append(eruption)
         known = cx.monster_line(name) if name != "enemy" else ""
         if known:
             out.append(f"   known: {known}")
     return out
+
+
+def shown_now(card) -> str:
+    """The damage and block printed on the card in this fight, where Strength and the like changed them."""
+    d, e = cx.card(card.name), card.effects
+    if d is None or e is None or not e.known:
+        return ""
+    base = parse(d.get("text_upgraded" if card.name.endswith("+") else "text") or "", str(d.get("type", "")).title())
+    now = [f"{getattr(e, a)} {a}" for a in ("damage", "block") if getattr(base, a) and getattr(e, a) != getattr(base, a)]
+    return f" (RIGHT NOW it gives {' and '.join(now)}, with your statuses counted)" if now else ""
 
 
 def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[str], new_cards: list[str] = (),
@@ -167,12 +188,16 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
         line = cx.card_line(card.name)
         if cx.card(card.name) is None and card.effects is not None and card.effects.text:
             line = f"{card.name}: (not in the card list; its text read on screen) {card.effects.text}"
+        line += shown_now(card)
         if card.x_cost:
             line += " (X cost: spends ALL energy left; its effect repeats once per energy spent)"
         e = card.effects
         if e is not None and (e.end_loss or e.end_hurt or e.loss_per_card):
             line += (" (HURTS YOU at the end of the turn while in hand"
                      + (f"; playing it for {card.cost} energy gets rid of it" if card.cost is not None else "") + ")")
+        if e is not None and e.self_loss:
+            line += (f" (COSTS {e.self_loss} HP each time: it would KILL you now, never play it)" if e.self_loss >= c.hp else
+                     f" (COSTS {e.self_loss} HP each time: only for a kill or a block that saves more HP than that)")
         if e is not None and e.condition:
             line += f" (only playable if {e.condition})"
         lines.append(f"- {line}" + (f" (cost read on screen: {card.cost})" if card.cost is not None else ""))

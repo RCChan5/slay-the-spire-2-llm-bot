@@ -119,6 +119,217 @@ check("unstick never offers abandoning the run", any("Abandon" in d for d in des
 check("unstick offers on-screen text, the usual buttons and Escape",
       (any("Proceed" in d for d in descs), any("check mark" in d for d in descs), cands[-1][1]), (True, True, "esc"))
 check("the top bar (clock, HP) is not offered", any("12:00" in d for d in descs), False)
+L3 = L2 + [Line("Skip", (1200, 1200, 100, 40), 1.0)]
+on_map = [d for d, _ in unstick.candidates(L3, 2560, 1440, "map")]
+check("on the map: no Escape and no blind click in the middle", [d for d in on_map if "Escape" in d or "middle of" in d], [])
+check("at an open chest: no Skip", [d for d, _ in unstick.candidates(L3, 2560, 1440, "treasure_open") if "Skip" in d], [])
+from stsbot.screen import screen_kind
+MENU = [Line(t, (1200, y, 200, 40), 1.0) for t, y in (("Resume", 575), ("Settings", 680), ("Give Up", 790), ("Save and Quit", 895))]
+LEGEND = [Line("Legend", (2100, 480, 100, 30), 1.0), Line("Unknown", (2200, 540, 100, 30), 1.0)]
+check("the pause menu over the map", (screen_kind(LEGEND + MENU, 2560, 1440), screen_kind(LEGEND, 2560, 1440)), ("paused", "map"))
+
+PAEL = [("You must quell your flames.", 0.425, 0.629), ("Father can free you...", 0.407, 0.658), ("Pael's Tears", 0.321, 0.726),
+        ("If you end your turn with unspent , gain an additional next turn.", 0.469, 0.755), ("Pael's Tooth", 0.322, 0.814),
+        ("Remove 5 cards from your Deck. After each combat, randomly add 1 back Upgraded.", 0.498, 0.844),
+        ("Pael's Blood", 0.321, 0.902), ("PAEL", 0.062, 0.921),
+        ("At the start of your turn, draw 1 additional card.", 0.407, 0.931), ("Melting Dragon", 0.062, 0.954)]
+real_cx, texts = botmod.cx, {t: PAEL[i + 1][0] for i, (t, _, _) in enumerate(PAEL) if t.startswith("Pael's")}
+botmod.cx = NS(available=lambda: True, relic=lambda n: {"name": n, "text": texts[n], "offered_by": "Pael"} if n in texts else None)
+pael = [Line(t, (int(x * 1867) - 50, int(y * 1050) - 10, 100, 20), 1.0) for t, x, y in PAEL]
+offers = botmod.ancient_offers(pael, 1867, 1050)
+check("an Ancient's three relics", [o.title for o in offers], ["Pael's Tears", "Pael's Tooth", "Pael's Blood"])
+check("no Ancient on another screen", botmod.ancient_offers(pael[:3], 1867, 1050), [])
+b5, asked, clicked = Bot.__new__(Bot), [], []
+b5.play, b5.win, b5.say, b5.grid_tries, b5.state = True, None, lambda m: None, (-1, "", 0), NS(floor=18)
+b5.guard = b5.remember_pointer = lambda: None
+b5.move = lambda *a: None
+b5.pick_relic = lambda relics, place, **k: asked.append([n for n, _ in relics]) or 1
+real_inputs, botmod.inputs = botmod.inputs, NS(click=lambda win, x, y: clicked.append(round(y, 2)))
+b5.ancient_step(offers)
+botmod.inputs, botmod.cx = real_inputs, real_cx
+check("removing 5 cards at once is left out; the pick is clicked", (asked, clicked), ([["Pael's Tears", "Pael's Blood"]], [0.9]))
+
+from stsbot.draft import Deck
+from stsbot.mapread import Room, ancient_point
+paper = np.full((1050, 1867, 3), (110, 140, 160), np.uint8)
+above = [Room("enemy", x, 0.45, 0.9) for x in (0.35, 0.5, 0.65)]
+check("no Ancient below the first rooms", ancient_point(paper, above), None)
+paper[650:840, 850:1050] = 20
+spot = ancient_point(paper, above)
+check("the Ancient at the bottom", spot is not None and abs(spot[0] - 0.509) < 0.01 and abs(spot[1] - 0.71) < 0.01, True)
+
+# An intent tooltip that was not read must not turn an attack into "nothing is attacking".
+from stsbot.screen import Combat as _C, Enemy as _E, parse_intent_tooltip
+check("intent tooltips: attack, other, unread", [parse_intent_tooltip(t)[0] for t in (
+    "Aggressive This enemy intends to Attack for 15 damage.", "This enemy intends to gain Block.", "", "Bowlbug",
+    "Sleeping zz This enemy is doing nothing this turn. Slumber Awakens upon taking attack damage 3 times.")],
+      [True, False, None, None, False])
+real_red = botmod.red_icon
+
+
+def incoming_of(red, *texts):
+    b, answers = Bot.__new__(Bot), list(texts)
+    b.play, b.intent_cache, b.say, b.log = True, {}, lambda m: None, lambda **k: None
+    b.clear_intents, b.intent_read = {}, None
+    b.tooltip = lambda *a: answers.pop(0)
+    botmod.red_icon = lambda *a: red
+    for _ in range(2):  # the second time from the cache
+        foe = _E(50, 50, 0.48, 0.7, 15, 1, intent_pos=(0.484, 0.528))
+        b.intent_details(None, _C(46, 88, 0, 3, 3, 1, [], [foe]))
+    botmod.red_icon = real_red
+    return foe.incoming, len(answers)
+
+
+check("unread twice: the number counts", incoming_of(True, "", ""), (15, 0))
+check("unread once, then read", incoming_of(True, "", "intends to Attack for 12 damage 2 times"), (24, 0))
+check("a red icon beats another tooltip", incoming_of(True, "intends to gain Block", "intends to gain Block"), (15, 0))
+check("a block intent is still no attack", incoming_of(False, "intends to gain Block", "never asked"), (0, 1))
+
+
+
+def after_popup(later, sure=None):
+    """A pop-up "9" of the bot's own hit is read as the intent; `later` is what shows when it is gone."""
+    b = Bot.__new__(Bot)
+    b.play, b.intent_cache, b.say, b.log, b.move = True, {}, lambda m: None, lambda **k: None, lambda *a: None
+    b.clear_intents, b.intent_read = ({(1, 0.48): sure} if sure else {}), None
+    b.tooltip, b.frame, b.crop_read = lambda *a: "Z Z", lambda: None, lambda *a: later
+    botmod.red_icon = lambda img, nx, ny: abs(ny - 0.528) < 0.001 and nx > 0.48
+    real_pause, botmod.pause = botmod.pause, lambda s: None
+    foe = _E(50, 50, 0.48, 0.7, 9, 1, intent_pos=(0.47, 0.45))
+    b.intent_details(None, _C(46, 88, 0, 3, 3, 1, [], [foe]))
+    botmod.red_icon, botmod.pause = real_red, real_pause
+    return foe.incoming
+
+
+check("a damage number floats off, the enemy sleeps: nothing to block", after_popup([]), 0)
+check("a damage number floats off, the intent shows again", after_popup([("4x2", 0.484, 0.528)]), 8)
+check("a damage number hides the intent read before", after_popup([], (15, 1)), 15)
+
+
+def map_choice(rooms, tries=0):
+    """What the bot clicks on a map with no room to enter, while the campfire's Proceed shows through."""
+    b, clicks = Bot.__new__(Bot), []
+    b.play, b.draw, b.mapping, b.use_route, b.win, b.last_room = True, False, "plan", False, None, ""
+    b.map_tries, b.room_unfinished = tries, (-1, 0)
+    b.state = NS(floor=16, hp=80, max_hp=80, gold=278, ascension=0, deck=Deck.starter(), drawn_floors=[])
+    b.say, b.log, b.move = lambda m: None, lambda **k: None, lambda *a: None
+    b.frame = b.guard = b.remember_pointer = lambda: None
+    b.read_relics = lambda img: None
+    b.press = lambda point, wait: clicks.append("back")
+    saved = {n: getattr(botmod, n) for n in ("read_map", "boss_point", "pause", "inputs", "mapfull")}
+    botmod.read_map, botmod.boss_point = lambda img: NS(rooms=rooms, current=0), lambda img: (0.492, 0.391)
+    botmod.pause = lambda s: None
+    botmod.inputs = NS(click=lambda win, x, y: clicks.append((x, y)))
+    botmod.mapfull = NS(MAX_STEPS=3, scroll_by=lambda *a, **k: None, same_view=lambda a, b: True)
+    b.map_step(None, [Line("Proceed", (1620, 780, 100, 40), 1.0)], 1867, 1050)
+    for n, v in saved.items():
+        setattr(botmod, n, v)
+    return clicks
+
+
+fire = Room("rest", 0.651, 0.633, 0.9, visited=True)
+check("the last campfire: on to the boss", map_choice([fire, Room("rest", 0.4, 0.647, 0.9)]), [(0.492, 0.391)])
+check("the boss click did nothing: back to the campfire", map_choice([fire], tries=1), ["back"])
+check("rooms above that cannot be entered: back to the campfire", map_choice([fire, Room("elite", 0.5, 0.4, 0.9)]), ["back"])
+
+def asks_llm(kind, secs, in_fight=False):
+    """Has the LLM been asked what to press after this many seconds on one screen?"""
+    b, asked = Bot.__new__(Bot), []
+    b.play, b.use_ding, b.dinged, b.unstick_tries, b.unstick_tried = True, False, False, 0, []
+    b.name_cache = {1: "Rock"} if in_fight else {}
+    b.say, b.log = lambda m: None, lambda **k: None
+    b.try_unstick = lambda why: asked.append(why) or True
+    b.same_sig, b.same_since = (kind, ()), time.time() - secs
+    b.watch_progress([], 1050, kind)
+    return bool(asked)
+
+
+check("an unknown screen goes to the LLM soon, others later", [asks_llm(*a) for a in (
+    ("unknown", 13), ("unknown", 5), ("event", 13), ("event", 91), ("unknown", 13, True), ("unknown", 37, True))],
+      [True, False, False, True, False, True])
+
+# "Choose 2 cards to Remove." (the Amalgamator event), as read on the Mac.
+def card_at(x, name):
+    return [Line(name, (int(x * 1867) - 40, 295, 80, 24), 1.0), Line("Attack", (int(x * 1867) - 30, 448, 60, 24), 1.0)]
+
+
+ask2 = Line("Choose 2 cards to Remove.", (830, 1000, 200, 24), 1.0)
+grid4 = [l for x in (0.194, 0.341, 0.487, 0.632) for l in card_at(x, "Strike")] + [ask2]
+check("cards to add asked for", botmod.many_prompt([Line("Choose 2 Common Cards to Add to Your Deck.", (800, 1000, 250, 24), 1.0)],
+                                                  1050)[1:], (2, "add"))
+check("two cards asked for", (botmod.many_prompt(grid4, 1050), botmod.many_prompt(
+    [Line("Choose a card to Remove.", (830, 1000, 200, 24), 1.0)], 1050)), (("Choose 2 cards to Remove.", 2, "remove"), None))
+
+
+def choose_two(confirms_needed):
+    b, clicks = Bot.__new__(Bot), []
+    b.play, b.win, b.use_llm, b.grid_tries = True, None, False, (-1, "", 0)
+    b.state = NS(floor=20, deck=Deck.starter(), build="flexible", save=lambda: None)
+    b.say, b.log, b.move, b.save_shot = lambda m: None, lambda **k: None, lambda *a: None, lambda *a: None
+    b.guard = b.remember_pointer = b.frame = lambda: None
+    b.read = lambda img: (grid4 if clicks.count(botmod.CONFIRM) < confirms_needed else [], 1867, 1050)
+    real, botmod.inputs = botmod.inputs, NS(click=lambda win, x, y: clicks.append((x, y)))
+    real_pause, botmod.pause = botmod.pause, lambda s: None
+    try:
+        done = b.many_select_step(grid4, 1867, 1050, "Choose 2 cards to Remove.", 2, "remove")
+    except botmod.Stuck:
+        done = "stuck"
+    botmod.inputs, botmod.pause = real, real_pause
+    cards = [c for c in clicks if c != botmod.CONFIRM]
+    return done, len(cards), len(set(cards)), sum(c.name == "Strike" for c in b.state.deck.cards)
+
+
+check("two different Strikes, then the check mark", choose_two(1), (True, 2, 2, 3))
+check("it does not go away: stop, the cards are not clicked again", choose_two(99), ("stuck", 2, 2, 5))
+
+b6 = Bot.__new__(Bot)
+from stsbot.run import Run
+b6.state, b6.event_added, b6.say = Run(floor=20), None, lambda m: None
+b6.state.save = lambda: None
+for _ in range(2):  # clicked twice
+    b6.track_event_card("Amalgamator", NS(title="Combine Strikes", text="Remove 2 Strikes. Add Ultimate Strike to your Deck."))
+b6.track_event_card("Other", NS(title="Gamble", text="Add a random card to your Deck."))
+check("an event's card is tracked once", [c.name for c in b6.state.deck.cards][-1:] + [len(b6.state.deck.cards)],
+      ["Ultimate Strike", len(Deck.starter().cards) + 1])
+b6.state = Run()
+b6.state.save = lambda: None
+b6.track_event_card("Neow", NS(title="Large Capsule", text="Obtain 2 random Relics. Add an additional Strike and Defend "
+                               "to your Deck. | Obtain 2 random Relics. Add an additional Strike and Defend to your Deck."))
+check("Large Capsule's Strike and Defend are tracked as cards the deck knows",
+      [(c.name, bool(c.text)) for c in b6.state.deck.cards][-2:], [("Strike", True), ("Defend", True)])
+left = []
+for act, act_floor, floor in ((1, 0, 1), (1, 0, 16), (2, 18, 18), (2, 18, 20), (2, 18, 33)):
+    b6.state = NS(act=act, act_floor=act_floor, floor=floor)
+    left.append(b6.rooms_left())
+check("rooms left before the boss", left, [15, 0, 14, 12, 0])
+
+from stsbot.status import name_from_tooltip
+check("status tooltips: the title, not a status in the text", [name_from_tooltip(t, ["Reattach"]) for t in (
+    "Rupture Whenever you lose HP on your turn, gain 1 Strength.", "Strength Increases attack damage by 3.",
+    "Something New At the start of your turn, gain 2 Strength.", "Reattach Revives with 25 HP.",
+    "Decimillipede Vulnerable Takes 50% more damage from Attacks.",
+    "1x3 Hard to Kill Reduce all damage taken and HP lost by Exoskeleton to 9. 25/25",
+    "Weird Thing Apply 1 Weak and 1 Vulnerable to ALL enemies.")],
+      ["Rupture", "Strength", None, "Reattach", "Vulnerable", "Hard to Kill", None])
+from stsbot.screen import settle_slots
+row = [_E(45, 45, 0.49, 0.7), _E(43, 43, 0.59, 0.7), _E(86, 86, 0.81, 0.7)]
+row[0].status_slots = [(0.45, 0.72, 2), (0.47, 0.72, 1), (0.52, 0.72, 4)]  # one row, also past the middle
+row[1].status_slots = [(0.65, 0.72, 15), (0.68, 0.72, 3)]  # under the left end of the Beetle's wide bar
+settle_slots(row)
+check("icons go to the enemy whose bar they start under", [[s[2] for s in e.status_slots] for e in row], [[2, 1, 4], [], [15, 3]])
+
+from stsbot.run import Run, TopBar, read_top_bar
+bar_of = lambda *words: read_top_bar([Line(t, (int(x * 1867) - 10, 30, 20, 20), 1.0) for t, x in words], 1867, 1050)
+check("the floor beside 3 and beside 5 potion slots", [bar_of(("80/80", 0.118), ("278", 0.212), (f, x), ("17", 0.93)).floor
+                                                      for f, x in (("5", 0.442), ("16", 0.509))], [5, 16])
+run = Run(floor=10)
+run.save = lambda: None
+floors = []
+for f in (14, 14, 57, 14, 15, 16):
+    run.see(TopBar(floor=f, deck_count=20))
+    floors.append(run.floor)
+check("a floor count left behind catches up, a misread does not count", floors, [10, 10, 10, 10, 15, 16])
+
 _real, _real_caps = _llm.ask, _llm.capabilities
 _llm.capabilities = lambda model: {"completion", "vision"}  # no Ollama needed
 _llm.ask = lambda *a, **k: {"choice": 1, "reason": "proceed"}

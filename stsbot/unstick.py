@@ -33,13 +33,14 @@ SYSTEM = """You help a bot that plays Slay the Spire 2 through the mouse. It is 
 for a while, or its last clicks did nothing. Look at the screenshot and the list of things it can press, and
 choose the one most likely to move the game on (a confirm or proceed button, the choice the screen asks for,
 closing an open window). If the screen asks to choose a card ("Choose a card to ..."), press one of the cards
-(its name), not End Turn or Skip: the game waits for the choice. Do not choose anything that would end or
+(its name), not End Turn or Skip: the game waits for the choice. If it asks for several ("Choose 2 cards to ..."),
+press different cards one after the other, never one already pressed (that takes it back), then the check mark. Do not choose anything that would end or
 abandon the run.
 
 Reply with JSON only: {"choice": <number from the list>, "reason": "<one short sentence>"}."""
 
 
-def candidates(lines, W: int, H: int) -> list[tuple[str, tuple[float, float] | str]]:
+def candidates(lines, W: int, H: int, kind: str = "") -> list[tuple[str, tuple[float, float] | str]]:
     out: list[tuple[str, tuple[float, float] | str]] = []
     for l in lines:
         t = l.text.strip()
@@ -47,22 +48,27 @@ def candidates(lines, W: int, H: int) -> list[tuple[str, tuple[float, float] | s
         if len(t) < 2 or fy < 0.07 or NEVER.search(t):  # the top bar holds HP, gold and the clock
             continue
         out.append((f"text '{t}' at ({l.center[0] / W:.2f}, {fy:.2f})", (l.center[0] / W, fy)))
-    out += [(name, point) for name, point in BUTTONS]
-    out.append(("press Escape (close a window or menu)", "esc"))
+    # On the map there is nothing to close: Escape opens the pause menu, where the middle of the screen is next to
+    # "Give Up". At an open chest, Skip leaves the relic behind.
+    left_out = {"map": ("the middle",), "treasure_open": ("Skip",)}.get(kind, ("-",))
+    out = [c for c in out if not (kind == "treasure_open" and "'skip'" in c[0].lower())]
+    out += [(name, point) for name, point in BUTTONS if not name.startswith(left_out)]
+    if kind != "map":
+        out.append(("press Escape (close a window or menu)", "esc"))
     return out[:60]
 
 
-def ask(img, lines, why: str, tried: list[str]) -> tuple[tuple[float, float] | str | None, str, str]:
+def ask(img, lines, why: str, tried: list[str], kind: str = "") -> tuple[tuple[float, float] | str | None, str, str]:
     """(what to press, its description, the model's reason); None if the model gave no usable answer."""
     if trouble := llm.problem():
         return None, "", trouble
     H, W = img.shape[:2]
-    cands = candidates(lines, W, H)
+    cands = candidates(lines, W, H, kind)
     small = cv2.resize(img, (1280, 720))
     ok, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 80])
     pic = base64.b64encode(buf.tobytes()).decode() if ok else None
     user = (f"Why it seems stuck: {why}\n"
-            + (f"Already tried without effect: {'; '.join(tried)}\n" if tried else "")
+            + (f"Already pressed, and the screen is still there: {'; '.join(tried)}\n" if tried else "")
             + "\nThings it can press:\n" + "\n".join(f"{k}. {d}" for k, (d, _) in enumerate(cands, 1)))
     ans = llm.ask(SYSTEM, user, kind="unstick", images=[pic] if pic else None,
                   options={**llm.OPTIONS, "num_predict": 150})

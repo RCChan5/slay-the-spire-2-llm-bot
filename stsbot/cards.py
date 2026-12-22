@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 KNOWN_TEXT = {
     "Strike": ("Attack", "Deal 6 damage."),
     "Defend": ("Skill", "Gain 5 Block."),
+    "Bloodletting": ("Skill", "Lose 3 HP. Gain 2 Energy."),  # its energy icons are not read as text
     "Bash": ("Attack", "Deal 8 damage. Apply 2 Vulnerable."),
 }
 
@@ -21,6 +22,7 @@ class Effects:
     kind: str = ""  # Attack, Skill, Power, Curse, Status, or "" if unknown
     end_hurt: int = 0  # "At the end of your turn, if this is in your Hand, take N damage" (block soaks it)
     end_loss: int = 0  # "... lose N HP" (Beckon: block does not help)
+    self_loss: int = 0  # "Lose N HP" when played (Bloodletting; block does not help)
     loss_per_card: int = 0  # "... lose N HP for each card in your Hand" (Regret)
     condition: str = ""  # "Can only be played if ..." (Pact's End, Clash, Grand Finale)
     damage: int = 0
@@ -90,6 +92,7 @@ def parse(text: str, kind: str = "") -> Effects:
             e.loss_per_card = int(m.group(1))
         else:
             e.end_loss = int(m.group(1))
+    e.self_loss = _num(r"(?:^|\.\s*)Lose\s*(\d+)\s*HP", t)
     m = re.search(r"Can only be played if ([^.]+)\.", t, re.I)
     e.condition = m.group(1).strip() if m else ""
     e.unplayable = bool(re.search(r"Unplayable", t, re.I)) or kind in ("Curse", "Status")
@@ -118,6 +121,16 @@ def effects_for(name: str, text: str, kind: str, known_text: dict[str, tuple[str
         e = parse(t, k)
         e.notes.append("starter text used")
     return e
+
+
+def is_minus(n: int, cards: list[tuple[int, int]], share: float = 1.0) -> bool | None:
+    """Is a Strength or Dexterity read as n really -n? The minus of its small number is not read, but the cards show
+    what it does. cards: (number on the card now, number without it); share: 0.75 with Weak or Frail. None: unclear."""
+    votes = 0
+    for now, base in cards:
+        plus, minus = abs(now - int((base + n) * share)), abs(now - int(max(0, base - n) * share))
+        votes += (minus < plus) - (plus < minus)
+    return None if votes == 0 else votes > 0
 
 
 def fill_from_known(e: Effects, known_text: str, kind: str = "") -> Effects:

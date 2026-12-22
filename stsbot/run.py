@@ -25,6 +25,7 @@ class TopBar:
     max_hp: int | None = None
     gold: int | None = None
     floor: int | None = None
+    floor_x: float | None = None  # where it stands: a relic with more potion slots pushes it to the right
     deck_count: int | None = None
     ascension: int | None = None
 
@@ -44,8 +45,9 @@ def read_top_bar(lines: list[Line], W: int, H: int) -> TopBar:
                 t.ascension = int(txt)  # the number on the character badge
             elif 0.17 < cx < 0.26:
                 t.gold = int(txt)
-            elif 0.42 < cx < 0.5:  # one digit sits near 0.44, two digits near 0.48
-                t.floor = int(txt)
+            elif 0.39 < cx < 0.62 and (t.floor_x is None or cx < t.floor_x):
+                # 0.441 to 0.445 with 3 potion slots, 0.510 with 5; the room and boss icons are right of it
+                t.floor, t.floor_x = int(txt), cx
             elif 0.92 < cx < 0.95:
                 t.deck_count = int(txt)
     return t
@@ -73,6 +75,8 @@ class Run:
     route_map: list = field(default_factory=list)  # every room of the last whole-map read: [kind, x, y]
     act_fights: int = 0  # normal fights and elites entered this act before the current plan
     act_elites: int = 0
+    act_floor: int = 0  # the floor the act was counted up on
+    floor_ahead: int = 0  # a floor read too far ahead to believe yet (not saved)
     just_started: bool = False  # the bot started this run and has not seen its floor yet (not saved)
 
     def save(self):
@@ -85,6 +89,7 @@ class Run:
                                         "route_pos": self.route_pos, "route_hp": self.route_hp,
                                         "route_gold": self.route_gold, "route_map": self.route_map,
                                         "act_fights": self.act_fights, "act_elites": self.act_elites,
+                                        "act_floor": self.act_floor,
                                         "deck": self.deck.to_json()}, indent=1), encoding="utf-8")
 
     @classmethod
@@ -100,6 +105,7 @@ class Run:
             r.act, r.route, r.route_pos = d.get("act", 1), d.get("route", []), d.get("route_pos", 0)
             r.route_hp, r.route_gold = d.get("route_hp", 0), d.get("route_gold", 0)
             r.route_map = d.get("route_map", [])
+            r.act_floor = d.get("act_floor", 0)
             r.act_fights, r.act_elites = d.get("act_fights", 0), d.get("act_elites", 0)
             return r
         except (OSError, ValueError, KeyError):
@@ -119,24 +125,35 @@ class Run:
             self.ascension = bar.ascension
             self.save()
         if bar.floor is not None and self.floor and bar.floor > self.floor + 3:
-            bar.floor = None  # a jump of several floors at once is a misread (5 read as 57 once)
+            # A jump of several floors at once is a misread (5 read as 57 once), unless it then goes on like the
+            # floors do: some were missed, and the count would stay behind for the rest of the run.
+            if not (self.floor_ahead and self.floor_ahead < bar.floor <= self.floor_ahead + 3):
+                self.floor_ahead = bar.floor
+                bar.floor = None
         if bar.floor is not None and self.just_started and bar.floor > 3:
             bar.floor = None  # a run cannot start there (floor 1 was read as 10 with the map icon beside it)
         if bar.floor is not None:
             # A new run starts at floor 1 or 2 with a starter-sized deck; anything else is a misread
             # (an upgrade screen once read the floor as 0 on floor 26).
+            # A drop of up to 3 floors is no new run either: the floor before was read too high (2 read as 3 wiped
+            # the deck in the middle of a fight). The bot's own new runs come through new_run().
             starter_sized = bar.deck_count is None or bar.deck_count <= 14
-            new_run = bar.floor < self.floor and 1 <= bar.floor <= 2 and starter_sized
+            early = 1 <= bar.floor <= 2 and starter_sized
+            new_run = early and self.floor - bar.floor > 3
+            if early and 0 < self.floor - bar.floor <= 3:
+                self.floor = bar.floor
+                self.save()
             if bar.floor < self.floor and not new_run:
                 bar.floor = None  # floors only go up within a run: a drop that is not a new run is a misread
         if bar.floor is not None:
+            self.floor_ahead = 0
             self.just_started = False
             if bar.floor < self.floor:
                 self.deck = Deck.starter(self.character, self.ascension)
                 self.drawn_images, self.drawn_floors = [], []
                 self.build, self.build_floor = "flexible", None
                 self.reviewed = False
-                self.act, self.route, self.route_pos = 1, [], 0
+                self.act, self.act_floor, self.route, self.route_pos = 1, 0, [], 0
                 note = f"new run (floor {bar.floor} after {self.floor}); deck reset to the starter deck"
             if bar.floor != self.floor:
                 self.floor = bar.floor
@@ -153,7 +170,7 @@ class Run:
         self.drawn_images, self.drawn_floors = [], []
         self.build, self.build_floor = "flexible", None
         self.reviewed = False
-        self.act, self.route, self.route_pos = 1, [], 0
+        self.act, self.act_floor, self.route, self.route_pos = 1, 0, [], 0
         self.save()
 
     def add(self, name: str, kind: str, text: str, cost: int | None):
