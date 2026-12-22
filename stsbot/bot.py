@@ -31,8 +31,8 @@ from .mapdraw import IMAGES, draw_on_map, pick_picture
 from .mapread import ancient_point, find_rooms, boss_point, read_map
 from .pause import pause
 from .planner import Action, describe, hp_cost, plan_turn
-from .potions import (belt_slots, choose_potion, filled_slots, from_tooltip, make_potion, slot_x, spend_reason,
-                      weakest_to_replace)
+from .potions import (belt_slots, belt_visible, choose_potion, filled_slots, from_tooltip, make_potion, slot_x,
+                      spend_reason, weakest_to_replace)
 from . import potions as pots
 from . import context as cx
 from . import llm
@@ -177,6 +177,7 @@ class Bot:
         self.shop_capture = ShopCapture(ROOT / "shots" / "shop") if capture_shop else None
         self.to_shop = to_shop  # take the shortest way to a shop and stop there, buying nothing
         self.shop_floor = -1  # the floor whose shop is finished: leave it
+        self.shop_opens = 0  # how often in a row the wares did not open
         self.shop_tries = (-1, 0)  # (floor, how often its wares were opened or gone through)
         self.finished = False  # stopped where the user asked: no unstick attempt
         self.grid_pick: str | None = None  # the card clicked on a "Choose a card to Enchant." grid
@@ -195,6 +196,7 @@ class Bot:
         self.fight_queue: dict | None = None  # the LLM's plan for this turn (see combat_step)
         # Speed: reads reused while nothing they depend on changed (see enrich and step).
         self.slot_cache: dict[tuple, list] = {}  # (turn, enemy x, hp, block) -> status stack numbers
+        self.clear_intents: dict[tuple, tuple[int, int]] = {}  # (turn, enemy x) -> (damage, hits) last read for sure
         self.intent_read: tuple | None = None  # (key, digits) of the last intents read
         self.intent_retry: int | None = None  # the turn whose missing intents were looked at again
         self.reuse: tuple | None = None  # (time, img, lines, W, H) read right after a card play
@@ -328,6 +330,7 @@ class Bot:
         self.remember_pointer()
         self.text_cache.clear()  # the user may have played cards meanwhile
         self.intent_cache.clear()
+        self.clear_intents.clear()
         self.say("resumed")
         self.log(kind="resume")
         set_state("playing")
@@ -528,7 +531,8 @@ class Bot:
             if e.intent_pos is None:
                 continue
             nx, ny = e.intent_pos
-            key = (c.turn, round(e.x, 2), e.intent_damage)  # an intent stays the same while its number does
+            who = (c.turn, round(e.x, 2))
+            key = (*who, e.intent_damage)  # an intent stays the same while its number does
             if key in self.intent_cache:
                 e.intent_attack, dmg, hits = self.intent_cache[key]
             elif self.play:
@@ -540,11 +544,18 @@ class Bot:
                     first = text
                     text = self.tooltip(nx + 0.007, ny - 0.015, (nx - 0.3, nx + 0.3, ny - 0.15, ny + 0.2))
                     attack, dmg, hits = parse_intent_tooltip(text)
-                    if attack is None or (red and not attack):
+                    number = e.intent_damage
+                    if red and not attack:
                         attack, dmg, hits = True, 0, 1  # the number on the screen counts: never walk into a hit
-                    self.say(f"  intent {e.intent_damage}: {'red' if red else 'not red'}, tooltip {first[:60]!r}, then "
-                             f"{text[:60]!r}: {'an attack' if attack else 'not an attack'}")
-                    self.log(kind="intent_unclear", number=e.intent_damage, red=red, first=first, second=text, attack=attack)
+                    elif attack is None:
+                        self.look_past_popup(c, e)  # the damage number of the bot's own hit, still floating there
+                    self.say(f"  intent {number}: {'red' if red else 'not red'}, tooltip {first[:60]!r}, then {text[:60]!r}: "
+                             + ("an attack" if attack else "not an attack" if attack is False else
+                                f"no intent; counting {e.incoming}"))
+                    self.log(kind="intent_unclear", number=number, red=red, first=first, second=text, attack=attack,
+                             counted=e.incoming)
+                    if attack is None:
+                        continue
                 e.intent_text = text
                 e.intent_attack = attack
                 self.intent_cache[key] = (attack, dmg, hits)
@@ -552,7 +563,30 @@ class Bot:
                 e.intent_attack, dmg, hits = red_icon(img, nx, ny), 0, 1
             if e.intent_attack and dmg:
                 e.intent_damage, e.intent_hits = dmg, hits
+            if e.intent_attack:
+                self.clear_intents[who] = (e.intent_damage, e.intent_hits)
         return hovered
+
+    def look_past_popup(self, c: Combat, e) -> None:
+        """A number above an enemy that is no intent (not red, no tooltip): look for the real one once it is gone.
+        If none shows, the attack read for sure earlier this turn still counts."""
+        self.move(*REST)
+        pause(0.6)
+        img = self.frame()
+        digits = self.crop_read(img, 0.45, 1.0, 0.12, 0.665, 2.0)
+        if self.intent_read is not None:
+            self.intent_read = (self.intent_read[0], digits)
+        e.intent_pos, e.intent_damage, e.intent_hits, e.intent_attack = None, 0, 1, None
+        assign_intents([e], digits)
+        if e.intent_pos is not None and red_icon(img, *e.intent_pos):
+            e.intent_attack = True
+            self.clear_intents[(c.turn, round(e.x, 2))] = (e.intent_damage, e.intent_hits)
+            return
+        e.intent_pos, e.intent_damage, e.intent_hits = None, 0, 1
+        sure = self.clear_intents.get((c.turn, round(e.x, 2)))
+        if sure:
+            e.intent_damage, e.intent_hits = sure
+            e.intent_attack = True
 
     def reread_intents(self, c: Combat):
         """At the start of a turn the intent numbers appear a moment after the screen settles, so an enemy
@@ -755,6 +789,8 @@ class Bot:
     def fight_belt(self, img) -> list:
         """The potions held. Their tooltips are read once, at the start of the fight; after that only the icons
         are looked at, and a slot is hovered again only if a potion appeared in it (or its text was not read)."""
+        if not belt_visible(img, self.state.ascension):  # covered or dimmed: what was read still holds
+            return list((self.belt or {}).values())
         filled = filled_slots(img, self.state.ascension)
         new_fight = self.belt is None
         if new_fight:
@@ -792,7 +828,8 @@ class Bot:
     def slot_emptied(self, slot: int) -> bool:
         for _ in range(3):
             pause(0.4)
-            if slot not in filled_slots(self.frame(), self.state.ascension):
+            img = self.frame()
+            if belt_visible(img, self.state.ascension) and slot not in filled_slots(img, self.state.ascension):
                 return True
         return False
 
@@ -829,6 +866,8 @@ class Bot:
                 self.remember_pointer()
                 self.move(*REST)
                 used = self.slot_emptied(p.slot)
+        if not used and p.opens_choice and not belt_visible(self.frame(), self.state.ascension):
+            used = True  # its cards are up and cover the belt
         self.intent_read = None  # Weak, Strength or damage: read the numbers again
         self.slot_cache.clear()
         if not used:
@@ -1140,6 +1179,7 @@ class Bot:
             self.move(*REST)
             self.turns_played += 1
             self.intent_cache.clear()
+            self.clear_intents.clear()
             self.intent_read = None
             pause(1.0)
         return True
@@ -2008,7 +2048,9 @@ class Bot:
             return
         tries = self.shop_tries[1] + 1 if self.shop_tries[0] == floor else 1
         self.shop_tries = (floor, tries)
-        if tries > 6:  # each visit takes two: opening the wares and going through them
+        self.shop_opens = self.shop_opens + 1 if kind != "shop" else 0
+        if tries > 6 or self.shop_opens > 3:  # each visit takes two tries: opening the wares and going through them
+            self.shop_opens = 0
             self.say("shop: not getting anywhere here; leaving")
             self.shop_floor = floor
             return
@@ -2357,6 +2399,8 @@ class Bot:
         if kind not in ("combat", "enemy_turn", "unknown"):
             self.name_cache.clear()  # out of the fight: the next fight's enemies are read fresh
             self.fighting, self.belt = False, None  # and so is the belt
+            self.intent_cache.clear()  # keyed by turn: the last fight's must not answer for this one
+            self.clear_intents.clear()
             self.statuses.unknown.clear()
             self.slot_cache.clear()
             self.text_cache.clear()
@@ -2513,6 +2557,7 @@ class Bot:
             self.shop_capture = None  # only the next shop is captured
             self.last_room = ""
         if self.play and (kind == "shop" or (kind == "proceed" and self.shop_floor != self.state.floor
+                                             and shopread.in_room(lines, W, H)
                                              and (in_shop or shopread.merchant_here(img)))):
             self.shop_step(kind, img, lines, W, H)
             self.idle_since = time.time()

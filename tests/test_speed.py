@@ -168,6 +168,7 @@ real_red = botmod.red_icon
 def incoming_of(red, *texts):
     b, answers = Bot.__new__(Bot), list(texts)
     b.play, b.intent_cache, b.say, b.log = True, {}, lambda m: None, lambda **k: None
+    b.clear_intents, b.intent_read = {}, None
     b.tooltip = lambda *a: answers.pop(0)
     botmod.red_icon = lambda *a: red
     for _ in range(2):  # the second time from the cache
@@ -178,9 +179,29 @@ def incoming_of(red, *texts):
 
 
 check("unread twice: the number counts", incoming_of(True, "", ""), (15, 0))
-check("unread once, then read", incoming_of(False, "", "intends to Attack for 12 damage 2 times"), (24, 0))
+check("unread once, then read", incoming_of(True, "", "intends to Attack for 12 damage 2 times"), (24, 0))
 check("a red icon beats another tooltip", incoming_of(True, "intends to gain Block", "intends to gain Block"), (15, 0))
 check("a block intent is still no attack", incoming_of(False, "intends to gain Block", "never asked"), (0, 1))
+
+
+
+def after_popup(later, sure=None):
+    """A pop-up "9" of the bot's own hit is read as the intent; `later` is what shows when it is gone."""
+    b = Bot.__new__(Bot)
+    b.play, b.intent_cache, b.say, b.log, b.move = True, {}, lambda m: None, lambda **k: None, lambda *a: None
+    b.clear_intents, b.intent_read = ({(1, 0.48): sure} if sure else {}), None
+    b.tooltip, b.frame, b.crop_read = lambda *a: "Z Z", lambda: None, lambda *a: later
+    botmod.red_icon = lambda img, nx, ny: abs(ny - 0.528) < 0.001 and nx > 0.48
+    real_pause, botmod.pause = botmod.pause, lambda s: None
+    foe = _E(50, 50, 0.48, 0.7, 9, 1, intent_pos=(0.47, 0.45))
+    b.intent_details(None, _C(46, 88, 0, 3, 3, 1, [], [foe]))
+    botmod.red_icon, botmod.pause = real_red, real_pause
+    return foe.incoming
+
+
+check("a damage number floats off, the enemy sleeps: nothing to block", after_popup([]), 0)
+check("a damage number floats off, the intent shows again", after_popup([("4x2", 0.484, 0.528)]), 8)
+check("a damage number hides the intent read before", after_popup([], (15, 1)), 15)
 
 _real, _real_caps = _llm.ask, _llm.capabilities
 _llm.capabilities = lambda model: {"completion", "vision"}  # no Ollama needed

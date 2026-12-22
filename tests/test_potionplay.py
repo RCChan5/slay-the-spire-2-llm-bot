@@ -16,7 +16,7 @@ from stsbot.cards import effects_for
 from stsbot.draft import Deck
 from stsbot.ocr import Line
 from stsbot.planner import plan_turn, plan_with
-from stsbot.potions import belt_slots, filled_slots, make_potion, slot_x
+from stsbot.potions import belt_slots, belt_visible, filled_slots, make_potion, slot_x
 from stsbot.run import Run
 from stsbot.screen import Card, Combat, Enemy
 
@@ -117,6 +117,7 @@ class Game:
     def __init__(self, held, slots=3, stubborn=False, reward=None, choice=()):
         self.belt = {i: p for i, p in enumerate(held)}
         self.slots, self.stubborn, self.reward, self.choice = slots, stubborn, reward, list(choice)
+        self.covered = False
         self.menu = self.aiming = None
         self.pointer, self.log, self.hovers = (0.5, 0.5), [], 0
 
@@ -124,10 +125,12 @@ class Game:
         img = np.full((H, W, 3), (79, 68, 44), np.uint8)
         x0, x1 = 0.2596, slot_x(self.slots - 1) + 0.019
         img[int(0.008 * H):int(0.063 * H), int(x0 * W):int(x1 * W)] = (37, 31, 19)
-        for i in self.belt:
+        for i in range(self.slots):
             cx, cy, r = int(slot_x(i) * W), int(0.0356 * H), int(0.007 * W)
-            img[cy - r:cy + r, cx - r:cx + r] = (40, 40, 220)
-        return img
+            white = i in self.belt and self.belt[i][0] == "Potion of Binding"
+            img[cy - r:cy + r, cx - r:cx + r] = (85, 88, 80) if i not in self.belt else (
+                (245, 245, 245) if white else (40, 40, 220))
+        return img // 8 if self.covered else img
 
     def slot_at(self, fx, fy):
         return next((i for i in self.belt if abs(fx - slot_x(i)) < 0.012), None) if fy < 0.07 else None
@@ -215,12 +218,22 @@ check("a relic's extra slot is seen, and A4's missing one",
       (belt_slots(Game([], 4).frame(), 0), belt_slots(Game([FIRE], 2).frame(), 4)), (4, 2))
 check("a dark picture: the ascension's number", (belt_slots(np.zeros((H, W, 3), np.uint8), 0)), 3)
 
+white = Game([("Potion of Binding", "Apply 1 Weak and Vulnerable to ALL enemies."), FIRE])
+check("a white potion is seen, an empty slot is not one", filled_slots(white.frame(), 0), [0, 1])
+check("an empty belt is in view, a covered one is not", (belt_visible(Game([]).frame(), 0),
+                                                       belt_visible(white.frame() // 8, 0)), (True, False))
+
 b = make_bot(g)
 check("normal fight, room on the belt: a card is played", turn(b, g, fight())[0][0], "drag")
 turn(b, g, fight(turn=2))
 check("the belt is hovered once per fight", g.hovers, 2)
 check("an emergency later in the fight uses one", turn(b, g, fight(hp=5, turn=3, energy=0))[0][0] in ("throw", "drink"), True)
 check("without hovering again", g.hovers, 2)
+g = Game([FIRE, BLOCK])
+b = make_bot(g)
+b.fight_belt(g.frame())
+g.covered = True
+check("a covered belt is not taken for an empty one", (len(b.fight_belt(g.frame())), b.slot_emptied(0), g.hovers), (2, False, 2))
 g = Game([])
 b = make_bot(g, room="elite")
 check("an empty belt: no hover, straight to the cards", (turn(b, g, fight())[0][0], g.hovers), ("drag", 0))

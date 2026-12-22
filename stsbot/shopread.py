@@ -83,9 +83,14 @@ def wares_open(lines: list[Line], W: int, H: int) -> bool:
     return len(read_wares(lines, W, H)) >= 2
 
 
+def in_room(lines: list[Line], W: int, H: int) -> bool:
+    """Proceed at the bottom right, as in the shop's room (0.894, 0.761). An event has its own under its text."""
+    return any(l.text.strip().lower() == "proceed" and l.center[0] / W > 0.8 and l.center[1] / H > 0.7 for l in lines)
+
+
 def merchant_here(img: np.ndarray) -> bool:
     """The merchant's blue robe, in the shop's room with the wares closed. Measured: 0.55 of the patch in the
-    shop, at most 0.07 in 20 pictures of other rooms."""
+    shop, at most 0.07 in 20 pictures of other rooms, but 0.57 under water (The Sunken Statue): ask in_room too."""
     H, W = img.shape[:2]
     hsv = cv2.cvtColor(img[int(0.47 * H):int(0.7 * H), int(0.65 * W):int(0.755 * W)], cv2.COLOR_BGR2HSV)
     h, s, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
