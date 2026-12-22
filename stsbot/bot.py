@@ -1621,7 +1621,8 @@ class Bot:
             near = [r for r in here.rooms if abs(r.x - nxt["x"]) < 0.025 and abs(r.y - sy) < 0.04]
             if (near and near[0].reachable) or look == 4:
                 break
-            pause(0.35)
+            self.move(*shopread.PARK)  # the resting place lies on the map: a room under the mouse is drawn larger
+            pause(0.4)
             here = read_map(self.frame())
         if not near or not near[0].reachable:
             self.save_shot(self.frame(), "route_unreachable")
