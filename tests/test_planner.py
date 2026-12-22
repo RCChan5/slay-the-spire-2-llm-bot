@@ -251,12 +251,28 @@ check("nothing is added when the card is unchanged", brain.shown_now(hand(D)[0])
 
 
 def screen_of(*texts):
-    return screen_kind([Line(t, (900, 200 + 90 * i, 200, 40), 1.0) for i, t in enumerate(texts)], 1920, 1080)
+    return screen_kind([Line(t, (900, 200 + 90 * i if i + 1 < len(texts) else 900, 200, 40), 1.0) for i, t in enumerate(texts)], 1920, 1080)
 
 
 check("both end screens of a lost run", (screen_of("Defeated!", "Death is whimsical today.", "Continue"),
       screen_of("Defeated!", "The Ironclad was cut in half by the Lagavulin Matriarch.", "Main Menu")), ("game_over", "game_over"))
+check("a title never seen before: the button tells", (screen_of("Desecrated", "Continue"), screen_of("Desecrated", "Main Menu"),
+      screen_of(*["more"] * 9, "Continue")), ("game_over", "game_over", "unknown"))
 check("a story about someone defeated is none", screen_of("It was defeated long ago.", "Leave"), "unknown")
+
+# The boss's zoomed-out fight, run 4: Strength 3 under the bar was read as 3 block.
+from stsbot.screen import read_combat  # noqa: E402
+
+
+def fight_of(bar_y, *numbers):
+    seen = [("37/80", 0.08, 0.03), ("3/3", 0.08, 0.82), ("37/80", 0.25, bar_y), ("120/240", 0.75, bar_y), ("Turn 9", 0.9, 0.8)]
+    c = read_combat([Line(t, (int(x * 1920) - 10, int(y * 1080) - 10, 20, 20), 1.0) for t, x, y in seen + list(numbers)], 1920, 1080)
+    return c.block, [n for _, _, n in c.status_slots]
+
+
+check("a number under the bar is a status, also zoomed out", fight_of(0.68, ("3", 0.21, 0.717)), (0, [3]))
+check("one beside the bar is block, both are read", fight_of(0.68, ("8", 0.19, 0.679), ("3", 0.21, 0.717)), (8, [3]))
+check("the usual size", fight_of(0.698, ("5", 0.187, 0.697), ("2", 0.207, 0.738)), (5, [2]))
 
 print(f"test_planner: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
