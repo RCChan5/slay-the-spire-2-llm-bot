@@ -363,7 +363,7 @@ b.relics, b.relic_slots, b.relic_end = [], -1, 0
 b.tooltip, b.move, b.say, b.log = bar_tooltip, lambda *a: None, lambda m: None, lambda **k: None
 ROCK = "Odd Rock Gain one gold every turn."
 bright = np.full((720, 1280, 3), 200, np.uint8)  # the map behind the bar: every place looks filled
-bar[:] = ["Burning Blood Heal 6 HP.", ROCK, "Vajra Gain 1 Strength.", "B", "3 Legend", "Sai no"]
+bar[:] = ["Burning Blood Heal 6 HP.", ROCK, "Vajra Gain 1 Strength.", "B", "3 Legend", "Unknown"]
 b.read_relics(bright)
 check("scraps of the map are no relics, an unknown relic is", b.relics, ["Burning Blood", ROCK, "Vajra"])
 check("two empty places end the bar", hovered, [0, 1, 2, 3, 4])
