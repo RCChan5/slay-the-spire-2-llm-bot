@@ -7,12 +7,12 @@ import tempfile
 import types
 from pathlib import Path
 
-from stsbot import brain, context as cx, ideas, llm, lookahead as la, review, runlog
+from stsbot import brain, context as cx, giant, ideas, llm, lookahead as la, review, runlog
 from stsbot.cards import effects_for
 from stsbot.draft import Deck
 from stsbot.foresee import Foresight, Seen
 from stsbot.notes import Notes
-from stsbot.planner import plan_turn
+from stsbot.planner import Action, Plan, plan_turn
 from stsbot.run import Run
 from stsbot.screen import Card, Combat, Enemy
 
@@ -90,6 +90,23 @@ options = []
 plan_turn(kill, options)
 best = la.ranked(kill, options, deck, [{"smash"}], ["Test Ogre"], 1)[0]
 check("a kill stays the best turn", sorted(kill.hand[a.card].name for a in best.actions)[-2:], ["Strike", "Strike"])
+# a boss with so much HP left that its share once outweighed a death: 37 HP, and 39 are coming
+big = combat(["Strike", "Strike", "Strike", "Defend", "Defend"], 400, 39, hp=37)
+big.enemies[0].max_hp = 400
+options = []
+plan_turn(big, options)
+plans2 = la.ranked(big, options, deck, [{"smash"}], ["Test Ogre"], 1)
+check("living goes before dying, also against 400 HP", sum(big.hand[a.card].name == "Defend" for a in plans2[0].actions), 2)
+start = la.from_screen(big, deck, [{"smash"}], ["Test Ogre"], random.Random(1))
+block, attack = (Plan([Action(i, t) for i, t in x]) for x in ([(3, None), (4, None)], [(0, 0), (1, 0), (2, 0)]))
+check("dying now costs more than blocking now", la.play_on(start, attack, random.Random(1))[0]
+      > la.play_on(start, block, random.Random(1))[0], True)
+giant_c = combat(["Strike", "Strike", "Strike", "Defend", "Defend"], 9999, 39, hp=37)
+giant_c.enemies[0].statuses = {giant.ERUPTING: 1}
+options = []
+now = plan_turn(giant_c, options)
+check("an erupting Giant is left to the planner", la.ranked(giant_c, options, deck, [set()], [giant.NAME], 1) is options, True)
+check("which blocks", sum(giant_c.hand[a.card].name == "Defend" for a in now.actions), 2)
 check("the prompt says how the turns go on", "played each one on" in brain.fight_prompt(c, plans, ["Test Ogre"], []), True)
 
 # ---------- the boss

@@ -1352,10 +1352,10 @@ class Bot:
                     names = self.enemy_names(c)
                 if ideas.on("lookahead") and cx.available():
                     t1 = time.time()
-                    now = plan
+                    now, before = plan, options
                     options = lookahead.ranked(c, options, self.state.deck.cards,
                                                [self.foresight.states(i) for i in range(len(c.enemies))], names, c.turn)
-                    plan = options[0] if options else plan
+                    plan = options[0] if options is not before else plan  # the same list: nothing was compared
                     if plan is not now:
                         self.say(f"  looking ahead: {describe(c, plan)}; {plan.ahead} [{time.time() - t1:.1f}s]")
                         self.log(kind="lookahead", turn=c.turn, plan=describe(c, plan), instead_of=describe(c, now),

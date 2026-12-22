@@ -17,7 +17,7 @@ import re
 import time
 from dataclasses import dataclass, replace
 
-from . import context as cx
+from . import context as cx, giant
 from .cards import KNOWN_TEXT, Effects, parse
 from .foresee import _enter, _move, _states, is_attack
 from .planner import Plan, plan_turn
@@ -249,7 +249,8 @@ def play_on(start: Fight, first: Plan, rng: random.Random) -> tuple[float, bool]
         steps += 1
     left = sum(max(0, x.hp) for x in f.foes)
     dead = f.hp <= 0
-    return start.hp - max(0, f.hp) + (DEATH if dead else left * FOE_HP), dead
+    # a death pays for the enemies too, or it would look cheaper than a turn survived against a big boss
+    return start.hp - max(0, f.hp) + left * FOE_HP + (DEATH if dead else 0), dead
 
 
 def from_screen(c: Combat, deck, states: list[set], names: list[str], rng: random.Random) -> Fight | None:
@@ -288,7 +289,9 @@ def from_screen(c: Combat, deck, states: list[set], names: list[str], rng: rando
 
 def ranked(c: Combat, options: list[Plan], deck, states: list[set], names: list[str], seed: int = 0) -> list[Plan]:
     """The turns to choose from, the one that costs least over the next turns first. Unchanged when there is nothing to
-    compare or the fight cannot be played on."""
+    compare or the fight cannot be played on: an erupting Waterfall Giant takes no damage, which Fight does not know."""
+    if any(giant.ERUPTING in e.statuses for e in c.enemies):
+        return options
     plans = choices(c, options)
     if len(plans) < 2 or not any(e.hp > 0 for e in c.enemies):
         return options
