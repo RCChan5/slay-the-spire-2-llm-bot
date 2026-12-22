@@ -12,6 +12,7 @@ import numpy as np
 import mss  # noqa: F401  (loaded before sys.platform is faked: it looks at it too)
 import psutil  # noqa: F401
 import stsbot.ocr as ocr
+import stsbot.ocr_apple as ocr_apple
 
 passed = failed = 0
 
@@ -74,8 +75,43 @@ try:
 finally:
     sys.platform = real_platform
 check("Vision's box, from the bottom left, as pixels from the top left",
-      ocr.pixel_box(0.25, 0.75, 0.5, 0.125, 2560, 1440), (640, 180, 1280, 180))
+      ocr_apple.pixel_box(0.25, 0.75, 0.5, 0.125, 2560, 1440), (640, 180, 1280, 180))
 check("a chosen device is kept", ocr.Ocr(device="gpu:1").device, "gpu:1")
+
+# A stand-in for Vision that, like it, misses small things: it "reads" colored blocks at least 30 pixels high.
+COLORS = {"Strike": (0, 0, 255), "3/3": (0, 255, 0), "64/80": (255, 0, 0)}
+
+
+def fake_vision(img):
+    out = []
+    for text, bgr in COLORS.items():
+        ys, xs = np.nonzero((np.abs(img.astype(int) - bgr) < 60).all(axis=2))
+        if len(ys) and ys.max() - ys.min() >= 29:
+            out.append(ocr.Line(text, (int(xs.min()), int(ys.min()), int(np.ptp(xs)) + 1, int(np.ptp(ys)) + 1), 1.0))
+    return out
+
+
+ocr_apple.vision = fake_vision
+page = np.zeros((1440, 2560, 3), np.uint8)
+page[1000:1020, 1500:1600] = COLORS["Strike"]  # too small for one look at the whole screen
+page[30:70, 200:300] = COLORS["64/80"]  # big enough, so found by both looks
+got = {l.text: l.box for l in ocr_apple.tiled(page)}
+check("small text is found in the enlarged tiles, big text once", sorted(got), ["64/80", "Strike"])
+check("at its place on the whole screen", max(abs(a - b) for a, b in zip(got["Strike"], (1500, 1000, 100, 20))) <= 1, True)
+
+hand = [ocr.Line("3/3", (150, 1160, 100, 50), 1.0), ocr.Line("Strike", (1230, 1200, 100, 30), 1.0),
+        ocr.Line("Bash", (1530, 1210, 60, 30), 1.0)]
+ocr_apple.read_one = lambda c: ""
+ocr_apple.read_row = lambda cells: "12"
+from stsbot.screen import read_combat  # noqa: E402
+top = ocr.Line("64/80", (230, 30, 140, 40), 1.0)
+c = read_combat([top] + ocr_apple.fight_digits(page, hand), 2560, 1440)
+check("costs from the digit row go to their cards", [(k.name, k.cost) for k in c.hand], [("Strike", 1), ("Bash", 2)])
+ocr_apple.read_row = lambda cells: None
+c = read_combat([top] + ocr_apple.fight_digits(page, hand), 2560, 1440)
+check("costs that cannot be read stay unknown", [k.cost for k in c.hand], [None, None])
+check("no energy orb: not a fight, nothing added", ocr_apple.fight_digits(page, hand[1:]), hand[1:])
+check("junk at a health bar's ends", ocr_apple.BAR.fullmatch("\u201464/80=")[1], "64/80")
 
 # ---------- finding the game and its picture on a Mac
 mac = window._system
