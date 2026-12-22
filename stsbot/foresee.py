@@ -46,6 +46,7 @@ class _Track:
     first: Seen
     sure: bool = False  # what was read has agreed with the pattern at least once, or the fight just began
     read: Seen | None = None  # the best look this turn
+    did: set = field(default_factory=set)  # the moves it may have made last turn
 
 
 def _states(m: dict) -> dict:
@@ -143,6 +144,7 @@ class Foresight:
                 t.options, t.sure = quiet, bool(quiet)
             elif quiet and not lost_more:
                 t.options = quiet
+        t.did = t.options if t.sure else set()
         t.options = _after(m, t.options)
         t.read = None
 
@@ -206,6 +208,23 @@ class Foresight:
         if r is not None and r.attacks:
             return {k for k in t.options if _fits(m, k, r)} or _all_that_fit(m, r)
         return set(t.options)
+
+    def gained(self, turn: int, name: str, max_hp: int, x: float) -> list[tuple[str, int]]:
+        """The powers (name, amount) this enemy gave itself with its last move, if that move is known. Works before
+        and after the first look at the turn."""
+        m = self.monster(name) if name else None
+        t = next((t for t in self.tracks if t.first.max_hp == max_hp and t.first.name == name
+                  and abs(t.first.x - x) < 0.04), None)
+        if not m or t is None or not t.sure or turn - self.turn not in (0, 1):
+            return []
+        did = t.did
+        if turn == self.turn + 1:  # not looked at yet this turn: its move of the turn before is still the current one
+            r = t.read
+            did = {k for k in t.options if (_fits(m, k, r) if r is not None and r.attacks else not is_attack(_move(m, k)))}
+        if len(did) != 1:
+            return []
+        return [(q["power"], q.get("amount") or 0) for q in _move(m, next(iter(did))).get("effects") or []
+                if q.get("type") == "apply_power" and q.get("target") == "self" and q.get("power")]
 
     def coming(self, i: int) -> str:
         t = self.now.get(i)

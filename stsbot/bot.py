@@ -522,11 +522,11 @@ class Bot:
             out.append((l.text.strip(), x0 + l.center[0] / W, y0 + l.center[1] / H))
         return out
 
-    def tooltip(self, fx, fy, region) -> str:
+    def tooltip(self, fx, fy, region, min_wait: float = 0.15) -> str:
         """Hover a point and read the text in region (x0, x1, y0, y1 fractions)."""
         self.move(fx, fy)
         img = self.hover_wait((max(0, region[0]), min(1, region[1]), max(0, region[2]), min(1, region[3])),
-                              timeout=0.8, min_wait=0.15)
+                              timeout=min_wait + 0.65, min_wait=min_wait)
         H, W = img.shape[:2]
         x0, x1, y0, y1 = (max(0, region[0]), min(1, region[1]), max(0, region[2]), min(1, region[3]))
         lines = self.ocr.read(img[int(y0 * H):int(y1 * H), int(x0 * W):int(x1 * W)])
@@ -566,9 +566,16 @@ class Bot:
                 name = self.statuses.identify(img, fx, fy)
                 if name is None and self.play and not self.statuses.is_unknown(img, fx, fy):
                     ix, iy = icon_center(fx, fy)
-                    text = self.tooltip(ix, iy, (ix - 0.3, ix + 0.3, iy - 0.35, iy + 0.12))
+                    where = (ix - 0.3, ix + 0.3, iy - 0.35, iy + 0.12)
+                    text = self.tooltip(ix, iy, where)
                     hovered = True
                     name = name_from_tooltip(text, powers)
+                    if name is None and who is not c and c.turn > 1:
+                        # Run 5: no tooltip on the picture of a big boss, most likely because it moves and looked "changed".
+                        self.move(*REST)
+                        pause(0.2)
+                        text = self.tooltip(ix, iy, where, 0.8)
+                        name = name_from_tooltip(text, powers)
                     left = [p for p in powers if p not in who.statuses]
                     if name is None and not text.strip() and c.turn == 1 and len(left) == 1:
                         # No tooltip read: the monster data says which power it starts with (Vantom: Slippery 9).
@@ -583,6 +590,9 @@ class Bot:
                         self.say(f"  status icon not recognized (tooltip: {text[:80]!r}); not hovered again this fight")
                 if name is None:  # its tooltip was not read, but the monster data has one power with this amount
                     same = [p for p, k in self.power_amounts(who) if k == n and p not in who.statuses] if who is not c else []
+                    if not same and who is not c:  # or its last move gave it one (Soul Fysh's Fade: Intangible 2, 1 left)
+                        same = [p for p, k in self.foresight.gained(c.turn, self.name_cache.get((round(x, 2), who.max_hp), ""),
+                                                                    who.max_hp, x) if n in (k, k - 1) and p not in who.statuses]
                     name = same[0] if len(same) == 1 else None
                 if name in STATUS_CAP and n > STATUS_CAP[name]:
                     self.say(f"  {name} {n} looks misread; counting it as 1")

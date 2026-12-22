@@ -319,6 +319,7 @@ for act, act_floor, floor in ((1, 0, 1), (1, 0, 16), (2, 18, 18), (2, 18, 20), (
 check("rooms left before the boss", left, [15, 0, 14, 12, 0])
 
 from stsbot.status import name_from_tooltip
+check("Vigor is a status", name_from_tooltip("22 Vigor Terror Eel's next Attack deals 6 additional damage."), "Vigor")
 check("status tooltips: the title, not a status in the text", [name_from_tooltip(t, ["Reattach"]) for t in (
     "Rupture Whenever you lose HP on your turn, gain 1 Strength.", "Strength Increases attack damage by 3.",
     "Something New At the start of your turn, gain 2 Strength.", "Reattach Revives with 25 HP.",

@@ -62,6 +62,20 @@ check("back at the start of the circle", look(4, hp=40), {})
 check("the tooltip says no attack: no doubt", look(5, sure_no=True, hp=40), {})
 check("unknown enemies are left alone", Foresight(MONSTERS.get).look(1, [Seen("Nobody", 30, 30)], 70, 0), {})
 
+# Soul Fysh, run 5 of 2026-12-22: the icon of its Intangible was not read, but its last move says what it is.
+FYSH = {"name": "Fysh", "moves": [move("gaze", 7), dict(move("fade"), effects=[
+    {"type": "apply_power", "power": "Intangible", "amount": 2, "target": "self"}]), move("scream", 10)],
+        "state_machine": machine(["gaze", "fade", "scream"])}
+fs2 = Foresight({"Fysh": FYSH}.get)
+gained = []
+for turn, damage in ((1, 7), (2, 0), (3, 10), (4, 7)):
+    before = fs2.gained(turn, "Fysh", 211, 0.7)
+    fs2.look(turn, [Seen("Fysh", 211, 100, damage, x=0.7)], 60, 0)
+    gained.append((before, fs2.gained(turn, "Fysh", 211, 0.7)))
+check("what its last move gave it, before and after the turn's first look", gained,
+      [([], []), ([], []), ([("Intangible", 2)], [("Intangible", 2)]), ([], [])])
+check("nothing for an enemy that was not followed", fs2.gained(4, "Fysh", 90, 0.7), [])
+
 # ---------- looking ahead
 real_monster, cx.monster = cx.monster, MONSTERS.get
 CARDS = {"Strike": (1, "Deal 6 damage.", "Attack"), "Defend": (1, "Gain 5 Block.", "Skill"),
