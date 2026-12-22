@@ -7,7 +7,8 @@ planner playing the later turns. The turn that loses the least HP comes first.
 
     ranked(c, options, deck, states, names) -> the plans, best first, each with .ahead (what the next turns looked like)
 
-The Waterfall Giant's explosion after its fall is played too, and the Powers in POWERS. Left out: relics, cards whose
+The Waterfall Giant's explosion after its fall is played too, and the Powers in POWERS. The relics
+in relicrules.py act too. Left out: other relics, cards whose
 text is not understood, and all other powers. It takes 0.1 to 0.4 s (LIMIT at most).
 """
 
@@ -22,6 +23,7 @@ from . import context as cx, giant
 from .cards import KNOWN_TEXT, Effects, parse
 from .foresee import _enter, _move, _states, is_attack
 from .planner import Plan, plan_turn
+from .relicrules import NONE, Gain, after_card, at_end
 from .screen import Card, Combat, Enemy
 
 SAMPLES = 6  # how often each turn is played out
@@ -110,6 +112,13 @@ class Fight:
         self.tendered = 0  # by how much they are lower now
         self.double_in: int | None = None  # as in screen.Combat
         self.double_every = 0
+        self.relics = NONE
+        self.skills = self.played = 0  # this turn, as attacks
+        self.power_cards = 0  # Powers played this fight
+        self.flower = 0  # Happy Flower: turns since its last energy
+        self.puzzle = True  # Centennial Puzzle has not acted yet
+        self.clay = 0  # Self-Forming Clay: block for the next turn
+        self.next_energy = self.next_draw = 0  # what this turn earned for the next one
         self.turn = 0
 
     def fork(self, rng: random.Random) -> "Fight":
@@ -128,27 +137,46 @@ class Fight:
             if not self.draw:
                 self.draw, self.discard = self.discard, []
                 self.rng.shuffle(self.draw)
+                if self.draw:
+                    self.gain_block(self.relics.shuffle_block)
             if not self.draw or len(self.hand) >= 10:
                 return
             self.hand.append(self.draw.pop())
 
     def start_turn(self) -> None:
         self.turn += 1
-        self.energy = self.max_energy + self.powers.get("energy", 0)
+        r, t = self.relics, self.turn
+        self.energy = self.max_energy + self.powers.get("energy", 0) + self.next_energy + (self.energy if r.keeps_energy and t > 1 else 0)
         self.strength += self.powers.get("strength", 0)
         self.doubled = False
-        self.attacks = 0
+        self.attacks = self.skills = self.played = 0
         self.strength += self.tendered
         self.dexterity += self.tendered
         self.tendered = 0
         if self.double_in:
             self.double_in -= 1
         if not self.keeps_block:
-            self.block = 0
+            self.block = min(self.block, r.keeps_block)
         if self.powers.get("mantle"):
             self.hp -= 1
             self.gain_block(self.powers["mantle"])
-        self.pull(5)
+        cards = 5 + self.next_draw
+        self.next_energy = self.next_draw = 0
+        if r is not NONE:
+            cards += r.each_draw + (r.early_draw if t <= 3 else 0) + (r.fourth_draw if t % 4 == 0 else 0)
+            self.energy += sum(n for k, n in r.turn_energy if k == t) + (r.late_energy if t >= 3 else 0)
+            if r.third_energy:
+                self.flower += 1
+                if self.flower >= r.third_energy:
+                    self.flower, self.energy = 0, self.energy + 1
+            self.strength += r.each_strength + sum(n for k, n in r.turn_strength if k == t)
+            self.dexterity += sum(n for k, n in r.turn_strength if k == t)
+            self.gain_block(self.clay + r.each_block + sum(n for k, n in r.turn_block if k == t))
+            self.clay = 0
+            for f in self.foes:
+                f.strength += r.each_foe_strength
+            self.relic_hits(Gain(all=r.each_all + r.each_turn_all * t))
+        self.pull(cards)
 
     def gain_block(self, n: int, card: bool = False) -> None:
         if card and n and self.powers.get("double") and not self.doubled:
@@ -168,11 +196,31 @@ class Fight:
         if f.hp <= 0 and f.steam and not f.fuse:
             f.fuse = 2  # it does nothing this turn and explodes at the end of the next one
 
-    def _live(self, e: Effects) -> Effects:
+    def relic_hits(self, g: Gain) -> None:
+        for f in self.foes:
+            if g.all and f.hp > 0:
+                self.hurt(f, g.all)
+        for d in g.one:
+            alive = [f for f in self.foes if f.hp > 0]
+            if alive:
+                self.hurt(self.rng.choice(alive), d)
+
+    def lost(self, n: int) -> None:
+        """The player lost HP."""
+        self.hp -= n
+        if n > 0:
+            self.clay = self.relics.hurt_block
+            if self.puzzle and self.relics.hurt_draw:
+                self.puzzle = False
+                self.next_draw += self.relics.hurt_draw  # drawn while the enemies act: in hand next turn
+
+    def _live(self, e: Effects, name: str = "") -> Effects:
         """The card as the game shows it now, with Strength, Weak, Dexterity and Frail counted."""
         if not (e.damage or e.block):
             return e
-        damage = max(0, e.damage + self.strength) if e.damage else 0
+        more = (self.relics.strike_damage if "Strike" in name else 0) + (
+            self.relics.upgraded_damage if name.endswith("+") and e.kind == "Attack" else 0)
+        damage = max(0, e.damage + self.strength + more) if e.damage else 0
         block = max(0, e.block + self.dexterity) if e.block else 0
         return replace(e, damage=int(damage * 0.75) if self.weak else damage,
                        block=int(block * 0.75) if self.frail else block)
@@ -197,7 +245,7 @@ class Fight:
         hand = []
         for n in self.hand:
             r = self.rules[n]
-            hand.append(Card(n, self.cost(r), 0.0, 0.0, self._live(r.effects), r.x_cost))
+            hand.append(Card(n, self.cost(r), 0.0, 0.0, self._live(r.effects, n), r.x_cost))
         foes = []
         for f in self.foes:
             damage, hits = self.attack(f) if f.hp > 0 else (0, 1)
@@ -208,25 +256,30 @@ class Fight:
             foes.append(Enemy(max(0, f.hp), f.max_hp, 0.0, 0.0, damage, hits, block=f.block,
                               statuses={k: n for k, n in (("Vulnerable", f.vuln), ("Intangible", f.ghost)) if n}))
         return Combat(self.hp, self.max_hp, self.block, self.energy, self.max_energy, self.turn, hand, foes,
-                      tender=self.tender, double_in=self.double_in, double_every=self.double_every)
+                      tender=self.tender, double_in=self.double_in, double_every=self.double_every, relics=self.relics,
+                      attacks=self.attacks, skills=self.skills, played=self.played, powers=self.power_cards)
 
     def play(self, i: int, target: int | None) -> bool:
         """One card. True if it drew cards."""
         name = self.hand.pop(i)
         r = self.rules[name]
-        e = self._live(r.effects)
-        hits = e.hits
+        e = self._live(r.effects, name)
+        hits, cost = e.hits, self.cost(r) or 0
         if r.x_cost:
             hits, self.energy = max(1, e.hits) * self.energy, 0
         else:
-            self.energy -= self.cost(r) or 0
+            self.energy -= cost
         self.attacks += e.kind == "Attack"
+        self.skills += e.kind == "Skill"
+        self.power_cards += e.kind == "Power"
+        self.played += 1
         self.hp -= e.self_loss
         hit = [f for f in self.foes if f.hp > 0] if e.all_enemies else [self.foes[target]] if target is not None else []
         for f in hit:
             for _ in range(hits if e.damage else 0):
                 if f.hp > 0:
-                    self.hurt(f, int(e.damage * 1.5) if f.vuln else e.damage)
+                    d = int(e.damage * (1.5 + self.relics.vulnerable)) if f.vuln else e.damage
+                    self.hurt(f, max(d, f.block + self.relics.boot) if d > f.block else d)
             f.vuln += e.vulnerable
             f.weak += e.weak
         self.gain_block(e.block, card=True)
@@ -243,13 +296,29 @@ class Fight:
             self.gain_block(self.powers["ash"])
         if self.tender:
             self.strength, self.dexterity, self.tendered = self.strength - 1, self.dexterity - 1, self.tendered + 1
-        self.pull(e.draw)
-        return bool(e.draw)
+        g = after_card(self.relics, e.kind, hits if r.x_cost else cost, r.exhausts, self.attacks, self.skills, self.power_cards)
+        if g:
+            self.gain_block(g.block)
+            self.strength += g.strength
+            self.dexterity += g.dexterity
+            self.relic_hits(g)
+        draw = 0 if self.relics.no_draw else e.draw + (g.draw if g else 0)
+        self.pull(draw)
+        return bool(draw)
 
     def end_turn(self) -> None:
-        self.discard += self.hand
-        self.hand = []
-        attacks = [(f, *self.attack(f)) for f in self.foes if f.hp > 0]
+        r, before = self.relics, self.hp
+        g = at_end(r, self.block, len(self.hand), self.attacks, self.turn)
+        if g:
+            self.gain_block(g.block)
+            self.relic_hits(g)
+            self.next_energy = (r.calm_energy if not self.attacks else 0) + (r.spare_energy if self.energy > 0 else 0)
+            self.next_draw += r.few_draw if self.played <= 3 else 0
+        if not r.keeps_hand:
+            self.discard += self.hand
+            self.hand = []
+        share = 0.5 if r.few_cards_half and self.played <= 2 else 1
+        attacks = [(f, int(d * share), h) for f in self.foes if f.hp > 0 for d, h in [self.attack(f)]]
         self.vuln, self.weak, self.frail = (max(0, n - 1) for n in (self.vuln, self.weak, self.frail))
         if self.powers.get("plating"):
             self.gain_block(self.powers["plating"])
@@ -265,7 +334,8 @@ class Fight:
             for _ in range(hits if damage else 0):
                 soak = min(self.block, damage)
                 self.block -= soak
-                self.hp -= damage - soak
+                hit = damage - soak
+                self.lost(min(hit, max(0, r.most_loss - (before - self.hp))) if r.most_loss else hit)
             f.shown = None
             f.vuln, f.weak, f.ghost = max(0, f.vuln - 1), max(0, f.weak - 1), max(0, f.ghost - 1)
             if f.m is not None and f.state is not None:
@@ -370,7 +440,10 @@ def from_screen(c: Combat, deck, states: list[set], names: list[str], rng: rando
     f.powers = {k: s[shown] or 1 for k, (_, shown) in POWERS.items() if shown in s}
     f.keeps_block = "Barricade" in s
     f.hand = [h.name for h in c.hand]
-    f.attacks = max([0] + [(r.cost - h.cost) // r.effects.cheaper for h in c.hand
+    f.relics, f.skills, f.played, f.power_cards = c.relics, c.skills, c.played, c.powers
+    f.flower = rng.randrange(max(1, c.relics.third_energy))  # its count is not read
+    f.puzzle = c.turn <= 2  # most likely it has acted by then
+    f.attacks = max([c.attacks] + [(r.cost - h.cost) // r.effects.cheaper for h in c.hand
                            if (r := rules[h.name]).effects.cheaper and r.cost is not None and h.cost is not None])
     return f
 

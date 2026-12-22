@@ -26,6 +26,8 @@ class TurnWatch:
         self.gap = 0  # how far the number read was from it
         self.ended: tuple | None = None  # (hand, energy) when the turn was ended, until the next one is seen
         self.cards = 0  # cards played this turn
+        self.kinds = {"Attack": 0, "Skill": 0}  # and how many of each kind
+        self.powers = 0  # Powers played this fight
         self.tender = False
         self.asleep_until = 0  # the first turn on which a block card is doubled again
         self.spent = False  # Vambrace has done its work
@@ -43,6 +45,7 @@ class TurnWatch:
                 self.turn = read if gap and gap == self.gap and read > 0 else self.turn + 1
                 self.gap = read - self.turn
                 self.cards, self.ended = 0, None
+                self.kinds = dict.fromkeys(self.kinds, 0)
         c.turn = self.turn
         return read if read != self.turn else None
 
@@ -59,6 +62,10 @@ class TurnWatch:
         """Card i of the hand was played."""
         self.cards += 1
         e = c.hand[i].effects
+        kind = e.kind if e is not None else ""
+        if kind in self.kinds:
+            self.kinds[kind] += 1
+        self.powers += kind == "Power"
         if e is not None and e.block and c.double_in == 0:
             self.asleep_until, self.spent = c.turn + DOUBLERS["Pael's Legion"], True
 

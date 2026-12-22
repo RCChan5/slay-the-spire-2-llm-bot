@@ -45,6 +45,7 @@ from .devshots import ShopCapture
 from . import giant, ideas, lookahead, unstick
 from . import runlog
 from .foresee import Foresight, Seen
+from .relicrules import rules as relic_rules
 from .runlog import VERSION
 from .treasure import closed_chest, find_relics
 from .turnwatch import TurnWatch
@@ -1363,6 +1364,10 @@ class Bot:
                                str(d.get("type", "")).title()).block
                          if cx.available() and (d := cx.card(x.name)) else 0 for x in c.hand])
         self.fix_signs(c)
+        if ideas.on("relics"):
+            c.relics = relic_rules(self.relics)
+        c.attacks, c.skills = self.watch.kinds["Attack"], self.watch.kinds["Skill"]
+        c.played, c.powers = self.watch.cards, self.watch.powers
         if self.play and c.hand:
             self.move(*REST)
             pause(0.1)
