@@ -25,7 +25,9 @@ public history. Pushing `main` is fine.
 Install Python 3.12, git and [Ollama](https://ollama.com), then in Terminal:
 
 ```
-cd ~/stsbot
+git clone https://github.com/RCChan5/slay-the-spire-2-llm-bot ~/stsbot-mac
+cd ~/stsbot-mac
+cp -R ~/stsbot/{context,data,images,models,logs,shots} .
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
@@ -33,6 +35,8 @@ ollama pull qwen3:14b
 ollama pull qwen3-vl:8b-instruct
 ```
 
+- The copy from the PC in `~/stsbot` has the Windows-only code. The lines above get the new code next to it and copy
+  your own files over; `~/stsbot` stays as it is.
 - On a Mac `requirements.txt` also installs plain `paddlepaddle` (the GPU version is for NVIDIA cards only) and
   `pyobjc`, which gives Python the Mac's window, screen and mouse functions.
 - `qwen3:14b` makes the decisions. `qwen3-vl:8b-instruct` can read pictures (see the unstick note below).
@@ -85,14 +89,15 @@ Things to watch for:
 
 ## 4. First try with the game
 
-Open the game in a 16:9 window (2560x1440 pixels is best) and do these in order. Stop at the first one that is off.
+Open the game in a 16:9 window (2560x1440 pixels is best), with Terminal beside it and not over it: the bot sees what
+is on the screen. Do these in order and stop at the first one that is off.
 
 1. `python -m tools.snap first`: macOS asks for Screen Recording the first time; allow Terminal, restart it, run it
    again. `shots/first.png` must show the whole game picture with no title bar and nothing cut off.
 2. `python -m tools.ocrdump shots/first.png`: the texts are right, and note the time.
 3. `python -m tests.test_screen`: checks the screen reading on the saved screenshots.
 4. `python -m tools.poke front`: the game comes to the front and it prints `in front: True`.
-5. `python -m tools.poke click 0.886 0.035 map` during a run: macOS asks for Accessibility the first time. The click
+5. `python -m tools.poke front && python -m tools.poke click 0.886 0.035 map` during a run: macOS asks for Accessibility the first time. The click
    must land on the map icon at the top right.
 6. `python -m tools.routetest`, with the map open: the wheel must scroll the right way, and the route is drawn in red.
 7. `python -m stsbot` in a fight: it only prints what it would play. Compare that with the screen.
