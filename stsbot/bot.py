@@ -130,7 +130,7 @@ def looks_like_event(lines, W, H) -> bool:
 def many_prompt(lines, H) -> tuple[str, int, str] | None:
     """(prompt, how many, what for) of a "Choose 2 cards to Remove." screen."""
     for l in lines:
-        m = re.search(r"choose\s*(\d+)\s*cards\s*to\s*(\w+)", l.text, re.I) if l.center[1] / H > 0.9 else None
+        m = re.search(r"choose\s*(\d+)\s*(?:\w+\s+){0,2}cards\s*to\s*(\w+)", l.text, re.I) if l.center[1] / H > 0.9 else None
         if m and int(m.group(1)) > 1:
             return l.text, int(m.group(1)), m.group(2).lower()
     return None
@@ -196,6 +196,7 @@ class Bot:
         self.relic_slots = -1  # how many relic icons were there when last read
         self.map_tries = 0
         self.room_unfinished = (-1, 0)  # (floor, how often its map opened before the room was finished)
+        self.shell_seen: tuple | None = None  # (turn, enemy x) whose Hardened Shell showed a number
         self.event_added: tuple | None = None  # the event option whose card was put into the tracked deck
         self.floor_x = 0.443  # where the floor number was last read (this is with 3 potion slots)
         self.chest_looks = 0  # how often the middle of an open chest was pointed at
@@ -538,10 +539,20 @@ class Bot:
                     else:
                         self.statuses.mark_unknown(img, fx, fy)
                         self.say(f"  status icon not recognized (tooltip: {text[:80]!r}); not hovered again this fight")
+                if name is None:  # its tooltip was not read, but the monster data has one power with this amount
+                    same = [p for p, k in self.power_amounts(who) if k == n and p not in who.statuses] if who is not c else []
+                    name = same[0] if len(same) == 1 else None
                 if name in STATUS_CAP and n > STATUS_CAP[name]:
                     self.say(f"  {name} {n} looks misread; counting it as 1")
                     n = 1
                 who.statuses[name or "?"] = who.statuses.get(name or "?", 0) + n
+        for e in c.enemies:
+            # The number of a Hardened Shell is gone once this turn's HP loss is used up: nothing more gets through.
+            who = (c.turn, round(e.x, 2))
+            if "Hardened Shell" in e.statuses:
+                self.shell_seen = who
+            elif e.hp > 0 and self.shell_seen == who:
+                e.statuses["Hardened Shell"] = 0
         if hovered:
             self.move(*REST)
             pause(0.2)
@@ -691,7 +702,10 @@ class Bot:
             elif action == "upgrade":
                 i, _ = best_upgrade(left, st.deck, st.floor)
             else:
-                i = decide_deck_select(prompt, "", names, st.deck, st.build, 0)[0] if self.use_llm else 0
+                from .builds import tier_value
+                i = max(range(len(names)), key=lambda k: tier_value(names[k]) or 0.0)  # the highest-rated card
+                if self.use_llm:
+                    i = decide_deck_select(prompt, "", names, st.deck, st.build, i)[0]
             picks.append(left[i or 0])
         chosen = [clean_name(g.name) for g in picks]
         self.say(f"card choice: {prompt} -> {', '.join(chosen)}")
@@ -715,7 +729,10 @@ class Bot:
             pause(1.5)
         else:
             raise Stuck(f"the '{prompt}' screen did not go away after {n} cards and the check mark")
-        for name in chosen:
+        if action == "add":  # Room Full of Cheese: "Choose 2 Common Cards to Add to Your Deck."
+            for g in picks:
+                st.add(clean_name(g.name), g.kind, g.text, None)
+        for name in chosen if action != "add" else []:
             card = next((c for c in st.deck.cards if same_card(c.name, name)), None)
             if card is not None and action in ("remove", "transform"):
                 st.deck.cards.remove(card)
@@ -829,6 +846,13 @@ class Bot:
         name = self.name_cache.get((round(e.x, 2), e.max_hp), "")
         m = cx.monster(name) if name else None
         return [p.get("power") for p in (m or {}).get("starting_powers") or [] if isinstance(p, dict) and p.get("power")]
+
+    def power_amounts(self, e) -> list[tuple[str, int]]:
+        """(name, amount) of the powers this enemy starts with."""
+        name = self.name_cache.get((round(e.x, 2), e.max_hp), "")
+        m = cx.monster(name) if name and cx.available() else None
+        return [(p["power"], p.get("amount")) for p in (m or {}).get("starting_powers") or []
+                if isinstance(p, dict) and p.get("power")]
 
     def card_was_played(self, before: Combat) -> bool:
         """After a drag: did energy drop or the hand shrink? (A missed drop sends the card back.)"""
@@ -1811,8 +1835,17 @@ class Bot:
             here = read_map(img)
         nxt = s.route[s.route_pos]
         sy = nxt["y"] + off
-        near = [r for r in here.rooms if abs(r.x - nxt["x"]) < 0.025 and abs(r.y - sy) < 0.04]
+        for look in range(5):  # rooms that can be entered pulse, and one look can miss the planned one
+            near = [r for r in here.rooms if abs(r.x - nxt["x"]) < 0.025 and abs(r.y - sy) < 0.04]
+            if (near and near[0].reachable) or look == 4:
+                break
+            self.move(*shopread.PARK)  # the resting place lies on the map: a room under the mouse is drawn larger
+            pause(0.4)
+            here = read_map(self.frame())
         if not near or not near[0].reachable:
+            self.save_shot(self.frame(), "route_unreachable")
+            self.log(kind="route_unreachable", planned=nxt, offset=off,
+                     rooms=[(r.kind, round(r.x, 3), round(r.y, 3), round(r.dark, 2), r.reachable) for r in here.rooms])
             self.say(f"  the planned {nxt['kind']} is not reachable on screen; planning again")
             self.force_replan = True
             self.route_failures += 1
@@ -2526,6 +2559,7 @@ class Bot:
             self.fighting, self.belt = False, None  # and so is the belt
             self.intent_cache.clear()  # keyed by turn: the last fight's must not answer for this one
             self.clear_intents.clear()
+            self.shell_seen = None
             self.statuses.unknown.clear()
             self.slot_cache.clear()
             self.text_cache.clear()

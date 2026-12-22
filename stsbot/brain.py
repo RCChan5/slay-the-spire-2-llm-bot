@@ -223,6 +223,10 @@ def _enemy_lines(c: Combat, names: list[str]) -> list[str]:
         if cap:
             out.append(f"   HARD TO KILL {cap}: no single hit takes more than {cap} HP. Big hits (Bash, Ultimate Strike) "
                        "are wasted on it; use several small or multi-hit attacks.")
+        shell = e.statuses.get("Hardened Shell")
+        if shell is not None:
+            out.append(f"   HARDENED SHELL: it can lose only {shell} more HP this turn. Spend the energy beyond that on "
+                       "block, Powers or other enemies.")
         known = cx.monster_line(name) if name != "enemy" else ""
         if known:
             out.append(f"   known: {known}")
