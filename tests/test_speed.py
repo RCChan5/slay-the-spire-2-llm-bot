@@ -87,13 +87,14 @@ check("unstick never offers abandoning the run", any("Abandon" in d for d in des
 check("unstick offers on-screen text, the usual buttons and Escape",
       (any("Proceed" in d for d in descs), any("check mark" in d for d in descs), cands[-1][1]), (True, True, "esc"))
 check("the top bar (clock, HP) is not offered", any("12:00" in d for d in descs), False)
-_real = _llm.ask
+_real, _real_caps = _llm.ask, _llm.capabilities
+_llm.capabilities = lambda model: {"completion", "vision"}  # no Ollama needed
 _llm.ask = lambda *a, **k: {"choice": 1, "reason": "proceed"}
 what, desc, reason = unstick.ask(np.zeros((1440, 2560, 3), np.uint8), L2, "test", [])
 check("the model's numbered choice becomes a click point", (round(what[0], 2), "Proceed" in desc), (0.89, True))
 _llm.ask = lambda *a, **k: None
 check("no answer: nothing pressed", unstick.ask(np.zeros((1440, 2560, 3), np.uint8), L2, "test", [])[0], None)
-_llm.ask = _real
+_llm.ask, _llm.capabilities = _real, _real_caps
 
 print(f"test_speed: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
