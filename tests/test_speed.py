@@ -259,6 +259,23 @@ check("an unknown screen goes to the LLM soon, others later", [asks_llm(*a) for 
 check("the LLM's thinking time does not count as stuck", [asks_llm("combat", 130, True, 60), asks_llm("combat", 160, True, 60)],
       [False, True])
 
+
+def asks_idle(kind, secs, thought=0.0):
+    """The same, when the screen reads differently each time and no step has worked for this many seconds."""
+    b, asked = Bot.__new__(Bot), []
+    b.play, b.use_ding, b.dinged, b.unstick_tries, b.unstick_tried, b.name_cache = True, False, False, 0, [], {}
+    b.say, b.log = lambda m: None, lambda **k: None
+    b.try_unstick = lambda why: asked.append(why) or True
+    b.same_sig, b.same_since, b.idle_since = ("before", ()), time.time(), time.time() - secs
+    b.busy_seen = botmod.llm.busy - thought
+    b.watch_progress([], 1050, kind)
+    return bool(asked)
+
+
+check("text that flickers does not hide a screen where nothing works", [asks_idle(*a) for a in (
+    ("card_choice", 91), ("card_choice", 60), ("card_choice", 130, 60), ("combat", 200), ("map", 200))],
+      [True, False, False, False, False])
+
 # "Choose 2 cards to Remove." (the Amalgamator event), as read on the Mac.
 def card_at(x, name):
     return [Line(name, (int(x * 1867) - 40, 295, 80, 24), 1.0), Line("Attack", (int(x * 1867) - 30, 448, 60, 24), 1.0)]

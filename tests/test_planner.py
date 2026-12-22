@@ -286,6 +286,16 @@ DEAD = [Line("0/80", (150, 20, 80, 20), 1.0)] + [Line(t, (900, 250 + 50 * i, 120
 check("a new title with many lines, and no HP left", (screen_kind(DEAD, 1920, 1080), screen_kind([TOP] + DEAD[1:], 1920, 1080)),
       ("game_over", "unknown"))
 
+def asks_for(text, fy):
+    return screen_kind([TOP, Line("Symbiote", (300, 200, 200, 40), 1.0), Line(text, (1100, int(fy * 1080), 400, 30), 1.0)], 1920, 1080)
+
+
+check("an event's option speaks of choosing a card (Symbiote, run 7)", [asks_for(f"Choose a card to {w}.", 0.7)
+      for w in ("Transform", "Upgrade", "Remove")], ["unknown"] * 3)
+check("the card lists say it at the bottom", [asks_for(f"Choose a card to {w}.", 0.96) for w in ("Upgrade", "Remove")],
+      ["upgrade_select", "remove_select"])
+check("the card reward", asks_for("Choose a Card", 0.2), "card_choice")
+
 # The boss's zoomed-out fight, run 4: Strength 3 under the bar was read as 3 block.
 from stsbot.screen import read_combat  # noqa: E402
 

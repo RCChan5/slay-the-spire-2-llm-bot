@@ -7,7 +7,8 @@ A folder in stuck_runs/ gets the picture, the words on it, the bot's latest mess
 stuck_runs/list.jsonl gets a line for each. Then: Escape, "Give Up", and the question that follows is confirmed. This
 cannot be undone, so only a line that reads exactly like the button is clicked, and nothing at all if any step looks
 different from what is expected. (Seen on 2026-12-22: "Are you sure?", "Abandoning the game will result in a loss.",
-"No" and "Yes".) Exit code 0: the run is over; 1: it is not, and nothing was given up.
+"No" and "Yes".) Only a run that is surely a solo one is given up (stsbot/solo.py): a co-op run would end for everybody.
+It is written down all the same. Exit code 0: the run is over; 1: it is not, and nothing was given up.
 """
 
 from __future__ import annotations
@@ -19,8 +20,9 @@ from pathlib import Path
 
 import cv2
 
-from . import inputs
+from . import inputs, solo
 from .pause import pause
+from .run import read_top_bar
 from .screen import screen_kind
 from .window import bring_to_front, find_game, find_settled, grab
 
@@ -50,6 +52,10 @@ def give_up(look, press, tries: int = 4, wait: float = 25.0, say=print) -> bool:
         pause(1.5)
     else:
         say("the pause menu did not open")
+        return False
+    if any(solo.TEAM.search(l.text) for l in lines):
+        say("the pause menu speaks of other players: not given up")
+        press("esc")
         return False
     button = only(lines, {"give up"})
     if button is None:
@@ -166,6 +172,10 @@ def main(argv=None) -> int:
     lines = ocr.read(img)
     out = write_down(why, img, lines, *size)
     print(f"written down in stuck_runs/{out.name}")
+    if screen_kind(lines, *size) not in OVER and (no := solo.why_not(lines, read_top_bar(lines, *size))):
+        print(f"not given up, it could be a co-op run: {no}")
+        finish(out, False)
+        return 1
     ok = False
     try:
         ok = give_up(look, press)

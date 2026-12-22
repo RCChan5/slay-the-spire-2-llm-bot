@@ -42,7 +42,7 @@ from .review import review_last_run
 from .mapfull import team_mark
 from .ding import ding
 from .devshots import ShopCapture
-from . import giant, ideas, lookahead, unstick
+from . import giant, ideas, lookahead, solo, unstick
 from . import runlog
 from .foresee import Foresight, Seen
 from .relicrules import rules as relic_rules
@@ -88,6 +88,7 @@ STATUS_CAP = {"Vulnerable": 12, "Weak": 12, "Frail": 12, "Slippery": 15, "No Dra
 RELIC_X0, RELIC_DX, RELIC_Y, RELIC_MAX = 0.0235, 0.0352, 0.107, 20  # the relic bar (measured at 2560x1440)
 UNSTICK_TRIES = 6  # LLM attempts per stuck spell (choosing two cards and confirming takes three)
 STUCK_SECS = 90.0  # the same screen this long while playing: ding, and ask the LLM what to press
+REWARD_KINDS = ("loot", "card_choice", "campfire", "upgrade_select", "remove_select")  # a step here acts at once
 UNKNOWN_SECS = 12.0  # the same for a screen the bot has no step for: nothing else will move it on
 TEAM_WAIT = 15.0  # seconds to wait for a teammate's vote on the map
 TEAM_MIN = 120  # changed colourful pixels around a room that count as a vote mark
@@ -205,6 +206,8 @@ class Bot:
         self.busy_seen = llm.busy  # the LLM's thinking time that same_since already allows for
         self.dinged = False
         self.unstick_tries = 0  # LLM unstick attempts in this stuck spell
+        self.solo = solo.Solo()  # whether this is surely a solo run: only such a run may be given up
+        self.single = False  # the bot has just clicked "Singleplayer"
         self.unstick_tried: list[str] = []
         self.last_stop = ""
         # Mapping (dashboard, user's choice 2026-11-13): "plan" (whole map, guide rules, the LLM picks),
@@ -353,7 +356,8 @@ class Bot:
         unstick.log({**record, "worked": worked, "after": after[0]}, img)
         self.say("  the screen changed: carrying on" if worked else "  nothing changed")
         if worked:
-            self.same_since, self.dinged, self.map_tries = time.time(), False, 0
+            self.same_since = self.idle_since = time.time()
+            self.dinged, self.map_tries = False, 0
             self.unstick_tries, self.unstick_tried = 0, []
         return worked
 
@@ -379,6 +383,18 @@ class Bot:
             return
         if kind == "paused":
             self.same_sig, self.same_since = sig, now  # the user paused the game
+            return
+        # Small text is read a little differently each time, which looked like a change on a screen where every
+        # step found nothing to do (7.5 minutes, run 7). There the time since the last step that worked counts.
+        self.idle_since = getattr(self, "idle_since", now) + thought
+        if kind in REWARD_KINDS and now - self.idle_since > STUCK_SECS:
+            why = f"nothing worked on the {kind} screen for {now - self.idle_since:.0f} s"
+            self.stuck_ding(why)
+            if not self.try_unstick(why) and self.unstick_tries >= UNSTICK_TRIES:
+                self.idle_since = now  # another full wait before the next round of tries
+                self.unstick_tries, self.unstick_tried = 0, []
+            self.busy_seen = llm.busy
+            self.same_sig, self.same_since = sig, now
             return
         if sig != self.same_sig:
             self.same_sig, self.same_since, self.dinged = sig, now, False
@@ -412,6 +428,8 @@ class Bot:
             if time.time() - still_since >= self.still_secs:
                 break
         self.remember_pointer()
+        self.solo.doubt(time.time())  # or have opened another run
+        self.single = False
         self.text_cache.clear()  # the user may have played cards meanwhile
         self.watch.turn = self.watch.ended = None  # or turns
         self.intent_cache.clear()
@@ -2174,6 +2192,8 @@ class Bot:
         if kind == "main_menu":
             if any(l.text.strip().lower() == "continue" for l in lines):
                 self.say("main menu: continuing the saved run")
+                self.solo.doubt(time.time())
+                self.single = False
                 self.click_line(lines, W, H, ["continue"])
                 return True
             if self.max_runs is not None and self.runs_started >= self.max_runs:
@@ -2181,7 +2201,7 @@ class Bot:
                 self.finished = True
                 return False
             self.say("main menu: starting a new run")
-            self.click_line(lines, W, H, ["singleplayer"])
+            self.single = self.click_line(lines, W, H, ["singleplayer"]) is not None
             return True
         if kind == "mode_select":
             self.say("mode: Standard")
@@ -2213,9 +2233,15 @@ class Bot:
             self.event_added = None
             self.say(f"  new run: tracked deck reset to the starter deck ({len(self.state.deck.cards)} cards)")
             self.log(kind="new_run", ascension=asc, version=VERSION, off=sorted(ideas.off))
+            if self.single and self.mapping != "teammates":
+                self.solo.begin(time.time())
+            else:  # someone else opened this screen: it may be a co-op lobby
+                self.solo.end()
+            self.single = False
             pause(2.5)
             return True
         if kind == "game_over":
+            self.solo.end()
             text = " ".join(l.text for l in lines)
             self.say(f"game over screen: {text[:120]}")
             won = bool(re.search(r"\bvictory\b", text, re.I))
@@ -2872,6 +2898,8 @@ class Bot:
             bar.floor = got[0] if got and got[0] >= self.state.floor else None  # a new run needs the clear read
         else:
             self.floor_x = bar.floor_x
+        if self.play and kind not in ("main_menu", "mode_select", "char_select", "game_over"):
+            self.solo.look(bar, time.time())
         note = self.state.see(bar)
         pile = next((l.text for l in lines if l.center[1] / H > 0.9
                      and re.search(r"choose\s*(a|\d+)\s*cards?\s*to\s*(put|add|return|place)", l.text, re.I)), None)

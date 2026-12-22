@@ -163,6 +163,7 @@ check("the button not read as it should be: nothing is clicked", end(Game([("Res
 check("a question that is not understood is closed", end(Game(ask=[("Sure?", 0.4), ("Ja", 0.5)])), (False, ["esc", "Give Up", "esc"]))
 check("Yes was pressed, and the end has an unknown screen: the run is over", end(Game(after=[("Novelty", 0.3)])), (True, ["esc", "Give Up", "Yes"]))
 check("the question stays: it is not", end(Game(after=ASK)), (False, ["esc", "Give Up", "Yes"]))
+check("a pause menu that speaks of others: nothing is clicked", end(Game(MENU + [("Disconnect", 0.7)])), (False, ["esc", "esc"]))
 done = Game()
 done.now = END
 check("the run is over already", end(done), (True, []))
@@ -181,6 +182,90 @@ check("what is written down", (rec["floor"], rec["hp"], rec["why"], rec["given_u
 check("with the words on the screen and what was tried", ("Strange Screen" in (out / "words.txt").read_text(),
                                                           "nothing new" in (out / "tried.txt").read_text()), (True, True))
 check("no lessons from a run that was given up", json.loads((root / "data" / "run.json").read_text())["reviewed"], True)
+
+# ---------- only a solo run
+from stsbot import solo  # noqa: E402
+from stsbot.run import TopBar  # noqa: E402
+
+path = root / "data" / "solo.json"
+
+
+def bar(floor, hp=60, gold=120, max_hp=80):
+    return TopBar(hp=hp, max_hp=max_hp, gold=gold, floor=floor)
+
+
+def surely(b, now, words=()):
+    return solo.why_not(lines([(w, 0.5) for w in words]), b, now, path) == ""
+
+
+def begun(*floors, t=1000.0):
+    s = solo.Solo(path)
+    s.begin(t)
+    for f in floors:
+        s.look(bar(f), t)
+    return s
+
+
+check("a run that the bot did not begin", surely(bar(9), 1000), False)
+s = begun(1, 2, 3, 4)
+check("the run it began, still there", surely(bar(4), 1060), True)
+check("hours later too, with other HP", surely(bar(4, hp=20), 9000), True)
+check("another floor, gold or max HP: not sure", [surely(b, 1060) for b in (bar(5), bar(4, gold=99), bar(4, max_hp=70))], [False] * 3)
+check("a top bar that is not read: not sure", surely(TopBar(hp=60, max_hp=80, floor=4), 1060), False)
+check("the screen speaks of teammates", surely(bar(4), 1060, ["Waiting for teammates"]), False)
+begun(1)
+check("floor 1 looks the same in every run: only right after", [surely(bar(1), t) for t in (1100, 1300)], [True, False])
+s = begun(1, 2, 3)
+s.look(bar(9), 1010)
+s.look(bar(3), 1011)
+check("one misread floor", surely(bar(3), 1012), True)
+for _ in range(solo.MISSES):
+    s.look(bar(9), 1020)
+check("another run on screen: forgotten for good", (surely(bar(9), 1021), surely(bar(3), 1021)), (False, False))
+begun(1, 2, 3)
+s = solo.Solo(path)  # the bot is started again
+s.look(bar(4), 1030)
+check("after a new start the next floor is no proof", surely(bar(4), 1030), False)
+s.look(bar(3), 1031)
+s.look(bar(4), 1032)
+check("the same run is, and it is followed again", surely(bar(4), 1033), True)
+s.doubt(1040)
+for _ in range(solo.MISSES):
+    s.look(bar(4, gold=5), 1041)
+check("the user had the mouse, and it is another run", surely(bar(4, gold=5), 1042), False)
+begun(1, 2, 3).end()
+check("the run is over", surely(bar(3), 1001), False)
+
+from types import SimpleNamespace as NS  # noqa: E402
+
+from stsbot import bot as botmod  # noqa: E402
+
+
+def embarks(*screens, mapping="plan", took_over=False):
+    """The menus in this order, played by the real menu step: does the run that follows count as solo?"""
+    b = botmod.Bot.__new__(botmod.Bot)
+    b.win, b.mapping, b.max_runs, b.runs_started, b.single, b.solo = None, mapping, None, 0, False, solo.Solo(path)
+    b.say, b.log, b.guard, b.remember_pointer, b.move = (lambda *a, **k: None,) * 5
+    b.review_unreviewed = lambda *a, **k: None
+    b.state = NS(ascension=0, new_run=lambda: None, deck=NS(cards=[]))
+    b.watch = NS()  # used by wait_until_free where the turn watch is in
+    b.solo.begin(1000)
+    for kind, words in screens:
+        if took_over and kind == "char_select":
+            b.pointer, b.still_secs, b.text_cache, b.intent_cache, b.clear_intents = lambda: (0, 0), 0, {}, {}, set()
+            b.wait_until_free("mouse moved")
+        b.menu_step(kind, None, lines([(w, 0.5) for w in words]), W, H)
+    return solo.load(path) is not None
+
+
+botmod.pause = lambda s: None
+botmod.inputs = NS(click=lambda *a: None)
+botmod.is_foreground = lambda w: True
+botmod.set_state = lambda *a: None
+SINGLE, PICK = ("main_menu", ["Singleplayer", "Multiplayer"]), ("char_select", ["Ironclad"])
+check("only a run begun through Singleplayer by the bot is a solo run", [embarks(SINGLE, ("mode_select", ["Standard"]), PICK),
+      embarks(PICK), embarks(("main_menu", ["Multiplayer"]), PICK), embarks(SINGLE, PICK, mapping="teammates"),
+      embarks(SINGLE, PICK, took_over=True)], [True, False, False, False, False])
 
 print(f"test_keepgoing: {passed} passed, {failed} failed")
 raise SystemExit(failed > 0)
