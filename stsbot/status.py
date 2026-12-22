@@ -24,7 +24,8 @@ KNOWN = ["Vulnerable", "Weak", "Strength", "Dexterity", "Frail", "Artifact", "Ri
          # Powers of the player's cards. Their texts name other statuses ("gain 1 Strength").
          "Rupture", "Demon Form", "Feel No Pain", "Dark Embrace", "Corruption", "Juggernaut", "Flame Barrier",
          "Crimson Mantle", "Aggression", "Hellraiser", "Juggling", "Inferno", "Pyre", "Stampede", "Unmovable",
-         "Vicious", "Cruelty", "Plating"]
+         "Vicious", "Cruelty", "Plating",
+         "Plow"]
 
 # Icon position relative to its stack number, and sizes, as fractions of the window.
 ICON_DX, ICON_DY = -0.009, -0.012

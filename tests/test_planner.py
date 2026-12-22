@@ -275,6 +275,12 @@ check("a title never seen before: the button tells", (screen_of("Desecrated", "C
 check("the last end screen, with the run's points", screen_of("Desecrated", *["Floors climbed 17"] * 12, "Main Menu"), "game_over")
 check("a story about someone defeated is none", screen_of("It was defeated long ago.", "Leave"), "unknown")
 
+TOP = Line("88/98", (150, 20, 80, 20), 1.0)
+BUGS = [Line(t, (1100, 300 + 90 * i, 500, 40), 1.0) for i, t in enumerate(("Bugslayer", "The insects, sensing defeat, scatter.", "Leave"))]
+check("an event that tells of defeat, with HP left (run 6)", (screen_kind([TOP] + BUGS, 1920, 1080), screen_kind(BUGS, 1920, 1080)),
+      ("unknown", "game_over"))
+check("a short title counts with HP left", screen_kind([TOP, Line("Victory!", (900, 300, 200, 40), 1.0)], 1920, 1080), "game_over")
+
 # The boss's zoomed-out fight, run 4: Strength 3 under the bar was read as 3 block.
 from stsbot.screen import read_combat  # noqa: E402
 

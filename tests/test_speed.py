@@ -327,6 +327,7 @@ check("the monster's name among other words", [botmod.known_ending(t.split()) fo
     "ttacks any Bowlbug (Rock)", "Bowlbug (Rock) ecomes", "Bowlbug (Rock)", "any Bowlbug (Rcck)", "Some New Thing", "")],
       ["Bowlbug (Rock)"] * 3 + ["Bowlbug (Rcck)", "New Thing", ""])
 botmod.cx.monster, botmod.cx.is_monster = real_monster, real_is
+check("Plow's text names Strength", name_from_tooltip("Plow When this enemy has taken 150 damage it is stunned and loses all Strength."), "Plow")
 check("Vigor is a status", name_from_tooltip("22 Vigor Terror Eel's next Attack deals 6 additional damage."), "Vigor")
 check("status tooltips: the title, not a status in the text", [name_from_tooltip(t, ["Reattach"]) for t in (
     "Rupture Whenever you lose HP on your turn, gain 1 Strength.", "Strength Increases attack damage by 3.",

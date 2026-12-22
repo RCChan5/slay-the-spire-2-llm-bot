@@ -104,6 +104,16 @@ def card_line(name: str) -> str:
             + (f", tier {t}" if t else "") + f". {text}")
 
 
+@lru_cache(maxsize=1)
+def power_names() -> tuple[str, ...]:
+    """Every power that a monster starts with or gives with a move."""
+    out = set()
+    for m in _data()[2].values():
+        out |= {p.get("power") for p in m.get("starting_powers") or [] if isinstance(p, dict)}
+        out |= {q.get("power") for x in m.get("moves") or [] for q in x.get("effects") or [] if isinstance(q, dict)}
+    return tuple(sorted(p for p in out if isinstance(p, str) and len(p) > 2))
+
+
 def monster_names() -> list[str]:
     return [m["name"] for m in _data()[2].values()]
 
