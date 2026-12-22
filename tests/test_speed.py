@@ -215,6 +215,7 @@ def map_choice(rooms, tries=0):
     b.say, b.log, b.move = lambda m: None, lambda **k: None, lambda *a: None
     b.frame = b.guard = b.remember_pointer = lambda: None
     b.read_relics = lambda img: None
+    b.read_boss = lambda img: None
     b.press = lambda point, wait: clicks.append("back")
     saved = {n: getattr(botmod, n) for n in ("read_map", "boss_point", "pause", "inputs", "mapfull")}
     botmod.read_map, botmod.boss_point = lambda img: NS(rooms=rooms, current=0), lambda img: (0.492, 0.391)

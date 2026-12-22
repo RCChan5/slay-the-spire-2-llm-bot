@@ -99,6 +99,33 @@ def card_line(name: str) -> str:
             + (f", tier {t}" if t else "") + f". {text}")
 
 
+def monster_names() -> list[str]:
+    return [m["name"] for m in _data()[2].values()]
+
+
+def bosses(act: int | None = None) -> list[str]:
+    """The names of the bosses (of one act)."""
+    return [m["name"] for m in _data()[2].values() if m.get("type") == "boss"
+            and (act is None or any(str(a).startswith(f"Act {act} ") for a in m.get("acts") or []))]
+
+
+def boss_note(name: str) -> str:
+    """What waits at the end of the act, for decisions on the way there: HP, powers, attacks and their order."""
+    m = monster(name) if name else None
+    if m is None:
+        return ""
+    attacks = [f"{x['name']} {x['damage']}" + (f" x{x['hits']}" if (x.get("hits") or 1) > 1 else "")
+               for x in m.get("moves") or [] if x.get("damage")]
+    gains = sorted({str(q.get("power")) for x in m.get("moves") or [] for q in x.get("effects") or []
+                    if q.get("type") == "apply_power" and q.get("target") == "self"})
+    order = next((p for p in m.get("pattern") or [] if "\u2192" in p), "")
+    powers = ", ".join(f"{p.get('power')} {p.get('amount')}" for p in m.get("starting_powers") or [])
+    return (f"This act's boss: {m['name']}, {(m.get('hp') or {}).get('max', '?')} HP"
+            + (f"; starts with {powers}" if powers else "") + (f"; attacks: {', '.join(attacks)}" if attacks else "")
+            + (f"; gains {', '.join(gains)}" if gains else "") + (f"; order: {order}" if order else "")
+            + ". The deck must beat it, and the fights before it too.")
+
+
 def monster_line(name: str) -> str:
     m = monster(name)
     if m is None:

@@ -42,9 +42,13 @@ from .review import review_last_run
 from .mapfull import team_mark
 from .ding import ding
 from .devshots import ShopCapture
-from . import giant, unstick
+from . import giant, ideas, lookahead, unstick
+from . import runlog
+from .foresee import Foresight, Seen
+from .runlog import VERSION
 from .treasure import closed_chest, find_relics
-from .brain import committed_build, decide_deck_select, decide_event, decide_pile_pick, decide_relic, decide_shop
+from .brain import (committed_build, decide_deck_select, decide_event, decide_pile_pick, decide_relic, decide_shop,
+                    decide_upgrade)
 from . import shop as sh
 from . import shopread
 from .cards import is_minus, parse
@@ -55,7 +59,8 @@ from .brain import (FightChoice, PotionStep, decide_fight, decide_pick, decide_s
 from .builds import deck_builds
 from .handpick import discard_pick, read_prompt, upgrade_pick
 from .deckview import DECK_ICON, clean_name, merge_pages, page_names, preview_names, same_card
-from .campfire import CONFIRM, best_removal, best_upgrade, campfire_options, read_grid, should_rest
+from .campfire import (CONFIRM, SMITH_FIRST, best_removal, best_upgrade, campfire_options, read_grid,
+                       should_rest, upgrade_order)
 from .events import CURSE_GIVEN, best_option, read_options
 from .ocr import Line
 from .route import RunInfo, choose_room
@@ -146,6 +151,26 @@ class Stuck(Exception):
     """Something the bot cannot get past by itself; it stops so the user can look."""
 
 
+BOSS_DX = 0.028  # the boss's picture is this far right of the floor number (measured on the Mac at 1867x1050)
+
+
+def boss_name(text: str, act: int) -> str:
+    """The boss named in a tooltip, "" if none. A boss of several enemies is known by its strongest one."""
+    names = sorted(cx.bosses(), key=lambda n: (n not in cx.bosses(act), -len(n)))
+    low = text.lower()
+    found = next((n for n in names if n.lower() in low), None)
+    if found is None and re.search(r"\bkin\b", low):
+        found = "Kin Priest"
+    if found is None:
+        for n in names:
+            k = len(n.split())
+            words = text.split()
+            if any(difflib.SequenceMatcher(None, " ".join(words[i:i + k]).lower(), n.lower()).ratio() > 0.85
+                   for i in range(len(words) - k + 1)):
+                return n
+    return found or ""
+
+
 class Bot:
     def __init__(self, play: bool, max_turns: int | None = None, resume: bool = True, still_secs: float = 5.0,
                  max_runs: int | None = None, draw: bool = True, use_llm: bool = True, stop_at_map: bool = False,
@@ -200,6 +225,11 @@ class Bot:
         self.map_tries = 0
         self.room_unfinished = (-1, 0)  # (floor, how often its map opened before the room was finished)
         self.eruption = giant.Eruption()  # the Waterfall Giant's explosion after 0 HP
+        self.foresight = Foresight(cx.monster)  # which moves the enemies are likely to make
+        self.intent_places: dict[tuple, tuple[float, float]] = {}  # (enemy x, max HP) -> where its intent was shown
+        self.doubts_checked: set[tuple] = set()  # (turn, enemy x) looked at again because the pattern said attack
+        self.boss_looks: dict[int, int] = {}  # act -> how often its boss was looked up
+        self.smith_card: str | None = None  # the card Qwen4 chose to upgrade at this campfire
         self.shell_seen: tuple | None = None  # (turn, enemy x) whose Hardened Shell showed a number
         self.event_added: tuple | None = None  # the event option whose card was put into the tracked deck
         self.floor_x = 0.443  # where the floor number was last read (this is with 3 potion slots)
@@ -1166,6 +1196,73 @@ class Bot:
         self.name_cache[(round(e.x, 2), e.max_hp)] = giant.NAME
         return [giant.NAME]
 
+    def look_again(self, img, c: Combat, i: int) -> bool | None:
+        """An enemy whose pattern says attack, but no number was read: look and hover once more where its intent was
+        shown before. True: an attack was read now; False: it does something else; None: still not known."""
+        e = c.enemies[i]
+        self.move(*REST)
+        pause(0.4)
+        img = self.frame()
+        e.intent_pos, e.intent_damage, e.intent_hits, e.intent_attack = None, 0, 1, None
+        assign_intents([e], self.crop_read(img, max(0, e.x - 0.12), min(1, e.x + 0.12), 0.12, 0.665, 3.0))
+        if e.intent_pos is not None and red_icon(img, *e.intent_pos):
+            e.intent_attack = True
+            return True
+        e.intent_pos, e.intent_damage, e.intent_hits = None, 0, 1
+        place = self.intent_places.get((round(e.x, 2), e.max_hp))
+        if place is None:
+            return None
+        nx, ny = place
+        attack, dmg, hits = parse_intent_tooltip(
+            self.tooltip(nx + 0.007, ny - 0.015, (nx - 0.3, nx + 0.3, ny - 0.15, ny + 0.2)))
+        self.move(*REST)
+        if attack and dmg:
+            e.intent_damage, e.intent_hits, e.intent_attack = dmg, hits, True
+            return True
+        return False if attack is False else None
+
+    def check_patterns(self, img, c: Combat, names: list[str]) -> None:
+        """Compare the attacks read with the enemies' known order of moves. One that should attack and shows no number is
+        looked at again; if that does not settle it, the expected attack counts, so that the turn is blocked."""
+        if not (self.play and ideas.on("patterns") and cx.available() and names):
+            return
+
+        def seen() -> list[Seen]:
+            out = []
+            for i, e in enumerate(c.enemies):
+                m = cx.monster(names[i]) if i < len(names) and names[i] else None
+                known = m["name"] if m and giant.ERUPTING not in e.statuses else ""
+                sure_no = (c.turn, round(e.x, 2), "no") in self.doubts_checked
+                out.append(Seen(known, e.max_hp, e.hp, e.intent_damage if e.incoming else 0, e.intent_hits,
+                                e.statuses.get("Strength", 0), sure_no, e.x))
+            return out
+        for e in c.enemies:
+            if e.intent_pos is not None and e.incoming:
+                self.intent_places[(round(e.x, 2), e.max_hp)] = e.intent_pos
+        doubts = self.foresight.look(c.turn, seen(), c.hp, c.block)
+        fresh = [i for i in doubts if (c.turn, round(c.enemies[i].x, 2)) not in self.doubts_checked]
+        for i in fresh:
+            e, d = c.enemies[i], doubts[i]
+            self.doubts_checked.add((c.turn, round(e.x, 2)))
+            found = self.look_again(img, c, i)
+            if found is False:
+                self.doubts_checked.add((c.turn, round(e.x, 2), "no"))
+            self.say(f"  {names[i]} should attack now ({d.move}, {d.damage}"
+                     + (f"x{d.hits}" if d.hits > 1 else "") + ") but no attack was read; looked again: "
+                     + (f"it attacks for {e.incoming}" if found else "it does something else" if found is False
+                        else "still nothing, so the attack counts"))
+            self.log(kind="doubt", turn=c.turn, enemy=names[i], move=d.move, source=d.source, expected=d.damage * d.hits,
+                     found=found, read=e.incoming)
+        if fresh:
+            doubts = self.foresight.look(c.turn, seen(), c.hp, c.block)
+        for i, d in doubts.items():
+            e = c.enemies[i]
+            e.intent_damage, e.intent_hits, e.intent_attack = d.damage, d.hits, True
+            e.doubt = (f"its number was read as {d.damage} earlier this turn" if d.source == "turn"
+                       else f"its order of moves says {d.move} ({d.damage}" + (f" x{d.hits}" if d.hits > 1 else "") + ")")
+        for i, e in enumerate(c.enemies):
+            e.coming = self.foresight.coming(i) if e.hp > 0 else ""
+
     # ---------- combat
     def combat_step(self, img, lines, W, H) -> bool:
         """One decision in combat. Returns True if the bot acted (so the screen will change)."""
@@ -1192,6 +1289,7 @@ class Bot:
         self.enrich(img, c)
         self.reread_intents(c)
         names = self.watch_giant(c, names)
+        self.check_patterns(img, c, names)
         saved = {d.name: (d.kind, d.text) for d in self.state.deck.cards}
         costs = {d.name: d.cost for d in self.state.deck.cards if d.cost is not None}
         self.recheck_texts(c)
@@ -1273,7 +1371,18 @@ class Bot:
             elif queued is not None:
                 ch = FightChoice(queued, "following the plan: " + q["reason"], "llm plan", q["rest"][1:])
             else:
-                names = self.enemy_names(c)
+                if giant.NAME not in names:
+                    names = self.enemy_names(c)
+                if ideas.on("lookahead") and cx.available():
+                    t1 = time.time()
+                    now, before = plan, options
+                    options = lookahead.ranked(c, options, self.state.deck.cards,
+                                               [self.foresight.states(i) for i in range(len(c.enemies))], names, c.turn)
+                    plan = options[0] if options is not before else plan  # the same list: nothing was compared
+                    if plan.actions != now.actions:
+                        self.say(f"  looking ahead: {describe(c, plan)}; {plan.ahead} [{time.time() - t1:.1f}s]")
+                        self.log(kind="lookahead", turn=c.turn, plan=describe(c, plan), instead_of=describe(c, now),
+                                 seconds=round(time.time() - t1, 2))
                 nudge = bool(potions) and len(self.potion_nudges) < 2 and c.turn not in self.potion_nudges and (
                     c.turn != 2 or spend == "emergency")
                 if nudge:
@@ -1470,6 +1579,7 @@ class Bot:
             return False
         if self.play:
             self.read_relics(img)
+            self.read_boss(img)
         if self.play and self.mapping == "teammates":
             acted = self.follow_teammates(m)
             if acted is not None:
@@ -1667,6 +1777,24 @@ class Bot:
     def save_shot(self, img, name):
         (ROOT / "shots").mkdir(exist_ok=True)
         cv2.imwrite(str(ROOT / "shots" / time.strftime(f"{name}_%Y%m%d_%H%M%S.png")), img)
+
+    def read_boss(self, img) -> None:
+        """Which boss this act ends with: its picture stands right of the floor number, and its tooltip names it. Looked
+        up once per act (twice if the first look gives no name)."""
+        s = self.state
+        act = getattr(s, "act", 1)
+        if s.notes.boss[0] == act or not cx.available() or not ideas.on("boss") or self.boss_looks.get(act, 0) >= 2:
+            return
+        self.boss_looks[act] = self.boss_looks.get(act, 0) + 1
+        x = self.floor_x + BOSS_DX
+        text = self.tooltip(x, 0.035, (x - 0.12, x + 0.3, 0.06, 0.3))
+        self.move(*REST)
+        name = boss_name(text, act)
+        self.say(f"map: this act's boss is {name}" if name else f"map: the boss's name was not read ({text[:60]!r})")
+        self.log(kind="boss", act=act, boss=name, text=text[:200])
+        if name:
+            s.notes.boss = [act, name]
+            s.save()
 
     def read_relics(self, img) -> None:
         """The relic bar under the top bar: hover each icon and read its name (only when the number of
@@ -2001,7 +2129,7 @@ class Bot:
             self.state.new_run()  # a new deck from the start, not only when the floor number drops
             self.event_added = None
             self.say(f"  new run: tracked deck reset to the starter deck ({len(self.state.deck.cards)} cards)")
-            self.log(kind="new_run", ascension=asc)
+            self.log(kind="new_run", ascension=asc, version=VERSION, off=sorted(ideas.off))
             pause(2.5)
             return True
         if kind == "game_over":
@@ -2009,7 +2137,9 @@ class Bot:
             self.say(f"game over screen: {text[:120]}")
             won = bool(re.search(r"\bvictory\b", text, re.I))
             self.log(kind="game_over", floor=self.state.floor, hp=self.state.hp, deck=len(self.state.deck.cards),
-                     won=won)
+                     won=won, version=VERSION, off=sorted(ideas.off))
+            if not self.state.reviewed:
+                runlog.add(self.state, won)
             if self.use_llm and not self.state.reviewed:
                 # The user's rule: after every run (death or win) the LLM learns from the log.
                 self.state.reviewed = True
@@ -2207,10 +2337,19 @@ class Bot:
         opts = campfire_options(lines, W, H)
         s = self.state
         rest = should_rest(s.hp, s.max_hp) or "smith" not in opts
+        why = "under 75%: heal" if rest else "upgrade: HP is fine"
+        self.smith_card = None
+        cards = upgrade_order(s.deck, s.floor)
+        if self.play and self.use_llm and ideas.on("campfire") and not rest and len(cards) > 1:
+            ahead = [r["kind"].replace("merchant", "shop").replace("unknown", "event") for r in s.route[s.route_pos:]]
+            self.smith_card, more = decide_upgrade(cards[:SMITH_FIRST], s.deck, s.floor, s.build, s.build_floor, s.hp,
+                                                   s.max_hp, ahead + (["boss"] if s.route else []), s.notes.run_lines())
+            why = f"{why}; card: {more}"
         pick = "rest" if rest and "rest" in opts else ("smith" if "smith" in opts else next(iter(opts), None))
         self.say(f"campfire: options {sorted(opts)}; HP {s.hp}/{s.max_hp} -> {pick}"
-                 + (" (under 75%: heal)" if pick == "rest" else " (upgrade: HP is fine)"))
-        self.log(kind="campfire", options=sorted(opts), pick=pick, hp=s.hp, max_hp=s.max_hp, play=self.play)
+                 + (f" {self.smith_card}" if self.smith_card and pick == "smith" else "") + f" ({why})")
+        self.log(kind="campfire", options=sorted(opts), pick=pick, hp=s.hp, max_hp=s.max_hp, play=self.play,
+                 card=self.smith_card, why=why)
         if not self.play or pick is None:
             return False
         self.guard()
@@ -2260,6 +2399,11 @@ class Bot:
             self.say("  upgrade: nothing to upgrade")
             return False
         score, why, card = best
+        if getattr(self, "smith_card", None):
+            asked = next((c for cards, _ in pages for c in cards if c.name == self.smith_card), None)
+            if asked is not None:
+                card, why = asked, "chosen by Qwen4"
+            self.smith_card = None
         self.say(f"  upgrade: {card.name} ({score:.1f}: {why})")
         self.log(kind="upgrade", card=card.name, score=round(score, 2), why=why, play=self.play)
         if not self.play:
@@ -2657,6 +2801,9 @@ class Bot:
             self.shell_seen = None
             self.minus.clear()
             self.eruption = giant.Eruption()
+            self.foresight = Foresight(cx.monster)
+            self.intent_places.clear()
+            self.doubts_checked.clear()
             self.statuses.unknown.clear()
             self.slot_cache.clear()
             self.text_cache.clear()

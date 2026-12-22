@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from collections import Counter
 
+from . import context as cx, ideas
+
 TURNS_SHOWN = 3  # the last turns of this fight
 FIGHTS_SHOWN = 3
 PICKS_SHOWN = 3
@@ -53,10 +55,11 @@ class Notes:
         self.fights: list[dict] = d.get("fights", [])  # the ones before it, one short record each
         self.picks: list[dict] = d.get("picks", [])
         self.choices: list[dict] = d.get("choices", [])  # events, relics and purchases
+        self.boss: list = d.get("boss", [0, ""])  # the act it was looked up in, and the name of its boss
         self._back: int | None = None  # a turn number lower than the last one, seen once (not saved)
 
     def to_json(self) -> dict:
-        return {"fight": self.fight, "fights": self.fights, "picks": self.picks, "choices": self.choices}
+        return {"fight": self.fight, "fights": self.fights, "picks": self.picks, "choices": self.choices, "boss": self.boss}
 
     # ---------- writing
     def _place(self, floor: int, c) -> str:
@@ -224,4 +227,6 @@ class Notes:
             what = f"took {p['took']} over {over}" if p["took"] and over else f"took {p['took']}" if p["took"] else f"skipped {over}"
             lines.append(f"- Floor {p['floor']} cards: {what}" + (f" ({p['why']})" if p["why"] else "") + ".")
         lines += [f"- Floor {x['floor']}: {x['what']}." for x in reversed(self.choices[-CHOICES_SHOWN:])]
-        return _capped("Notes from this run, newest first (what costs HP is what the deck lacks):", lines, RUN_CHARS)
+        boss = cx.boss_note(self.boss[1]) if self.boss[1] and ideas.on("boss") else ""
+        return (["", boss] if boss else []) + _capped(
+            "Notes from this run, newest first (what costs HP is what the deck lacks):", lines, RUN_CHARS)
