@@ -68,12 +68,19 @@
   details pre { margin-top: 6px; max-height: 260px; }
   .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent);
          animation: pulse 1s infinite; }
+  #now { border-left: 6px solid var(--off); }
+  #now .title { font-size: 24px; font-weight: 700; line-height: 1.25; }
+  #now.ok { border-left-color: var(--ok); } #now.ok .title { color: var(--ok); }
+  #now.wait { border-left-color: var(--warn); } #now.wait .title { color: var(--warn); }
+  #now.bad { border-left-color: var(--accent); } #now.bad .title { color: var(--accent); }
+  .pill.bad { background: var(--accent); }
   .viewonly .control { display: none; }
   #viewonly { margin: 0; }
   @media (max-width: 700px) {  /* a phone: what is happening first, bigger things to tap, no zooming into fields */
     header { padding: 12px; flex-wrap: wrap; }
     main { padding: 12px; gap: 12px; }
     section { padding: 12px; min-width: 0; order: 2; }
+    #now { order: 0; }
     #run, #bot, #thinking, #logbox { order: 1; }
     button { min-height: 44px; }
     label { min-height: 40px; max-width: 100%; }
@@ -95,6 +102,12 @@
   <span id="msg"></span>
 </header>
 <main>
+  <section id="now" class="wide" aria-live="polite">
+    <div class="title" id="nowtitle">…</div>
+    <div id="nowdetail"></div>
+    <div class="muted" id="nowmeta"></div>
+  </section>
+
   <section id="run">
     <h2>Run</h2>
     <div class="stats">
@@ -191,12 +204,15 @@ async function refresh() {
   if (document.hidden) return;  // a page nobody looks at must not keep the dashboard awake
   try {
     const s = await api("/api/status");
-    const st = (s.state && s.state.state) || (s.running ? "playing" : "stopped");
-    const label = {playing: "Playing", advising: "Advising", paused: "Paused", stopped: "Stopped"}[st] || st;
-    $("state").textContent = label + (st === "paused" && s.state.why ? ": " + s.state.why.replace(/[<>&]/g, "") : "")
-                             + (s.state && s.state.since && st !== "stopped" ? ` (since ${s.state.since})` : "");
-    $("state").className = "pill" + (st === "playing" || st === "advising" ? " on" : st === "paused" ? " wait" : "");
-    document.title = label + " - StsBot";
+    const label = {ok: "Playing", wait: "Normal pause", bad: "Needs a look", off: "Not running"}[s.now.level];
+    $("state").textContent = label;
+    $("state").className = "pill " + ({ok: "on", wait: "wait", bad: "bad"}[s.now.level] || "");
+    $("now").className = "wide " + s.now.level;
+    $("nowtitle").textContent = s.now.title;
+    $("nowdetail").textContent = s.now.detail;
+    $("nowmeta").textContent = [s.floor ? `Act ${s.act}, floor ${s.floor}` : "", s.max_hp ? `${s.hp}/${s.max_hp} HP` : "",
+      s.now.quiet == null ? "" : `last sign of life ${s.now.quiet} s ago`].filter(Boolean).join(" · ");
+    document.title = s.now.title + " - StsBot";
     $("hp").textContent = s.max_hp ? `${s.hp}/${s.max_hp}` : "–";
     $("floor").textContent = s.floor || "–";
     $("asc").textContent = "A" + (s.ascension ?? 0);
@@ -219,6 +235,9 @@ async function refresh() {
       settingsLoaded = true;
     }
   } catch (e) {
+    $("state").textContent = "No connection"; $("state").className = "pill";
+    $("now").className = "wide"; $("nowtitle").textContent = "No connection to the dashboard";
+    $("nowdetail").textContent = "This page can't tell what the bot is doing."; $("nowmeta").textContent = "";
     if (atHome && e instanceof TypeError) {  // no answer at all: it was stopped because nobody used it
       $("msg").innerHTML = "The dashboard is asleep. <a>Open it again from the home page</a>";
       $("msg").querySelector("a").href = `http://${location.hostname}/`;

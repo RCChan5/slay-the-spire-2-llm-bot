@@ -27,7 +27,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 
-from . import llm
+from . import llm, now
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
@@ -135,6 +135,8 @@ def start_bot():
 
 
 def latest_log_lines(n: int = 40) -> list[str]:
+    if (says := now.read_says(bot_running())) is not None:  # its log can be anywhere; its latest messages are here
+        return says["lines"][-n:]
     files = sorted([p for p in LOGS.glob("*.txt")], key=lambda p: p.stat().st_mtime) if LOGS.exists() else []
     if not files:
         return []
@@ -210,6 +212,8 @@ def status():
     return {
         "running": (running := bot_running()),
         "state": bot_state(running),
+        "now": now.read(running),
+        "act": r.act,
         "busy": _state["busy"],
         "message": _state["message"],
         "hp": r.hp, "max_hp": r.max_hp, "floor": r.floor, "ascension": r.ascension, "gold": r.gold,
@@ -267,6 +271,8 @@ def api_start():
 def api_stop():
     with _lock:
         stop_bot()
+        (DATA / "bot_state.json").write_text(json.dumps({"state": "stopped", "why": "Stop button",
+                                                         "since": time.strftime("%H:%M:%S")}), encoding="utf-8")
     return {"ok": True}
 
 

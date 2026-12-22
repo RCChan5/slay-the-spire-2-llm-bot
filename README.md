@@ -200,6 +200,9 @@ The bot writes `what_i_learned.md` and `learned_rules.md` there itself after eac
     the plan or pick and its reason, with "What it was told" (the full prompt) folded away; the last 15
     calls stay listed. The bot writes these to two small files in data/ at most every 0.3 s, so watching
     costs the game nothing (measured: a fight decision still takes about 1.1 s).
+    **What it is doing** (`stsbot/now.py`): the top of the page says it in plain words: playing (green), a normal
+    pause (amber: planning a route, installing a fix), or needs a look (red: stuck, paused for long). Before stopping
+    the bot to change its code, run `python -m stsbot.now --installing "what"`; starting the bot clears it.
     **On the Wi-Fi (Mac)**: `tools/home_dashboard.py` serves the same page on port 8766 for the home.local page,
     which starts it on a tap and stops it after 10 idle minutes. Other devices can only look, unless it runs with
     `--wifi-control`. The bot has a session of its own, so stopping the dashboard never stops a bot that is playing.
