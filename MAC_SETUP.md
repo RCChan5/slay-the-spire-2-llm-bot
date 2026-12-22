@@ -69,7 +69,7 @@ Things to watch for:
   Clicks land in the wrong place unless the two are converted.
 - **16:9 only.** Every button position was measured in a 16:9 game window at 2560x1440. Mac screens are usually
   taller, so run the game in a 16:9 window or on a 16:9 monitor, and leave the title bar out of the picture.
-- **OCR speed.** Reading a full screen took about 0.3 s on the RTX 5080. Measure it early: it decides how fast each
+- **OCR speed.** Reading a full screen took about 0.6 s on the RTX 5080. Measure it early: it decides how fast each
   turn is.
 - **Unstick.** The unstick step sends a screenshot to whichever model is selected. `qwen3:14b` cannot read pictures,
   so point that step at `qwen3-vl:8b-instruct`.
