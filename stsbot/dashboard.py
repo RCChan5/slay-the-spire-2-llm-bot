@@ -9,6 +9,8 @@ button to draw any picture (or a random one) on the map. Drawing needs the mouse
 stopped for it and started again afterwards; if the map is not on screen it is opened and closed again.
 
     python -m stsbot.dashboard        (or double-click "StsBot Dashboard.cmd")
+
+On the Mac, tools/home_dashboard.py puts the same page on the Wi-Fi for home.local.
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 
-from . import llm
+from . import llm, now
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
@@ -133,6 +135,8 @@ def start_bot():
 
 
 def latest_log_lines(n: int = 40) -> list[str]:
+    if (says := now.read_says(bot_running())) is not None:  # its log can be anywhere; its latest messages are here
+        return says["lines"][-n:]
     files = sorted([p for p in LOGS.glob("*.txt")], key=lambda p: p.stat().st_mtime) if LOGS.exists() else []
     if not files:
         return []
@@ -208,6 +212,8 @@ def status():
     return {
         "running": (running := bot_running()),
         "state": bot_state(running),
+        "now": now.read(running),
+        "act": r.act,
         "busy": _state["busy"],
         "message": _state["message"],
         "hp": r.hp, "max_hp": r.max_hp, "floor": r.floor, "ascension": r.ascension, "gold": r.gold,
@@ -265,6 +271,8 @@ def api_start():
 def api_stop():
     with _lock:
         stop_bot()
+        (DATA / "bot_state.json").write_text(json.dumps({"state": "stopped", "why": "Stop button",
+                                                         "since": time.strftime("%H:%M:%S")}), encoding="utf-8")
     return {"ok": True}
 
 
@@ -274,6 +282,12 @@ def api_settings(s: SettingsIn):
                    "mapping": s.mapping if s.mapping in MAPPING_MODES else "plan", "route_line": s.route_line,
                    "ding": s.ding, "model": llm.known_model(s.model)})
     return {"ok": True, "note": "used the next time the bot starts"}
+
+
+@app.get("/api/access")
+def api_access():
+    """May this page control the bot? tools/home_dashboard.py answers this itself for devices on the Wi-Fi."""
+    return {"control": True, "home": False}
 
 
 @app.get("/api/images")
@@ -306,6 +320,9 @@ def page():
 
 
 def main():
+    if sys.argv[1:2] == ["--uds"]:  # a private socket, for tools/home_dashboard.py
+        uvicorn.run(app, uds=sys.argv[2], log_level="warning", timeout_graceful_shutdown=3)
+        return
     uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="warning")  # this PC only
 
 
