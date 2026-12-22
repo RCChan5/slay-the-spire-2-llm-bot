@@ -52,6 +52,7 @@ python -m tests.test_brain
 python -m tests.test_pathplan
 python -m tests.test_review
 python -m tests.test_fights
+python -m tests.test_home_dashboard
 ```
 
 ## 3. How the Mac version works
