@@ -1,0 +1,154 @@
+"""Attack patterns, looking ahead, the boss, the choice of the upgrade and the record of runs, with made-up monsters and
+a stand-in model (run: python -m tests.test_ideas)."""
+
+import json
+import random
+import tempfile
+import types
+from pathlib import Path
+
+from stsbot import brain, context as cx, ideas, llm, lookahead as la, review, runlog
+from stsbot.cards import effects_for
+from stsbot.draft import Deck
+from stsbot.foresee import Foresight, Seen
+from stsbot.notes import Notes
+from stsbot.planner import plan_turn
+from stsbot.run import Run
+from stsbot.screen import Card, Combat, Enemy
+
+passed = failed = 0
+ideas.off = set()
+
+
+def check(what, got, want):
+    global passed, failed
+    if got == want:
+        passed += 1
+    else:
+        failed += 1
+        print(f"FAIL {what}: got {got!r}, want {want!r}")
+
+
+def move(i, damage=None, hits=1):
+    return {"id": i, "name": i.title(), "damage": damage, "hits": hits,
+            "intents": ["SingleAttackIntent" if damage else "BuffIntent"]}
+
+
+def machine(order):
+    """Moves that follow each other in a circle."""
+    return {"initial": order[0], "states": {a: {"type": "move", "next": b} for a, b in zip(order, order[1:] + order[:1])}}
+
+
+OGRE = {"name": "Test Ogre", "type": "boss", "acts": ["Act 1 - Test"], "hp": {"min": 60, "max": 60},
+        "moves": [move("roar"), move("smash", 20), move("jabs", 5, 2)], "state_machine": machine(["roar", "smash", "jabs"])}
+MONSTERS = {"Test Ogre": OGRE}
+
+# ---------- the order of moves
+fs = Foresight(MONSTERS.get)
+
+
+def look(turn, damage=0, hits=1, hp=70, sure_no=False):
+    return {i: (d.damage, d.hits, d.source) for i, d in
+            fs.look(turn, [Seen("Test Ogre", 60, 60, damage, hits, sure_no=sure_no)], hp, 0).items()}
+
+
+check("turn 1: the pattern says it does not attack", look(1), {})
+check("what comes next is known", fs.coming(0), "Smash (attack for 20)")
+check("turn 2: an attack should come and none was read", look(2), {0: (20, 1, "pattern")})
+check("a number that is read wins", look(2, 20), {})
+check("a number lost again within the turn is kept", look(2), {0: (20, 1, "turn")})
+check("turn 3: read as expected", look(3, 5, 2, hp=50), {})
+check("back at the start of the circle", look(4, hp=40), {})
+check("the tooltip says no attack: no doubt", look(5, sure_no=True, hp=40), {})
+check("unknown enemies are left alone", Foresight(MONSTERS.get).look(1, [Seen("Nobody", 30, 30)], 70, 0), {})
+
+# ---------- looking ahead
+real_monster, cx.monster = cx.monster, MONSTERS.get
+CARDS = {"Strike": (1, "Deal 6 damage.", "Attack"), "Defend": (1, "Gain 5 Block.", "Skill"),
+         "Bash": (2, "Deal 8 damage. Apply 2 Vulnerable.", "Attack")}
+
+
+def combat(hand, foe_hp, damage, hp=40):
+    cards = [Card(n, CARDS[n][0], 0.4, 0.82, effects_for(n, *CARDS[n][1:])) for n in hand]
+    return Combat(hp, 80, 0, 3, 3, 2, cards, [Enemy(foe_hp, 60, 0.65, 0.7, damage, 1)])
+
+
+deck = Deck.starter().cards
+c = combat(["Strike", "Strike", "Defend", "Defend", "Bash"], 60, 20)
+options = []
+plan_turn(c, options)
+plans = la.ranked(c, options, deck, [{"smash"}], ["Test Ogre"], 1)
+check("different turns are compared", len(plans) >= 2 and plans[0].ahead.startswith("costs least"), True)
+check("the same question gives the same answer",
+      [p.actions for p in la.ranked(c, options, deck, [{"smash"}], ["Test Ogre"], 1)], [p.actions for p in plans])
+f = la.from_screen(c, deck, [{"smash"}], ["Test Ogre"], random.Random(1))
+f.end_turn()
+check("an unblocked turn costs the attack read on screen", f.hp, 20)
+check("then the next move of its order comes", f.attack(f.foes[0]), (5, 2))
+kill = combat(["Strike", "Strike", "Defend"], 12, 20)
+options = []
+plan_turn(kill, options)
+best = la.ranked(kill, options, deck, [{"smash"}], ["Test Ogre"], 1)[0]
+check("a kill stays the best turn", sorted(kill.hand[a.card].name for a in best.actions)[-2:], ["Strike", "Strike"])
+check("the prompt says how the turns go on", "played each one on" in brain.fight_prompt(c, plans, ["Test Ogre"], []), True)
+
+# ---------- the boss
+notes = Notes()
+notes.boss = [1, "Test Ogre"]
+check("the boss is in the notes", "This act's boss: Test Ogre, 60 HP; attacks: Smash 20, Jabs 5 x2" in "\n".join(notes.run_lines()), True)
+check("it is saved with them", Notes(json.loads(json.dumps(notes.as_dict() if hasattr(notes, "as_dict") else
+                                                          {"boss": notes.boss}))).boss, [1, "Test Ogre"])
+ideas.off = {"boss"}
+check("switched off: not there", "Test Ogre" in "\n".join(notes.run_lines()), False)
+ideas.off = set()
+cx.monster = real_monster
+
+# ---------- rules by decision
+stored = ["Take Barricade when offered", "Keep energy for block on big attack turns", "Something else entirely"]
+real_stored, review.stored_rules = review.stored_rules, lambda build=None: list(stored) if build is None else []
+check("a fight gets the fight's rules and those that fit nothing", review.learned_rules(None, "fight"), stored[1:])
+check("a card pick gets the draft's", review.learned_rules(None, "cards"), [stored[0], stored[2]])
+check("without a kind: all", review.learned_rules(), stored)
+review.stored_rules = real_stored
+
+# ---------- which card to upgrade
+answers = []
+real_ask, llm.ask = llm.ask, lambda *a, **k: answers.pop(0)
+answers += [{"card": "bash", "reason": "r"}, {"card": "Nonsense"}, None]
+ask = lambda: brain.decide_upgrade(["Bash", "Strike"], Deck.starter(), 6, "flexible", None, 70, 80, ["elite"])[0]
+check("Qwen4's card, or none for the rules to decide", [ask() for _ in range(3)], ["Bash", None, None])
+llm.ask = real_ask
+
+# ---------- the record of runs
+runlog.RUNS_FILE = Path(tempfile.mkdtemp()) / "runs.jsonl"
+run = Run()
+run.floor, run.version = 17, "older"
+rec = runlog.add(run, False)
+check("a run is recorded", (runlog.load(), rec["floor"], rec["mixed"]), ([rec], 17, True))
+check("and shown by version", f"{runlog.VERSION}: 1 run(s), 0 won, floor 17.0" in runlog.table(runlog.load()), True)
+
+# ---------- the bot's check of what it read
+try:
+    from stsbot.bot import Bot, boss_name
+except (ImportError, AttributeError, OSError) as e:  # the screen and mouse of another system
+    print(f"(the bot itself is not tested here: {e})")
+else:
+    from stsbot import bot as botmod
+    fake = types.SimpleNamespace(monster=MONSTERS.get, available=lambda: True, bosses=lambda act=None: ["Test Ogre"])
+    real_cx, botmod.cx = botmod.cx, fake
+    b = Bot.__new__(Bot)
+    b.play, b.foresight, b.intent_places, b.doubts_checked = True, Foresight(MONSTERS.get), {}, set()
+    b.say, b.log = lambda m: None, lambda **k: None
+    looked = []
+    b.look_again = lambda img, c, i: looked.append(i)
+    for turn in (1, 2, 2):
+        c = Combat(70, 80, 0, 3, 3, turn, [], [Enemy(60, 60, 0.65, 0.7, 0, 1)])
+        b.check_patterns(None, c, ["Test Ogre"])
+    check("an attack that could not be read counts, after one more look", (c.enemies[0].incoming, looked), (20, [0]))
+    check("and the prompt says so", "NO NUMBER COULD BE READ" in brain.fight_prompt(c, [], ["Test Ogre"], []), True)
+    check("the boss's name from a tooltip", [boss_name(t, 1) for t in ("TEST OGRE awaits", "Test 0gre", "Map")],
+          ["Test Ogre", "Test Ogre", ""])
+    botmod.cx = real_cx
+
+print(f"test_ideas: {passed} passed, {failed} failed")
+raise SystemExit(1 if failed else 0)

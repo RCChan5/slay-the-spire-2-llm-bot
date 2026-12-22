@@ -48,6 +48,8 @@ class Enemy:
     block: int = 0
     statuses: dict[str, int] = field(default_factory=dict)
     status_slots: list[tuple[float, float, int]] = field(default_factory=list)  # stack number x, y, count
+    coming: str = ""  # what its order of moves says it does next turn (foresee.py)
+    doubt: str = ""  # why it counts as attacking although no attack was read
 
     @property
     def body_point(self) -> tuple[float, float]:

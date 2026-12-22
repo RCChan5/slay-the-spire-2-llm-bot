@@ -5,7 +5,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from stsbot import brain, llm, review
+from stsbot import brain, context as cx, llm, review
 from stsbot.screen import Card, Combat, Enemy
 
 passed = failed = 0
@@ -112,7 +112,11 @@ brain.learned_rules = review.learned_rules
 check("general rules go into the fight prompt", "Kill Strength-scaling enemies fast" in brain.fight_prompt(c, [], [], []),
       True)
 check("a build's rules wait for the commitment", "Upgrade Body Slam first" in brain.fight_prompt(c, [], [], []), False)
-check("then they go in", "Upgrade Body Slam first" in brain.fight_prompt(c, [], [], [], build="Barricade"), True)
+check("then they go in, where they fit", ["Upgrade Body Slam first" in review.learned_rules("Barricade", about)
+                                         for about in ("campfire", "fight")], [True, False])
+check("a rule about one enemy is only for its fights",
+      [review.fits("Mecha Knight: block big on its attack turns", "fight", e) for e in (["Mecha Knight"], ["Nibbit"])],
+      [True, not cx.available()])
 check("rules before and after committing", [brain.rules_for("Barricade", f)[0] for f in (None, 6)],
       ["Kill Strength-scaling enemies fast", "Upgrade Body Slam first"])
 review.write_rules([f"g{i}" for i in range(20)])

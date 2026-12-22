@@ -300,11 +300,45 @@ def stored_rules(build: str | None = None) -> list[str]:
         return []
 
 
-def learned_rules(build: str | None = None) -> list[str]:
+# What a rule is about, by its words. A rule can be about several kinds of decision; one that fits none goes to all.
+ABOUT = {
+    "fight": r"\b(energy|intents?|end (a|the|your) turn|this turn|that turn|turns? when|block (big|the big|first|before)|"
+             r"kill (scaling|the|it|enem)|play (draw|block|powers?)|before attacking|before spending|blocking|explodes|"
+             r"trading turns|paying HP|focus)\b",
+    "cards": r"\b(pick|take|skip|commit|draft|deck|card reward|cards? that|pair|build-defining|payoff|finisher|offers?|"
+             r"cut|feed)\b",
+    "campfire": r"\b(rest|upgrade|upgrading|smith|heal)\b",
+    "route": r"\b(elites?|events?|rest|heal|entering|route|campfire)\b",
+    "shop": r"\b(shops?|gold|removals?|remove|cut|relics?|curses|take|skip|draft)\b",
+    "event": r"\b(events?|HP-costing|relics?|remove|heal)\b",
+}
+
+
+def rule_kinds(rule: str) -> set[str]:
+    return {k for k, words in ABOUT.items() if re.search(words, rule, re.I)}
+
+
+def fits(rule: str, about: str, enemies: list[str] | tuple = ()) -> bool:
+    """Whether the rule helps with this kind of decision. In a fight, a rule that starts with an enemy's name is only
+    for that enemy."""
+    kinds = rule_kinds(rule)
+    if kinds and about not in kinds:
+        return False
+    if about == "fight" and enemies:
+        from . import context as cx
+        first = next((m for m in cx.monster_names() if rule.lower().startswith(m.lower())), None)
+        return first is None or first in enemies
+    return True
+
+
+def learned_rules(build: str | None = None, about: str | None = None, enemies: list[str] | tuple = ()) -> list[str]:
     """The MAX_RULES rules for a prompt: the build's own first, then general ones. General rules keep their places
-    unless there are too few of them."""
+    unless there are too few of them. about: a key of ABOUT, for only the rules that fit that decision."""
+    from . import ideas
     own = stored_rules(build) if build else []
     general = [r for r in stored_rules() if r not in own]
+    if about and ideas.on("rules"):
+        own, general = ([r for r in rules if fits(r, about, enemies)] for rules in (own, general))
     own = own[:max(BUILD_RULES, MAX_RULES - len(general))]
     return (own + general)[:MAX_RULES]
 

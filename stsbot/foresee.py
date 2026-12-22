@@ -1,0 +1,220 @@
+"""Which move an enemy is likely to make now, from the order of moves in context/sts2_monsters.json.
+
+An attack number that was not read looks like "nothing attacks", and the bot then does not block. This follows each
+enemy's pattern through the fight, so that a missing number can be doubted:
+
+    fs.look(turn, seen, hp, block) -> {index of the enemy: Doubt}   # one look at a fight; seen: a Seen per enemy
+    fs.coming(i) -> "Stomp 15"                                      # what that enemy does after this turn, "" if unknown
+
+A doubt says what the pattern (or a number read earlier in the same turn) expects. What is read on screen always
+wins: a clear number that does not fit the pattern makes this start again from what was read, and so does a doubted
+attack that did not come (a stun, a new phase).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+
+@dataclass
+class Seen:
+    name: str
+    max_hp: int
+    hp: int
+    damage: int = 0  # per hit, as read; 0: no attack read
+    hits: int = 1
+    strength: int = 0
+    sure_no: bool = False  # the tooltip said that it does something else
+    x: float = 0.0  # where it stands: two enemies can have the same name and HP
+
+    @property
+    def attacks(self) -> bool:
+        return self.damage > 0
+
+
+@dataclass
+class Doubt:
+    damage: int  # per hit, the least the possible moves deal
+    hits: int
+    move: str  # what the pattern says, for the log and the prompt
+    source: str  # "turn": a number read earlier this turn; "pattern": the order of its moves
+
+
+@dataclass
+class _Track:
+    options: set  # the ids of the moves it may be making now; empty: unknown
+    first: Seen
+    sure: bool = False  # what was read has agreed with the pattern at least once, or the fight just began
+    read: Seen | None = None  # the best look this turn
+
+
+def _states(m: dict) -> dict:
+    return (m.get("state_machine") or {}).get("states") or {}
+
+
+def _move(m: dict, i: str) -> dict:
+    return next((x for x in m.get("moves") or [] if x.get("id") == i), {})
+
+
+def is_attack(x: dict) -> bool:
+    return any("Attack" in str(i) or "DeathBlow" in str(i) for i in x.get("intents") or [])
+
+
+def _enter(m: dict, state: str | None, before: str | None = None, seen: tuple = ()) -> set:
+    """The moves that can follow when this state is entered; empty if the file does not say."""
+    v = _states(m).get(state)
+    if v is None or state in seen:
+        return set()
+    if v.get("type") == "move":
+        return {state}
+    out = set()
+    for b in v.get("branches") or []:
+        if v.get("type") == "random" and b.get("repeat") == "CannotRepeat" and b.get("to") == before:
+            continue
+        found = _enter(m, b.get("to"), before, seen + (state,))
+        if not found:
+            return set()  # one way out is unknown, so all are
+        out |= found
+    return out
+
+
+def _after(m: dict, options: set) -> set:
+    out = set()
+    for i in options:
+        found = _enter(m, _states(m).get(i, {}).get("next"), i)
+        if not found:
+            return set()
+        out |= found
+    return out
+
+
+def _fits(m: dict, i: str, s: Seen) -> bool:
+    """Whether the number read can be this move. Strength, Weak and Vulnerable change it, so the bounds are wide."""
+    x = _move(m, i)
+    if not is_attack(x):
+        return False
+    if not x.get("damage"):
+        return True
+    low = int(x["damage"] * 0.7) - 1
+    high = max(x["damage"], x.get("damage_asc") or 0) + s.strength
+    return (x.get("hits") or 1) == s.hits and low <= s.damage <= int((high + 2) * 1.5)
+
+
+def _all_that_fit(m: dict, s: Seen) -> set:
+    return {i for i in _states(m) if _states(m)[i].get("type") == "move" and _fits(m, i, s)}
+
+
+def expected(m: dict, options: set, strength: int = 0) -> tuple[int, int, str] | None:
+    """(damage per hit, hits, names) of the weakest of these moves if every one of them attacks, else None."""
+    moves = [_move(m, i) for i in options]
+    if not moves or not all(is_attack(x) for x in moves):
+        return None
+    known = [x["damage"] for x in m.get("moves") or [] if x.get("damage") and is_attack(x)]
+    sizes = [((x.get("damage") or max(known, default=10)) + strength, x.get("hits") or 1) for x in moves]
+    dmg, hits = min(sizes, key=lambda s: s[0] * s[1])
+    return dmg, hits, " or ".join(sorted({str(x.get("name") or x["id"]) for x in moves}))
+
+
+@dataclass
+class Foresight:
+    monster: object  # name -> the monster's entry in the file, or None (context.monster)
+    turn: int = 0
+    tracks: list = field(default_factory=list)
+    now: dict = field(default_factory=dict)  # index of the enemy in the last look -> its track
+    last: tuple = (0, 0, 0, 0)  # the last look: HP, block, attacks read, attacks expected
+
+    def _begin(self, s: Seen, turn: int) -> _Track:
+        m = self.monster(s.name) or {}
+        start = (m.get("state_machine") or {}).get("initial")
+        opts = _enter(m, start) if turn == 1 else set()
+        return _Track(opts, s, sure=bool(opts))
+
+    def _close(self, t: _Track, lost_more: bool | None) -> None:
+        """The enemies acted: move on to the next turn. lost_more: whether HP was lost that nothing read explains."""
+        m = self.monster(t.first.name) or {}
+        r = t.read
+        if r is not None and r.attacks:
+            fit = {i for i in t.options if _fits(m, i, r)}
+            t.sure = bool(fit)
+            t.options = fit or _all_that_fit(m, r)
+        elif r is not None and t.options:
+            quiet = {i for i in t.options if not is_attack(_move(m, i))}
+            if r.sure_no or lost_more is False:  # it did not attack
+                t.options, t.sure = quiet, bool(quiet)
+            elif quiet and not lost_more:
+                t.options = quiet
+        t.options = _after(m, t.options)
+        t.read = None
+
+    def _track(self, s: Seen, turn: int) -> _Track:
+        for t in self.tracks:
+            if t.first.max_hp == s.max_hp and t.first.name == s.name and abs(t.first.x - s.x) < 0.04:
+                return t
+        t = self._begin(s, turn)
+        self.tracks.append(t)
+        return t
+
+    def _unexplained(self, hp: int) -> bool | None:
+        """Whether the enemies' last turn cost HP that the attacks read then do not explain. None: cannot be told,
+        because block would have hidden it."""
+        before, block, read, wanted = self.last
+        lost = before - hp
+        if lost > max(0, read - block) + 2:
+            return True
+        return False if block < wanted else None
+
+    def look(self, turn: int, seen: list[Seen], hp: int, block: int) -> dict[int, Doubt]:
+        """Called at every look at the fight; hp and block are the player's."""
+        if turn < self.turn or turn > self.turn + 1 or not self.tracks:
+            self.tracks = []
+        elif turn == self.turn + 1:
+            more = self._unexplained(hp)
+            for t in self.tracks:
+                self._close(t, more)
+        self.turn = turn
+        self.now = {}
+        out = {}
+        for i, s in enumerate(seen):
+            if s.hp <= 0 or not s.name:
+                continue
+            t = self.now[i] = self._track(s, turn)
+            if s.attacks or s.sure_no:
+                t.read = s
+                continue
+            m = self.monster(s.name)
+            if t.read is not None and t.read.attacks:
+                # The number of the bot's own hit, floating over the enemy, has been read as an attack too: only a
+                # number that one of the moves it may be making explains is kept.
+                if m and any(_fits(m, k, t.read) for k in t.options):
+                    out[i] = Doubt(t.read.damage, t.read.hits, "the number read earlier this turn", "turn")
+                continue
+            t.read = t.read or s
+            want = expected(m, t.options, s.strength) if m and t.sure else None
+            if want:
+                out[i] = Doubt(*want, "pattern")
+        read = sum(s.damage * s.hits for s in seen if s.hp > 0)
+        self.last = (hp, block, read, read + sum(d.damage * d.hits for d in out.values()))
+        return out
+
+    def states(self, i: int) -> set:
+        """The moves this enemy may be making now; empty if unknown."""
+        t = self.now.get(i)
+        m = self.monster(t.first.name) if t else None
+        if not m or not t.sure:
+            return set()
+        r = t.read
+        if r is not None and r.attacks:
+            return {k for k in t.options if _fits(m, k, r)} or _all_that_fit(m, r)
+        return set(t.options)
+
+    def coming(self, i: int) -> str:
+        t = self.now.get(i)
+        m = self.monster(t.first.name) if t else None
+        after = _after(m, self.states(i)) if m else set()
+        parts = []
+        for k in sorted(after):
+            x = _move(m, k)
+            hits = f" x{x['hits']}" if (x.get("hits") or 1) > 1 else ""
+            what = f"attack for {x['damage']}{hits}" if x.get("damage") else "attack" if is_attack(x) else "no attack"
+            parts.append(f"{x.get('name') or k} ({what})")
+        return " or ".join(parts) if len(parts) <= 3 else ""
