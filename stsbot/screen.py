@@ -317,10 +317,16 @@ def parse_intent_tooltip(text: str) -> tuple[bool | None, int, int]:
     say: an unread tooltip once counted as "not an attack", and the bot died without blocking."""
     if re.search(r"\bdoing\s*nothing\b|\bsleeping\b", text, re.I):  # its powers' texts may name attacks and damage
         return False, 0, 1
-    dmg = re.search(r"(\d+)\s*damage", text)
-    attack = True if dmg or re.search(r"\battack", text, re.I) else False if re.search(r"\bintends?\b", text, re.I) else None
-    hits = re.search(r"(\d+)\s*times", text)
-    return attack, int(dmg.group(1)) if dmg else 0, int(hits.group(1)) if hits else 1
+    # Only what it intends counts: beside it may stand the tooltip of a power ("Increases attack damage by 2.", which
+    # made the Knowledge Demon attack when it did not).
+    m = re.search(r"\bintends?|\bto\s+attack\b|\battack\s*for\b", text, re.I)  # "intends" may be cut off
+    if m is None:
+        return None, 0, 1
+    says = text[m.start():]
+    dmg = re.search(r"\bfor\s*(\d+)|(\d+)\s*damage", says)
+    attack = bool(dmg or re.search(r"\battack", says, re.I))
+    hits = re.search(r"(\d+)\s*times", says)
+    return attack, int(dmg.group(1) or dmg.group(2)) if dmg else 0, int(hits.group(1)) if hits else 1
 
 
 def join_text(lines: list[Line], H: int, tol: float = 0.009) -> str:

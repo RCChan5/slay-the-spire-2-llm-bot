@@ -171,6 +171,28 @@ check("intent tooltips: attack, other, unread", [parse_intent_tooltip(t)[0] for 
     "Aggressive This enemy intends to Attack for 15 damage.", "This enemy intends to gain Block.", "", "Bowlbug",
     "Sleeping zz This enemy is doing nothing this turn. Slumber Awakens upon taking attack damage 3 times.")],
       [True, False, None, None, False])
+check("a power's text beside it is no intent", [parse_intent_tooltip(t) for t in (
+    "Increases attack damage by 2. 203/379 Knowledge Demon", "Thorns Deals 5 damage when attacked.",
+    "Strength Increases attack damage by 2. Aggressive This enemy intends to Attack for 7 damage 3 times.")],
+      [(None, 0, 1), (None, 0, 1), (True, 7, 3)])
+check("a cut-off tooltip of an attack", parse_intent_tooltip("s to Attack 14/140 Terror Eel"), (True, 0, 1))
+
+
+def blind(looks, last_turn=3, name="Bowlbug"):
+    """Looks at a fight in which no enemy is read: what the bot does each time, and the enemies it then counts on."""
+    b = Bot.__new__(Bot)
+    b.name_cache, b.blind, b.fighting, b.say = {(0.7, 20): name}, 0, True, lambda m: None
+    b.last_fight = _C(46, 88, 0, 3, 3, last_turn, [], [_E(4, 20, 0.7, 0.7, 15, 1), _E(0, 20, 0.5, 0.7)])
+    out = []
+    for _ in range(looks):
+        c = _C(46, 88, 0, 3, 3, 4, [], [])
+        out.append(b.nobody_there(c))
+    return out, [(e.hp, e.incoming) for e in c.enemies]
+
+
+botmod.pause = lambda s: None
+check("no enemy read: three more looks, then the last one's", [blind(1), blind(4), blind(4, last_turn=1), blind(1, name="Waterfall Giant")],
+      [([True], []), ([True] * 3 + [False], [(4, 0)]), ([True] * 3 + [False], []), ([False], [])])
 real_red = botmod.red_icon
 
 
