@@ -92,17 +92,24 @@ def belt_slots(img: np.ndarray, ascension: int) -> int:
     return n if 1 <= n < MAX_SLOTS else slot_count(ascension)
 
 
-def filled_slots(img: np.ndarray, ascension: int) -> list[int]:
-    """Indexes of slots that hold a potion (a colored icon; an empty slot is a grey outline)."""
+def _slot_patch(img: np.ndarray, i: int) -> np.ndarray:
     H, W = img.shape[:2]
-    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
-    out = []
-    for i in range(belt_slots(img, ascension)):
-        cx, cy, r = int(slot_x(i) * W), int(SLOT_Y * H), int(0.011 * W)
-        patch = hsv[cy - r:cy + r, cx - r:cx + r]
-        if float(((patch[..., 1] > 90) & (patch[..., 2] > 90)).mean()) > 0.08:
-            out.append(i)
-    return out
+    cx, cy, r = int(slot_x(i) * W), int(SLOT_Y * H), int(0.011 * W)
+    return img[cy - r:cy + r, cx - r:cx + r]
+
+
+def belt_visible(img: np.ndarray, ascension: int) -> bool:
+    """False while something (the pause menu) covers or dims the belt: its slots are then nearly black, where even
+    an empty slot has a grey mean of about 45."""
+    return any(cv2.cvtColor(_slot_patch(img, i), cv2.COLOR_BGR2GRAY).mean() >= 35
+               for i in range(belt_slots(img, ascension)))
+
+
+def filled_slots(img: np.ndarray, ascension: int) -> list[int]:
+    """Indexes of slots that hold a potion: its icon has bright pixels, white ones too (Potion of Binding). An empty
+    slot is a grey outline, never brighter than 90 of 255. (Measured on 21 slots: 28 to 65% against 0% over 150.)"""
+    return [i for i in range(belt_slots(img, ascension))
+            if float((_slot_patch(img, i).max(axis=2) > 150).mean()) > 0.1]
 
 
 def make_potion(slot: int, name: str, text: str) -> Potion:

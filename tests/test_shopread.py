@@ -77,6 +77,8 @@ check("a card list on top is not the wares", sr.wares_open(wares_lines() + [line
 check("a health bar means a fight", sr.wares_open(wares_lines() + [line(0.6, 0.7, "20/40")], W, H), False)
 tip = [line(0.05, 0.10, "Snecko Oil", 0.06), line(0.06, 0.125, "Draw 7 cards. Randomize the", 0.08), line(0.15, 0.2, "172", 0.02)]
 check("a tooltip: the name, the text, no stray price", sr.read_tooltip(tip, H), ("Snecko Oil", "Draw 7 cards. Randomize the"))
+check("Proceed in the shop's room, and under an event", (sr.in_room(room, W, H), sr.in_room(
+    [line(0.689, 0.23, "The Sunken Statue"), line(0.524, 0.596, "Proceed")], W, H)), (True, False))
 robe = np.zeros((H, W, 3), np.uint8)
 check("no merchant in a dark room", sr.merchant_here(robe), False)
 robe[450:800, 1180:1420] = (150, 85, 30)  # the robe's blue (BGR)
@@ -143,7 +145,7 @@ def visit(game, choose=None, **state):
     """Let the bot go through the shop until it is back in the room and done; returns the bot."""
     b = Bot.__new__(Bot)
     b.play, b.use_llm, b.win, b.relics = True, choose is not None, None, []
-    b.shop_floor, b.shop_tries, b.last_pointer = -1, (-1, 0), None
+    b.shop_floor, b.shop_tries, b.shop_opens, b.last_pointer = -1, (-1, 0), 0, None
     b.grid_pick, b.grid_tries = None, (-1, "", 0)
     b.state = Run(floor=5, deck=Deck.starter(), hp=80, max_hp=80, gold=game.gold, **state)
     b.said = []
@@ -199,7 +201,7 @@ check("the rules buy within the gold and leave", (g.gold == b.state.gold, 0 <= g
 g = Game()
 g.lines = lambda: [line(*x) for x in BAR] + [line(0.211, 0.036, "154", 0.03), line(0.894, 0.761, "Proceed")]
 b = visit(g, pick())
-check("the wares never open: give up and leave", (b.shop_floor, len(g.clicks) <= 6), (5, True))
+check("the wares never open: give up and leave", (b.shop_floor, len(g.clicks) <= 3), (5, True))
 
 
 # ---------- choosing a card on a grid (positions from pictures of the game)
