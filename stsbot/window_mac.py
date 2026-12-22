@@ -44,23 +44,32 @@ def is_game_name(*names: str | None) -> bool:
 
 def content_rect(bounds: tuple[float, float, float, float], displays: list[tuple[float, float, float, float]],
                  titlebar: float) -> tuple[int, int, int, int]:
-    """The window without its title bar: x, y, w, h in points, from the whole window's rectangle.
+    """The game's picture on the screen: x, y, w, h in points, from the whole window's rectangle.
 
-    A window that covers a display has no title bar, nor has an exact 16:9 one (borderless). Otherwise the
-    height left over a 16:9 picture is the title bar if it is about that size (its height differs between
-    macOS versions); failing that, the system's `titlebar` height is used."""
+    First the title bar goes. A full-screen window has none, nor has an exact 16:9 one (borderless). Otherwise
+    the height left over a 16:9 picture is the title bar if it is about that size (its height differs between
+    macOS versions); failing that, the system's `titlebar` height is used.
+    Then the black bars go: the game keeps its picture at 16:9 in the middle of whatever is left."""
     x, y, w, h = bounds
-    if any(all(abs(a - b) <= 1 for a, b in zip(bounds, d)) for d in displays):
+    extra = h - w / ASPECT
+    if any(fills(bounds, d) for d in displays) or abs(extra) <= 1:
         bar = 0.0
+    elif TITLEBAR_RANGE[0] <= extra <= TITLEBAR_RANGE[1]:
+        bar = extra
     else:
-        extra = h - w / ASPECT
-        if abs(extra) <= 1:
-            bar = 0.0
-        elif TITLEBAR_RANGE[0] <= extra <= TITLEBAR_RANGE[1]:
-            bar = extra
-        else:
-            bar = titlebar
-    return round(x), round(y + bar), round(w), round(h - bar)
+        bar = titlebar
+    y, h = y + bar, h - bar
+    pw, ph = min(w, h * ASPECT), min(h, w / ASPECT)
+    left, top = round(x + (w - pw) / 2), round(y + (h - ph) / 2)
+    return left, top, round(pw), round(ph)
+
+
+def fills(bounds: tuple[float, float, float, float], display: tuple[float, float, float, float]) -> bool:
+    """Is it a full-screen window? macOS can keep the menu bar's strip free above one, even while no bar shows."""
+    x, y, w, h = bounds
+    dx, dy, dw, dh = display
+    return (abs(x - dx) <= 1 and abs(w - dw) <= 1 and abs(y + h - dy - dh) <= 1
+            and -1 <= y - dy <= TITLEBAR_RANGE[1])
 
 
 def fit_width(img: np.ndarray) -> np.ndarray:

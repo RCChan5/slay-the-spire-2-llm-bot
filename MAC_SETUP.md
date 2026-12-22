@@ -69,9 +69,7 @@ which one it runs on.
 | Find and stop the bot (dashboards, `tools/stop.py`) | PowerShell | `stsbot/procs.py` (`psutil`) |
 
 The game is found by name: "Slay the Spire 2" or "SlayTheSpire2", whatever the spaces and capitals, as the app's
-name, its `.app` or its program file. The exact name on a Mac has not been checked against the installed game. If
-`tools.snap` says the game is not running while it is, look its name up in Activity Monitor and put it in
-`GAME_NAME` in `window_mac.py` (small letters and digits only).
+name, its `.app` or its program file (confirmed on a Mac with the installed game, 2026-12-22).
 
 Things to watch for:
 
@@ -82,7 +80,7 @@ Things to watch for:
   bot keeps the window in points and turns everything it reads into fractions of the picture, so the two never mix.
   Pictures wider than 2560 pixels are shrunk to that.
 - **16:9 only.** Every button position was measured in a 16:9 game window at 2560x1440. Mac screens are usually
-  taller, so run the game in a 16:9 window or on a 16:9 monitor. The title bar is left out of the picture.
+  taller, but the game keeps its picture at 16:9 and the bot measures that part. Full screen is best.
 - **Run one OCR program at a time.** Eight PaddleOCR programs were probably running at once when a 96 GB Mac Studio
   ran out of memory and restarted (2026-12-22). The bot itself runs one.
 - **OCR.** PaddleOCR takes about 11.5 s a screen on an M5 Ultra's CPU, so the Mac uses a smaller model of the same
@@ -95,13 +93,14 @@ Things to watch for:
 
 ## 4. First try with the game
 
-Open the game in a 16:9 window (2560x1440 pixels is what everything was measured at; on a 1920x1080 screen use
-full screen, which has not been tried), with Terminal beside it and not over it: the bot sees what
-is on the screen. Do these in order and stop at the first one that is off.
+Set the game to full screen. The game keeps its picture at 16:9 and the bot leaves out the black bars, the title
+bar and the strip that macOS may keep for its menu bar. Nothing may cover the game: the bot sees what is on the
+screen. Do these in order and stop at the first one that is off.
 
-1. `python -m tools.snap first`: macOS asks for Screen Recording the first time; allow Terminal, restart it, run it
-   again. `shots/first.png` must show the whole game picture with no title bar and nothing cut off.
-2. `python -m tools.ocrdump shots/first.png`: the texts are right, and note the time.
+1. `sleep 10; python -m tools.snap mac_first`, and switch to the game within the 10 seconds. macOS asks for Screen
+   Recording the first time; allow the app you run it from (Terminal), restart that app, run it again.
+   `shots/mac_first.png` must show the whole game picture with no title bar, no black bars and nothing cut off.
+2. `python -m tools.ocrdump shots/mac_first.png`: the texts are right, and note the time.
 3. `python -m tests.test_screen`: checks the screen reading on the saved screenshots.
 4. `python -m tools.poke front`: the game comes to the front and it prints `in front: True`.
 5. `python -m tools.poke front && python -m tools.poke click 0.886 0.035 map` during a run: macOS asks for Accessibility the first time. The click

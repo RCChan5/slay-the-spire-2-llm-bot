@@ -121,10 +121,13 @@ check("title bar left out (28 points)", mac.content_rect((100, 50, 1280, 748), D
 check("a taller title bar than the system says", mac.content_rect((100, 50, 1280, 752), DISPLAYS, 28),
       (100, 82, 1280, 720))
 check("full screen: no title bar", mac.content_rect((0, 0, 2560, 1440), DISPLAYS, 28), (0, 0, 2560, 1440))
-check("full screen on a screen that is not 16:9", mac.content_rect((2560, 0, 1512, 982), DISPLAYS, 28),
-      (2560, 0, 1512, 982))
+check("full screen on a screen that is not 16:9: black bars left out", mac.content_rect((2560, 0, 1512, 982), DISPLAYS, 28),
+      (2560, 66, 1512, 850))
+check("full screen below the menu bar's strip, black bars at the sides (as on the user's Mac)",
+      mac.content_rect((0, 30, 1920, 1050), [(0, 0, 1920, 1080)], 32), (27, 30, 1867, 1050))
 check("borderless 16:9: no title bar", mac.content_rect((10, 10, 1920, 1080), DISPLAYS, 28), (10, 10, 1920, 1080))
-check("another shape: the system's title bar", mac.content_rect((0, 40, 1200, 828), DISPLAYS, 28), (0, 68, 1200, 800))
+check("another shape: the system's title bar and the black bars left out",
+      mac.content_rect((0, 40, 1200, 828), DISPLAYS, 28), (0, 130, 1200, 675))
 
 retina = np.zeros((2880, 5120, 3), np.uint8)
 check("a Retina picture is shrunk to the measured size", mac.fit_width(retina).shape, (1440, 2560, 3))
