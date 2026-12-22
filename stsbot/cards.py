@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 KNOWN_TEXT = {
     "Strike": ("Attack", "Deal 6 damage."),
     "Defend": ("Skill", "Gain 5 Block."),
+    "Bloodletting": ("Skill", "Lose 3 HP. Gain 2 Energy."),  # its energy icons are not read as text
     "Bash": ("Attack", "Deal 8 damage. Apply 2 Vulnerable."),
 }
 
@@ -21,6 +22,7 @@ class Effects:
     kind: str = ""  # Attack, Skill, Power, Curse, Status, or "" if unknown
     end_hurt: int = 0  # "At the end of your turn, if this is in your Hand, take N damage" (block soaks it)
     end_loss: int = 0  # "... lose N HP" (Beckon: block does not help)
+    self_loss: int = 0  # "Lose N HP" when played (Bloodletting; block does not help)
     loss_per_card: int = 0  # "... lose N HP for each card in your Hand" (Regret)
     condition: str = ""  # "Can only be played if ..." (Pact's End, Clash, Grand Finale)
     damage: int = 0
@@ -90,6 +92,7 @@ def parse(text: str, kind: str = "") -> Effects:
             e.loss_per_card = int(m.group(1))
         else:
             e.end_loss = int(m.group(1))
+    e.self_loss = _num(r"(?:^|\.\s*)Lose\s*(\d+)\s*HP", t)
     m = re.search(r"Can only be played if ([^.]+)\.", t, re.I)
     e.condition = m.group(1).strip() if m else ""
     e.unplayable = bool(re.search(r"Unplayable", t, re.I)) or kind in ("Curse", "Status")
