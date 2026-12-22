@@ -90,6 +90,8 @@ class Combat:
     skills: int = 0
     played: int = 0
     powers: int = 0
+    exhausted: bool = False  # a card was exhausted this turn
+    rage: int = 0  # block for each Attack until the end of the turn (Rage was played)
 
     @property
     def plays_left(self) -> int:

@@ -124,13 +124,19 @@ check("the bigger one is played first", names(c, plan_turn(c))[0], "Shrug It Off
 check("Qwen4 is told", "FIRST block card" in fight_prompt(c, [], ["Ogre"], []), True)
 w.played(c, 1)
 c = with_legion(1, defend())
-check("asleep: nothing is doubled or halved", (c.double_in, c.hand[0].effects.block), (3, 5))
-for turn, want in ((2, 2), (3, 1), (4, 0)):
+check("asleep: nothing is doubled or halved", (c.double_in, c.hand[0].effects.block), (2, 5))
+for turn, want in ((2, 1), (3, 0)):
     w.end_turn(fight(turn - 1, [], energy=0))
-    check(f"turn {turn}", with_legion(turn, defend(10 if turn == 4 else 5)).double_in, want)
+    check(f"turn {turn}", with_legion(turn, defend(10 if turn == 3 else 5)).double_in, want)
 w = TurnWatch()
 c = with_legion(3, defend())
 check("the cards show that it is asleep", (c.double_in, c.hand[0].effects.block), (1, 5))
+w = TurnWatch()
+c = with_legion(1, defend(10))
+w.played(c, 0)
+w.end_turn(fight(1, [], energy=0))
+c = with_legion(2, defend(10))
+check("the cards show that it is awake after all", (c.double_in, c.hand[0].effects.block), (0, 5))
 w = TurnWatch()
 c = with_legion(1, Card("Defend", 1, 0.4, 0.82, effects_for("Defend", "", "")))
 check("a text from the starter list is not halved", (c.double_in, c.hand[0].effects.block), (0, 5))
@@ -141,13 +147,13 @@ check("Vambrace works once", with_legion(1, defend(), relics=["Vambrace"]).doubl
 check("no such relic", with_legion(1, defend(), relics=[]).double_in, None)
 
 f = la.Fight(rules, [la.Foe(None, 60, 60)], random.Random(1), 60, 80, ["Defend"] * 5)
-f.double_in, f.double_every, f.hand = 0, 3, ["Defend", "Defend"]
+f.double_in, f.double_every, f.hand = 0, 2, ["Defend", "Defend"]
 f.play(0, None)
 f.play(0, None)
-check("played on: 10 + 5", (f.block, f.double_in), (15, 3))
-for _ in range(3):
+check("played on: 10 + 5", (f.block, f.double_in), (15, 2))
+for _ in range(2):
     f.end_turn()
-check("awake again three turns later", f.double_in, 0)
+check("awake again two turns later", f.double_in, 0)
 
 # ---------- relics and their fakes
 real_data = cx._data
