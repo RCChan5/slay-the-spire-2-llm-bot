@@ -11,6 +11,7 @@ Adapted from the author's screen assistant.
 from __future__ import annotations
 
 import os
+import re
 import sys
 from dataclasses import dataclass
 
@@ -34,11 +35,30 @@ class Line:
         return x + w / 2, y + h / 2
 
 
+OUT_OF = re.compile(r"^(\d{1,3})\s*%\s*(\d{1,3})$")
 WHOLE_SCREEN = 1200  # pixels; pictures at least this wide are the whole window, not a crop
 
 
 def default_device() -> str:
     return "onnx" if sys.platform == "darwin" else "gpu:0"
+
+
+def no_spinning():
+    """Let ONNX Runtime's idle threads sleep instead of spin. With the game and other programs running, spinning
+    threads made a fight take 4 s to read instead of 0.8 s on an M5 Ultra. rapidocr has no setting for it, and it
+    loads its models at the first read, so its own function that makes the options is replaced for good."""
+    from rapidocr.inference_engine.onnxruntime.main import OrtInferSession
+
+    make_options = OrtInferSession._init_sess_opts
+    if make_options.__name__ == "quiet_options":
+        return
+
+    def quiet_options(cfg):
+        options = make_options(cfg)
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        return options
+
+    OrtInferSession._init_sess_opts = staticmethod(quiet_options)
 
 
 class Ocr:
@@ -51,6 +71,7 @@ class Ocr:
     def _load_onnx(self):
         from rapidocr import RapidOCR
 
+        no_spinning()
         self._ocr = RapidOCR(params={
             "Global.log_level": "error",
             "Global.use_cls": False,  # all text is upright
@@ -81,7 +102,8 @@ class Ocr:
         """(text, score, corner points) of every line found."""
         if self.device == "onnx":
             r = self._ocr(img)
-            return [] if r.txts is None else zip(r.txts, r.scores, r.boxes)
+            # Now and then the slash of a health number is read as a percent sign ("80%80").
+            return [] if r.txts is None else zip((OUT_OF.sub(r"\1/\2", t) for t in r.txts), r.scores, r.boxes)
         return [found for res in self._ocr.predict(img)
                 for found in zip(res["rec_texts"], res["rec_scores"], res["rec_polys"])]
 

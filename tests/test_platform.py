@@ -110,6 +110,22 @@ check("an unsure digit is left out", [k.cost for k in c.hand], [None])
 asked.clear()
 check("no energy count: not a fight, no second look", (add_numbers(recognize, fight, texts[2:]), asked), (texts[2:], []))
 
+from stsbot.screen import screen_kind  # noqa: E402
+
+menu = [ocr.Line(t, (1200, 800 + 60 * i, 200, 40), 1.0)
+        for i, t in enumerate(("Singleplayer", "Multiplayer", "Timeline", "Settings", "Quit"))]
+check("the main menu of a new profile (no Compendium yet)", screen_kind(menu, 2560, 1440), "main_menu")
+
+from stsbot import run as runmod  # noqa: E402
+
+runmod.Run.save = lambda self: None  # keep the real run file out of this
+r = runmod.Run()
+r.new_run()
+r.deck.cards[0].name += "+"  # upgraded by Neow on floor 1
+notes = [r.see(runmod.TopBar(floor=f, deck_count=len(r.deck.cards))) for f in (10, 1, 2)]
+check("floor 1 read as 10 right after the start does not look like another new run",
+      (notes, r.floor, r.deck.cards[0].name[-1]), ([None] * 3, 2, "+"))
+
 # ---------- finding the game and its picture on a Mac
 mac = window._system
 check("the names the game may go by", [mac.is_game_name(n) for n in ("SlayTheSpire2", "Slay the Spire 2")], [True] * 2)
@@ -121,10 +137,13 @@ check("title bar left out (28 points)", mac.content_rect((100, 50, 1280, 748), D
 check("a taller title bar than the system says", mac.content_rect((100, 50, 1280, 752), DISPLAYS, 28),
       (100, 82, 1280, 720))
 check("full screen: no title bar", mac.content_rect((0, 0, 2560, 1440), DISPLAYS, 28), (0, 0, 2560, 1440))
-check("full screen on a screen that is not 16:9", mac.content_rect((2560, 0, 1512, 982), DISPLAYS, 28),
-      (2560, 0, 1512, 982))
+check("full screen on a screen that is not 16:9: black bars left out", mac.content_rect((2560, 0, 1512, 982), DISPLAYS, 28),
+      (2560, 66, 1512, 850))
+check("full screen below the menu bar's strip, black bars at the sides (as on the user's Mac)",
+      mac.content_rect((0, 30, 1920, 1050), [(0, 0, 1920, 1080)], 32), (27, 30, 1867, 1050))
 check("borderless 16:9: no title bar", mac.content_rect((10, 10, 1920, 1080), DISPLAYS, 28), (10, 10, 1920, 1080))
-check("another shape: the system's title bar", mac.content_rect((0, 40, 1200, 828), DISPLAYS, 28), (0, 68, 1200, 800))
+check("another shape: the system's title bar and the black bars left out",
+      mac.content_rect((0, 40, 1200, 828), DISPLAYS, 28), (0, 130, 1200, 675))
 
 retina = np.zeros((2880, 5120, 3), np.uint8)
 check("a Retina picture is shrunk to the measured size", mac.fit_width(retina).shape, (1440, 2560, 3))
@@ -206,6 +225,49 @@ try:
     check("a click with another window in front is refused", False, True)
 except inputs.NotInFront:
     check("nothing is sent with another window in front", sent, [])
+
+# ---------- health numbers
+from stsbot.ocr import Ocr as RealOcr  # noqa: E402
+
+o = RealOcr("onnx")
+o._ocr = lambda img: SimpleNamespace(txts=("80%80", "50% more"), scores=(1, 1), boxes=([[0, 0], [9, 0], [9, 9], [0, 9]],) * 2)
+check("80%80 is a health number, 50% more is not", [l.text for l in o.read(np.zeros((50, 50, 3), np.uint8))],
+      ["80/80", "50% more"])
+
+# ---------- waits that end on time although macOS stretches sleeps
+from stsbot import pause as pausemod  # noqa: E402
+
+clock = [0.0]
+
+
+class LateClock:  # a sleep ends 0.2 s late, a look at the clock takes 0.1 ms
+    @staticmethod
+    def sleep(s):
+        clock[0] += s + 0.2
+
+    @staticmethod
+    def perf_counter():
+        clock[0] += 0.0001
+        return clock[0]
+
+
+real_time, late, took = pausemod.time, pausemod.LATE, []
+pausemod.time, pausemod.LATE = LateClock, 0.22
+for want in (0.001, 0.015, 0.3, 1.5):
+    t0 = clock[0]
+    pausemod.pause(want)
+    took.append(clock[0] - t0 - want)
+pausemod.time, pausemod.LATE = real_time, late
+check("waits last as long as asked", [0 <= t < 0.002 for t in took], [True] * 4)
+
+# ---------- a full-screen game sliding in from the side
+from stsbot import window as windowmod  # noqa: E402
+
+slide = [windowmod.GameWindow(1, "g", x, 30, 1867, 1050) for x in (1496, 603, 27, 27, 27)]
+real_find, real_pause = windowmod.find_game, windowmod.pause
+windowmod.find_game, windowmod.pause = lambda: slide.pop(0), lambda s: None
+check("the place is taken once the window holds still", windowmod.find_settled().left, 27)
+windowmod.find_game, windowmod.pause = real_find, real_pause
 
 # ---------- finding the bot's own process
 from stsbot.procs import is_bot  # noqa: E402

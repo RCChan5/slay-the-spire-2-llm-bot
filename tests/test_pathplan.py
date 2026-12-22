@@ -84,6 +84,13 @@ check("no such line at full HP", "head for a campfire" in pp.route_prompt(best, 
 check("dropping below 40% also re-plans", pp.should_replan(pp.State(1, 30, 80, 99, False), pp.State(1, 50, 80, 99, False), "enemy"),
       "HP fell below 40%")
 
+# The nearest shop first: rows A(0) B(1) / C shop behind an elite, D shop behind an event / E shop straight away later.
+shop_nodes = [pp.Node(k, 0, 0.0, u) for k, u in (("enemy", [1, 2, 3]), ("elite", [4]), ("unknown", [4]), ("enemy", [5]),
+                                                 ("merchant", [6]), ("rest", [6]), ("merchant", []))]
+r = pp.shop_first(shop_nodes, [0], st)
+check("the nearest shop, past the event instead of the elite", (r.nodes, r.shops[0]), ([0, 2, 4, 6], 2))
+check("no shop ahead", pp.shop_first(nodes, [0, 1], st), None)
+
 import numpy as np
 from stsbot.mapfull import team_mark
 base = np.full((1440, 2560, 3), (110, 140, 160), np.uint8)  # parchment
