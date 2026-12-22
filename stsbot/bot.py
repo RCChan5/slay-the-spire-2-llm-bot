@@ -2351,14 +2351,14 @@ class Bot:
             if self.hand_prompt_step(img, lines, W, H, prompt):
                 self.idle_since = time.time()
             return False
+        if kind not in ("combat", "enemy_turn", "unknown") and self.name_cache and self.play and self.use_llm:
+            threading.Thread(target=self.free_memory, daemon=True).start()  # a fight just ended
         self.prompt_tries = 0
         if kind != "map":
             self.map_tries = 0
         if kind != "treasure_open":
             self.chest_looks = 0
         if kind not in ("combat", "enemy_turn", "unknown"):
-            if self.name_cache and self.play and self.use_llm:  # a fight just ended
-                threading.Thread(target=self.free_memory, daemon=True).start()
             self.name_cache.clear()  # out of the fight: the next fight's enemies are read fresh
             self.intent_cache.clear()  # keyed by turn: the last fight's must not answer for this one
             self.clear_intents.clear()
