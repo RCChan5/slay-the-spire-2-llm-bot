@@ -68,11 +68,13 @@ for name in ("move", "move_px", "click", "drag", "polyline", "wheel", "key", "cu
 
 try:
     sys.platform = "darwin"
-    check("Mac: text is read on the CPU", ocr.Ocr().device, "cpu")
+    check("Mac: text is read by Apple's Vision", ocr.Ocr().device, "apple")
     sys.platform = "win32"
     check("Windows: text is read on the GPU", ocr.Ocr().device, "gpu:0")
 finally:
     sys.platform = real_platform
+check("Vision's box, from the bottom left, as pixels from the top left",
+      ocr.pixel_box(0.25, 0.75, 0.5, 0.125, 2560, 1440), (640, 180, 1280, 180))
 check("a chosen device is kept", ocr.Ocr(device="gpu:1").device, "gpu:1")
 
 # ---------- finding the game and its picture on a Mac
