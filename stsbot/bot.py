@@ -47,6 +47,7 @@ from . import runlog
 from .foresee import Foresight, Seen
 from .runlog import VERSION
 from .treasure import closed_chest, find_relics
+from .turnwatch import TurnWatch
 from .brain import (committed_build, decide_deck_select, decide_event, decide_pile_pick, decide_relic, decide_shop,
                     decide_upgrade)
 from . import shop as sh
@@ -247,6 +248,7 @@ class Bot:
         self.shell_seen: tuple | None = None  # (turn, enemy x) whose Hardened Shell showed a number
         self.event_added: tuple | None = None  # the event option whose card was put into the tracked deck
         self.floor_x = 0.443  # where the floor number was last read (this is with 3 potion slots)
+        self.watch = TurnWatch()
         self.minus: dict[str, bool] = {}  # is this fight's Strength or Dexterity below 0?
         self.chest_looks = 0  # how often the middle of an open chest was pointed at
         self.synced_floor = -1
@@ -404,6 +406,7 @@ class Bot:
                 break
         self.remember_pointer()
         self.text_cache.clear()  # the user may have played cards meanwhile
+        self.watch.turn = self.watch.ended = None  # or turns
         self.intent_cache.clear()
         self.clear_intents.clear()
         self.say("resumed")
@@ -471,8 +474,10 @@ class Bot:
 
     # ---------- card text
     def text_key(self, c: Combat, card: Card) -> tuple:
-        # The text only changes with the player's statuses (Strength, Weak), so it is kept across turns.
-        return card.name, tuple(sorted((k, v) for k, v in c.statuses.items() if k in TEXT_STATUSES))
+        # The text only changes with the player's statuses (Strength, Weak), Tender and a relic that doubles block,
+        # so it is kept across turns.
+        more = (("Tender", self.watch.cards) if self.watch.tender else (), c.double_in == 0)
+        return card.name, tuple(sorted((k, v) for k, v in c.statuses.items() if k in TEXT_STATUSES)), more
 
     def recheck_texts(self, c: Combat) -> None:
         """Once a turn, read one attack again: a status drawn without a number (Shrink: 30% less damage) is not
@@ -1214,6 +1219,8 @@ class Bot:
             if name == "Strength" and less not in c.statuses:
                 n = c.statuses[name] = doubled_digit(n, pairs)
             found = is_minus(n, pairs, 0.75 if less in c.statuses else 1.0)
+            if found is None and c.tender and name == "Dexterity" and self.watch.cards:
+                found = n == self.watch.cards  # Tender took it below 0, and no block card in hand shows it
             if found is not None:
                 self.minus[name] = found
             if self.minus.get(name):
@@ -1309,6 +1316,10 @@ class Bot:
         c = read_combat(lines, W, H)
         if c is None:
             return False
+        wrong = self.watch.see(c)
+        if wrong is not None:
+            self.say(f"  the turn number was read as {wrong}; it is turn {c.turn}")
+        c.double_in, c.double_every = self.watch.doubles_in(self.relics)
         # Names clipped by OCR ("Pommel Stril") are put right from the tracked deck, "+" read as "t" too.
         known = {d.name for d in self.state.deck.cards}
         for card in c.hand:
@@ -1346,6 +1357,10 @@ class Bot:
                 card.cost = costs[card.name]
             if (c.turn, card.name) in self.blocked:
                 card.effects.unplayable = True
+        self.watch.mark(c, [cx.monster(n) if n and cx.available() else None for n in names],
+                        [parse(d.get("text_upgraded" if x.name.endswith("+") else "text") or "",
+                               str(d.get("type", "")).title()).block
+                         if cx.available() and (d := cx.card(x.name)) else 0 for x in c.hand])
         self.fix_signs(c)
         if self.play and c.hand:
             self.move(*REST)
@@ -1479,6 +1494,7 @@ class Bot:
                 if self.card_was_played(c):
                     aim = "" if a.target is None else f" -> enemy {a.target + 1}"
                     self.state.notes.played(c.turn, card.name + aim)
+                    self.watch.played(c, a.card)
                     self.state.save()
                     break
                 self.say(f"  {card.name} did not play (drop {i + 1} of {len(drops)} missed)")
@@ -1493,6 +1509,7 @@ class Bot:
             self.guard()
             inputs.click(self.win, *END_TURN)
             self.state.notes.turn_ended(c.turn)
+            self.watch.end_turn(c)
             self.state.save()
             self.remember_pointer()
             self.move(*REST)
@@ -2873,6 +2890,7 @@ class Bot:
             self.shell_seen = None
             self.minus.clear()
             self.eruption = giant.Eruption()
+            self.watch = TurnWatch()
             self.foresight = Foresight(cx.monster)
             self.intent_places.clear()
             self.doubts_checked.clear()

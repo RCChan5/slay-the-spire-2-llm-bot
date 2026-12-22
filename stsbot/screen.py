@@ -81,6 +81,9 @@ class Combat:
     player_x: float = 0.25
     statuses: dict[str, int] = field(default_factory=dict)
     status_slots: list[tuple[float, float, int]] = field(default_factory=list)
+    tender: bool = False  # each card played lowers Strength and Dexterity by 1 until the end of the turn
+    double_in: int | None = None  # turns until the next block card is doubled (0: now, None: never; turnwatch.py)
+    double_every: int = 0  # turns that doubling then sleeps (0: it does not come back)
 
     def summary(self) -> str:
         hand = ", ".join(f"{c.name}({c.cost})" for c in self.hand)

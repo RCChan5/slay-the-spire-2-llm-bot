@@ -62,20 +62,21 @@ from stsbot import bot as botmod
 from types import SimpleNamespace as NS
 
 b4 = Bot.__new__(Bot)
+b4.watch = botmod.TurnWatch()
 b4.play, b4.text_turn, b4.say, damage, hovers = True, 1, lambda m: None, 6, []
-b4.text_cache = {("Strike", ()): ("Attack", "Deal 6 damage."), ("Bash", ()): ("Attack", "Deal 8 damage. Apply 2 Vulnerable.")}
+b4.text_cache = {("Strike", (), ((), False)): ("Attack", "Deal 6 damage."), ("Bash", (), ((), False)): ("Attack", "Deal 8 damage. Apply 2 Vulnerable.")}
 def hover(c, card):
     hovers.append(card.name)
     b4.text_cache[b4.text_key(c, card)] = ("Attack", f"Deal {damage} damage.")
     return b4.text_cache[b4.text_key(c, card)]
 b4.card_text = hover
 hand = [NS(name="Defend"), NS(name="Strike"), NS(name="Bash")]
-b4.recheck_texts(NS(turn=2, hand=hand, statuses={}))
+b4.recheck_texts(NS(turn=2, hand=hand, statuses={}, double_in=None))
 check("same damage next turn: the kept texts stay", (hovers, len(b4.text_cache)), (["Strike"], 2))
 damage = 4
-b4.recheck_texts(NS(turn=2, hand=hand, statuses={}))
+b4.recheck_texts(NS(turn=2, hand=hand, statuses={}, double_in=None))
 check("checked once a turn", len(hovers), 1)
-b4.recheck_texts(NS(turn=3, hand=hand, statuses={}))
+b4.recheck_texts(NS(turn=3, hand=hand, statuses={}, double_in=None))
 check("Shrink: less damage, so every card is read again", list(b4.text_cache.values()), [("Attack", "Deal 4 damage.")])
 
 botmod.find_game = lambda: botmod.GameWindow(1, "g", 0, 0, 1920, 1080)

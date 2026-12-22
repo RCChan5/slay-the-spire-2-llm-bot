@@ -106,6 +106,10 @@ class Fight:
         self.doubled = False  # Unmovable has done its work this turn
         self.keeps_block = False
         self.attacks = 0  # Attacks played this turn (Stomp gets cheaper with each)
+        self.tender = False  # each card lowers Strength and Dexterity by 1 until the end of the turn
+        self.tendered = 0  # by how much they are lower now
+        self.double_in: int | None = None  # as in screen.Combat
+        self.double_every = 0
         self.turn = 0
 
     def fork(self, rng: random.Random) -> "Fight":
@@ -134,6 +138,11 @@ class Fight:
         self.strength += self.powers.get("strength", 0)
         self.doubled = False
         self.attacks = 0
+        self.strength += self.tendered
+        self.dexterity += self.tendered
+        self.tendered = 0
+        if self.double_in:
+            self.double_in -= 1
         if not self.keeps_block:
             self.block = 0
         if self.powers.get("mantle"):
@@ -144,6 +153,8 @@ class Fight:
     def gain_block(self, n: int, card: bool = False) -> None:
         if card and n and self.powers.get("double") and not self.doubled:
             n, self.doubled = 2 * n, True
+        if card and n and self.double_in == 0:
+            n, self.double_in = 2 * n, self.double_every or None
         self.block += n
         foes = [f for f in self.foes if f.hp > 0]
         if n and foes and self.powers.get("jugger"):
@@ -196,7 +207,8 @@ class Fight:
                 continue
             foes.append(Enemy(max(0, f.hp), f.max_hp, 0.0, 0.0, damage, hits, block=f.block,
                               statuses={k: n for k, n in (("Vulnerable", f.vuln), ("Intangible", f.ghost)) if n}))
-        return Combat(self.hp, self.max_hp, self.block, self.energy, self.max_energy, self.turn, hand, foes)
+        return Combat(self.hp, self.max_hp, self.block, self.energy, self.max_energy, self.turn, hand, foes,
+                      tender=self.tender, double_in=self.double_in, double_every=self.double_every)
 
     def play(self, i: int, target: int | None) -> bool:
         """One card. True if it drew cards."""
@@ -229,6 +241,8 @@ class Fight:
             self.discard.append(name)
         elif r.exhausts and self.powers.get("ash"):
             self.gain_block(self.powers["ash"])
+        if self.tender:
+            self.strength, self.dexterity, self.tendered = self.strength - 1, self.dexterity - 1, self.tendered + 1
         self.pull(e.draw)
         return bool(e.draw)
 
@@ -272,6 +286,8 @@ class Fight:
                 f.steam += n
             elif on == "self" and power == "Intangible":
                 f.ghost = max(1, n - 1)  # the turn it is gained in counts, and it covers the player's next one
+            elif on == "player" and power == "Tender":
+                self.tender = True
             elif on == "self" and power in ("Strength", "Ritual"):
                 f.strength += n
             elif on == "player" and power in ("Weak", "Vulnerable", "Frail", "Strength", "Dexterity"):
@@ -348,6 +364,8 @@ def from_screen(c: Combat, deck, states: list[set], names: list[str], rng: rando
     f = Fight(rules, foes, rng, c.hp, c.max_hp, rest, c.max_energy)
     f.energy, f.block, f.turn = c.energy, c.block, c.turn
     f.strength, f.dexterity = s.get("Strength", 0), s.get("Dexterity", 0)
+    f.tender, f.tendered = c.tender, s.get("Tender", 0)
+    f.double_in, f.double_every = c.double_in, c.double_every
     f.vuln, f.weak, f.frail = s.get("Vulnerable", 0), s.get("Weak", 0), s.get("Frail", 0)
     f.powers = {k: s[shown] or 1 for k, (_, shown) in POWERS.items() if shown in s}
     f.keeps_block = "Barricade" in s

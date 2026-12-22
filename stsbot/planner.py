@@ -125,11 +125,11 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
             why += f", pay {own} HP"
         s += CLEAR_BAD_VALUE * min(bad_in_hand, sum(e.clears_hand for e in played))
         if s > best.score + 1e-9:
-            best = Plan(list(actions), s, why, block)
+            best = Plan(list(actions), s, why, block_after=block)
         if options is not None and actions:
             first = (hand[actions[0].card].name, actions[0].target)
             if first not in by_first or s > by_first[first].score:
-                by_first[first] = Plan(list(actions), s, why, block)
+                by_first[first] = Plan(list(actions), s, why, block_after=block)
         if all(f.hp <= 0 for f in foes):
             return
         tried: set = set()
@@ -148,6 +148,11 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
             if e.cheaper:  # the cost read already counts the Attacks played before this plan
                 cost = max(0, cost - e.cheaper * sum(1 for j in used if hand[j].effects and hand[j].effects.kind == "Attack"))
             hits = e.hits
+            gone = [hand[j].effects for j in used if hand[j].effects and hand[j].effects.kind != "Potion"]
+            less = len(gone) if c.tender and e.kind != "Potion" else 0  # Tender: 1 less for each card before it
+            gain = max(0, e.block - less) if e.block else 0
+            if c.double_in == 0 and e.kind != "Potion" and not any(g.block for g in gone):
+                gain *= 2  # only the first block card is doubled
             if card.x_cost:  # X: all the energy left, once per energy
                 if energy < 1:
                     continue
@@ -166,7 +171,7 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
                 if e.damage:
                     for j in hit_targets:
                         potion = e.kind == "Potion"  # Strength and Vulnerable do not change a potion's damage
-                        per = e.damage + (0 if potion else strength)
+                        per = e.damage if potion else max(0, e.damage + strength - less)
                         if nf[j].vuln and not potion:
                             per = int(per * 1.5)
                         for _ in range(hits):
@@ -186,14 +191,14 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
                 for j in hit_targets:
                     nf[j].vuln += e.vulnerable
                     nf[j].weak += e.weak
-                go(used | {i}, energy - cost + e.energy, nf, block + e.block, strength + e.strength,
+                go(used | {i}, energy - cost + e.energy, nf, block + gain, strength + e.strength,
                    powers + (1 if e.kind == "Power" else 0), draws + e.draw, actions + [Action(i, t)])
 
     go(frozenset(), c.energy, start, c.block, 0, 0, 0, [])
     if options is not None:
         options.extend(sorted(by_first.values(), key=lambda p: -p.score))
         options.append(Plan([], _score(start, start, c.block, 0, 0, 0, self_damage, hp_loss, power_value, hp_weight)[0],
-                            "end turn now", c.block))
+                            "end turn now", block_after=c.block))
     return best
 
 
