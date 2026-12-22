@@ -48,7 +48,7 @@ from .route import deck_power
 from .brain import FightChoice, decide_fight, decide_pick, next_queued
 from .builds import deck_builds
 from .handpick import discard_pick, read_prompt, upgrade_pick
-from .deckview import DECK_ICON, clean_name, merge_pages, page_names
+from .deckview import DECK_ICON, clean_name, merge_pages, page_names, preview_names, same_card
 from .campfire import CONFIRM, best_removal, best_upgrade, campfire_options, read_grid, should_rest
 from .events import best_option, read_options
 from .ocr import Line
@@ -161,6 +161,8 @@ class Bot:
         self.shop_floor = -1  # the floor whose shop is finished: leave it
         self.shop_tries = (-1, 0)  # (floor, how often its wares were opened or gone through)
         self.finished = False  # stopped where the user asked: no unstick attempt
+        self.grid_pick: str | None = None  # the card clicked on a "Choose a card to Enchant." grid
+        self.grid_tries = (-1, "", 0)  # (floor, prompt, how often), to give up on a grid that stays
         self.relic_slots = -1  # how many relic icons were there when last read
         self.map_tries = 0
         self.synced_floor = -1
@@ -527,22 +529,29 @@ class Bot:
         """'Choose a card to Enchant.' and the like: a grid of the deck. Once a card is chosen the game shows it
         before and after (two big copies with arrows) and waits for the check mark. Nothing is added to the
         tracked deck (this screen once looked like a card reward and added Bash on every click)."""
-        big = [l for l in lines if 0.28 < l.center[1] / H < 0.38 and re.search(r"[A-Za-z]{3}", l.text)]
-        left = [l for l in big if 0.28 < l.center[0] / W < 0.42]
-        right = [l for l in big if 0.58 < l.center[0] / W < 0.72]
-        if left and right and any(clean_name(a.text).rstrip("+") == clean_name(b.text).rstrip("+") for a in left for b in right):
-            self.say(f"deck select: {prompt} -> confirming {left[0].text}")
+        shown = preview_names(lines, W, H)
+        if shown:
+            right = self.grid_pick is None or same_card(shown[0], self.grid_pick)
+            self.say(f"deck select: {prompt} -> " + (f"confirming {shown[0]}" if right else
+                                                      f"the game shows {shown[0]}, not {self.grid_pick}; going back"))
             if self.play:
+                self.count_grid_try(prompt)
                 self.guard()
-                inputs.click(self.win, *CONFIRM)
+                inputs.click(self.win, *(CONFIRM if right else shopread.BACK))
+                if right:
+                    self.grid_pick = None
                 self.remember_pointer()
-                self.move(*REST)
+                self.move(*shopread.PARK)
                 pause(1.2)
             return True
-        grid = read_grid(lines, W, H)
+        if self.play:  # a card under the mouse shows a tooltip that covers its neighbours' names
+            self.move(*shopread.PARK)
+            pause(0.4)
+            lines, W, H = self.read(self.frame())
+        grid = [g for g in read_grid(lines, W, H) if clean_name(g.name) != "Unknown card"]
         if not grid:
             return False
-        names = [clean_name(g.name) if clean_name(g.name) != "Unknown card" else g.name for g in grid]
+        names = [clean_name(g.name) for g in grid]
         effect = " ".join(l.text for l in lines if l.center[0] / W > 0.74 and 0.85 < l.center[1] / H < 0.99)
         pick, reason, source = 0, "first card", "rules"
         if self.use_llm:
@@ -552,12 +561,68 @@ class Bot:
         self.log(kind="deck_select", prompt=prompt, effect=effect, pick=names[pick], source=source, reason=reason)
         if not self.play:
             return False
+        self.count_grid_try(prompt)
+        self.grid_pick = names[pick]
         self.guard()
         inputs.click(self.win, grid[pick].x, grid[pick].y)
         self.remember_pointer()
-        self.move(*REST)
+        self.move(*shopread.PARK)
         pause(1.0)
         return True
+
+    def count_grid_try(self, what: str) -> None:
+        """Give up on a card grid that does not go away."""
+        floor = self.state.floor
+        self.grid_tries = (floor, what, self.grid_tries[2] + 1 if self.grid_tries[:2] == (floor, what) else 1)
+        if self.grid_tries[2] > 8:
+            self.grid_tries, self.grid_pick = (-1, "", 0), None
+            raise Stuck(f"the '{what}' screen did not go away")
+
+    def choose_on_grid(self, name: str, what: str) -> bool:
+        """Click a card on the grid and see that the game shows that card as the chosen one. The list may not
+        stand where it was read (a Taunt's old place held a Defend, which got the upgrade), so the card is looked
+        for again, scrolling up from the last page (and down again from the top). False: nothing is confirmed."""
+        self.count_grid_try(what)
+        wrong, way, last = 0, 2, None
+        for _ in range(16):
+            self.move(*shopread.PARK)
+            pause(0.4)
+            lines, W, H = self.read(self.frame())
+            cards = read_grid(lines, W, H)
+            card = next((c for c in cards if c.y < 0.85 and same_card(c.name, name)), None)
+            if card is None:
+                seen = [(clean_name(c.name), round(c.y, 1)) for c in cards]
+                if seen == last:  # it did not move: an end of the list
+                    way = -way
+                last = seen
+                self.guard()
+                inputs.move(self.win, 0.5, 0.6)
+                inputs.wheel(self.win, way)
+                self.remember_pointer()
+                pause(0.6)
+                continue
+            self.guard()
+            inputs.click(self.win, card.x, card.y)
+            self.remember_pointer()
+            self.move(*shopread.PARK)
+            pause(1.0)
+            img = self.settled_frame()
+            lines, W, H = self.read(img)
+            shown = preview_names(lines, W, H)
+            if shown and same_card(shown[0], name):
+                return True
+            self.save_shot(img, "grid_wrong")
+            self.say(f"  {what}: the game shows {shown[0] if shown else 'no card'} as chosen, not {name}")
+            if shown:
+                self.guard()
+                inputs.click(self.win, *shopread.BACK)
+                self.remember_pointer()
+                pause(1.0)
+            wrong += 1
+            if wrong >= 2:
+                break
+        self.say(f"  {what}: {name} could not be chosen; nothing confirmed")
+        return False
 
     def pile_pick_step(self, img, lines, W, H, prompt: str) -> bool:
         """A card's effect asks for one card from a pile, shown in a row ("Choose a card to put on top of your
@@ -1508,6 +1573,7 @@ class Bot:
                 inputs.move(self.win, 0.5, 0.6)
                 inputs.wheel(self.win, -3)
                 self.remember_pointer()
+                self.move(*shopread.PARK)  # no tooltip over the names
                 pause(0.6)
             img = self.frame()
             lines, W, H = self.read(img)
@@ -1573,6 +1639,7 @@ class Bot:
                 inputs.move(self.win, 0.5, 0.6)
                 inputs.wheel(self.win, -5)
                 self.remember_pointer()
+                self.move(*shopread.PARK)  # no tooltip over the names
                 pause(0.7)
                 img = self.frame()
                 lines, W, H = self.read(img)
@@ -1594,28 +1661,21 @@ class Bot:
                 self.state.add(name, c.kind, c.text, None)  # a card the bot had not tracked (event, Neow, you)
                 self.say(f"  deck: added {name}, seen on the grid but not tracked")
         best = None
-        for p_i, (cards, _) in enumerate(pages):
+        for cards, _ in pages:
+            cards = [c for c in cards if c.name != "Unknown card"]
             i, scores = best_upgrade(cards, self.state.deck, self.state.floor)
             if i is not None and (best is None or scores[i][0] > best[0]):
-                best = (scores[i][0], scores[i][1], p_i, cards[i])
+                best = (scores[i][0], scores[i][1], cards[i])
         if best is None:
             self.say("  upgrade: nothing to upgrade")
             return False
-        score, why, p_i, card = best
+        score, why, card = best
         self.say(f"  upgrade: {card.name} ({score:.1f}: {why})")
         self.log(kind="upgrade", card=card.name, score=round(score, 2), why=why, play=self.play)
         if not self.play:
             return False
-        if p_i != len(pages) - 1:  # scroll back to the page it was on
-            self.guard()
-            inputs.move(self.win, 0.5, 0.6)
-            inputs.wheel(self.win, 5 * (len(pages) - 1 - p_i))
-            self.remember_pointer()
-            pause(0.7)
-        self.guard()
-        inputs.click(self.win, card.x, card.y)
-        self.remember_pointer()
-        pause(1.0)
+        if not self.choose_on_grid(card.name, "upgrade"):
+            return False
         self.guard()
         inputs.click(self.win, *CONFIRM)
         self.remember_pointer()
@@ -1791,38 +1851,21 @@ class Bot:
             for cards in pages:
                 cards[:] = [c for c in cards if clean_name(c.name) == want]
         best = None
-        for p_i, cards in enumerate(pages):
+        for cards in pages:
+            cards = [c for c in cards if clean_name(c.name) != "Unknown card"]
             i, scores = best_removal(cards, self.state.deck, self.state.floor)
             if i is not None and (best is None or scores[i][0] > best[0]):
-                best = (scores[i][0], scores[i][1], p_i, cards[i])
+                best = (scores[i][0], scores[i][1], cards[i])
         if best is None:
             self.say("  remove: no card found on the grid")
             return False
-        score, why, p_i, card = best
+        score, why, card = best
         self.say(f"  remove: {card.name} ({why})")
         self.log(kind="remove", card=card.name, why=why, play=self.play)
         if not self.play:
             return False
-        if p_i != len(pages) - 1:  # scroll back up to the page it was on
-            self.guard()
-            inputs.move(self.win, 0.5, 0.6)
-            inputs.wheel(self.win, 3 * (len(pages) - 1 - p_i))
-            self.remember_pointer()
-            pause(0.7)
-        self.guard()
-        inputs.click(self.win, card.x, card.y)
-        self.remember_pointer()
-        pause(1.0)
-        # Keep a picture of the selection before confirming (to build a check of which card the game selected).
-        (ROOT / "shots").mkdir(exist_ok=True)
-        shot = self.frame()
-        cv2.imwrite(str(ROOT / "shots" / time.strftime("remove_confirm_%H%M%S.png")), shot)
-        if want:
-            lines, W, H = self.read(shot)
-            if not any(0.4 < l.center[0] / W < 0.6 and 0.3 < l.center[1] / H < 0.37 and clean_name(l.text) == want
-                       for l in lines):
-                self.say(f"  remove: the game does not show {want} as the chosen card; not confirming")
-                return False
+        if not self.choose_on_grid(card.name, "remove"):
+            return False
         self.guard()
         inputs.click(self.win, *CONFIRM)
         self.remember_pointer()
