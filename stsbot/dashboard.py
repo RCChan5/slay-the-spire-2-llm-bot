@@ -9,6 +9,8 @@ button to draw any picture (or a random one) on the map. Drawing needs the mouse
 stopped for it and started again afterwards; if the map is not on screen it is opened and closed again.
 
     python -m stsbot.dashboard        (or double-click "StsBot Dashboard.cmd")
+
+On the Mac, tools/home_dashboard.py puts the same page on the Wi-Fi for home.local.
 """
 
 from __future__ import annotations
@@ -276,6 +278,12 @@ def api_settings(s: SettingsIn):
     return {"ok": True, "note": "used the next time the bot starts"}
 
 
+@app.get("/api/access")
+def api_access():
+    """May this page control the bot? tools/home_dashboard.py answers this itself for devices on the Wi-Fi."""
+    return {"control": True, "home": False}
+
+
 @app.get("/api/images")
 def api_images():
     from .mapdraw import pictures
@@ -306,6 +314,9 @@ def page():
 
 
 def main():
+    if sys.argv[1:2] == ["--uds"]:  # a private socket, for tools/home_dashboard.py
+        uvicorn.run(app, uds=sys.argv[2], log_level="warning", timeout_graceful_shutdown=3)
+        return
     uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="warning")  # this PC only
 
 

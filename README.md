@@ -192,6 +192,9 @@ The bot writes `what_i_learned.md` and `learned_rules.md` there itself after eac
     the plan or pick and its reason, with "What it was told" (the full prompt) folded away; the last 15
     calls stay listed. The bot writes these to two small files in data/ at most every 0.3 s, so watching
     costs the game nothing (measured: a fight decision still takes about 1.1 s).
+    **On the Wi-Fi (Mac)**: `tools/home_dashboard.py` serves the same page on port 8766 for the home.local page,
+    which starts it on a tap and stops it after 10 idle minutes. Other devices can only look, unless it runs with
+    `--wifi-control`. The bot has a session of its own, so stopping the dashboard never stops a bot that is playing.
 
 20. **LLM decisions** (`stsbot/brain.py`, `stsbot/llm.py`, `stsbot/context.py`): a local model in Ollama
     (Qwen4 35B with light thinking, the only one used; 2 to 3 s a decision on an M5 Ultra Mac, measured
