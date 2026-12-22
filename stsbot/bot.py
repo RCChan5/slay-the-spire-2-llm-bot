@@ -41,7 +41,7 @@ from .review import review_last_run
 from .mapfull import team_mark
 from .ding import ding
 from .devshots import ShopCapture
-from . import unstick
+from . import giant, unstick
 from .treasure import closed_chest, find_relics
 from .brain import committed_build, decide_deck_select, decide_event, decide_pile_pick, decide_relic, decide_shop
 from . import shop as sh
@@ -154,6 +154,7 @@ class Bot:
         self.use_ding = use_ding  # ding when stuck (user's request, 2026-11-13)
         self.same_sig: tuple | None = None  # what the screen showed, to notice when nothing changes
         self.same_since = time.time()
+        self.busy_seen = llm.busy  # the LLM's thinking time that same_since already allows for
         self.dinged = False
         self.unstick_tries = 0  # LLM unstick attempts in this stuck spell
         self.unstick_tried: list[str] = []
@@ -196,6 +197,7 @@ class Bot:
         self.relic_slots = -1  # how many relic icons were there when last read
         self.map_tries = 0
         self.room_unfinished = (-1, 0)  # (floor, how often its map opened before the room was finished)
+        self.eruption = giant.Eruption()  # the Waterfall Giant's explosion after 0 HP
         self.shell_seen: tuple | None = None  # (turn, enemy x) whose Hardened Shell showed a number
         self.event_added: tuple | None = None  # the event option whose card was put into the tracked deck
         self.floor_x = 0.443  # where the floor number was last read (this is with 3 potion slots)
@@ -315,6 +317,7 @@ class Bot:
         clock is left out). Any change ends the episode."""
         sig = (kind, tuple(sorted(l.text for l in lines if l.center[1] / H > 0.07)))
         now = time.time()
+        thought, self.busy_seen = llm.busy - getattr(self, "busy_seen", llm.busy), llm.busy
         if getattr(self, "shop_capture", None) is not None and self.shop_capture.running:
             self.same_sig, self.same_since = sig, now  # waiting in the shop on purpose: not stuck
             return
@@ -324,6 +327,7 @@ class Bot:
         if sig != self.same_sig:
             self.same_sig, self.same_since, self.dinged = sig, now, False
             return
+        self.same_since += thought  # nothing changes while the LLM thinks: that is not stuck
         limit = STUCK_SECS
         if kind == "unknown":  # in a fight it may just be a long animation: more patience there
             limit = UNKNOWN_SECS * (3 if getattr(self, "name_cache", None) else 1)
@@ -333,6 +337,7 @@ class Bot:
             if not self.try_unstick(why) and self.unstick_tries >= UNSTICK_TRIES:
                 self.same_since = now + STUCK_SECS - limit  # another full wait before the next round of tries
                 self.unstick_tries, self.unstick_tried = 0, []
+            self.busy_seen = llm.busy  # its answers are part of getting unstuck, not of a decision
 
     def wait_until_free(self, why: str):
         """Paused because the user took the mouse: carry on once the game is in front and the mouse has
@@ -520,7 +525,11 @@ class Bot:
         hovered = self.intent_details(img, c)
         for x, who in owners:
             powers = self.monster_powers(who) if who is not c else []
+            steam = who is not c and self.name_cache.get((round(x, 2), who.max_hp)) == giant.NAME
             for fx, fy, n in who.status_slots:
+                if steam and n >= giant.MIN_STEAM and giant.POWER not in who.statuses:
+                    who.statuses[giant.POWER] = n  # the only number of this boss that gets so high
+                    continue
                 name = self.statuses.identify(img, fx, fy)
                 if name is None and self.play and not self.statuses.is_unknown(img, fx, fy):
                     ix, iy = icon_center(fx, fy)
@@ -1112,6 +1121,23 @@ class Bot:
             self.move(*REST)
         return names
 
+    def watch_giant(self, c: Combat, names: list[str]) -> list[str]:
+        """Remember the Waterfall Giant's Steam Eruption; once it is at 0 HP, put it back into the fight as the
+        explosion to block (see giant.py). Returns the enemies' names."""
+        for e, name in zip(c.enemies, names):
+            if name == giant.NAME and 0 < e.hp and e.max_hp < giant.STAND_IN_HP:
+                self.eruption.see(e, c.turn, self.state.ascension or 0)
+        e = self.eruption.stand_in(c)
+        if e is None:
+            return names
+        if not self.eruption.warned:
+            self.eruption.warned = True
+            self.fight_queue = None  # planned against a living enemy
+            self.say(f"  {giant.NAME} is at 0 HP: it explodes for {self.eruption.steam} after turn {self.eruption.alive_turn + 1}")
+        c.enemies = [e]
+        self.name_cache[(round(e.x, 2), e.max_hp)] = giant.NAME
+        return [giant.NAME]
+
     # ---------- combat
     def combat_step(self, img, lines, W, H) -> bool:
         """One decision in combat. Returns True if the bot acted (so the screen will change)."""
@@ -1137,6 +1163,7 @@ class Bot:
             names = self.enemy_names(c)  # once per fight (cached); also names status icons from the monster data
         self.enrich(img, c)
         self.reread_intents(c)
+        names = self.watch_giant(c, names)
         saved = {d.name: (d.kind, d.text) for d in self.state.deck.cards}
         costs = {d.name: d.cost for d in self.state.deck.cards if d.cost is not None}
         self.recheck_texts(c)
@@ -1224,7 +1251,7 @@ class Bot:
                     self.potion_nudges.add(c.turn)
                 ch = decide_fight(c, options, names, self.relics, plan, new_cards, self.fight_build_plan(),
                                   potions, spend, belt_slots(img, self.state.ascension), len(belt), nudge,
-                                  self.state.notes.fight_lines(),
+                                  self.state.notes.fight_lines(), room=self.fight_kind(c),
                                   build=committed_build(self.state.build, self.state.build_floor))
             if potions and ch.potion is None and rule.potion is not None and (
                     ch.source == "simulator"
@@ -1253,7 +1280,7 @@ class Bot:
             self.say(f"  {ch.source}: {what} ({ch.reason}){secs}")
             self.log(kind="llm_fight", choice=what, reason=ch.reason, source=ch.source, enemies=list(self.name_cache.values()),
                      seconds=round(llm.last["seconds"], 2), error=llm.last["error"],
-                     prompt_tokens=llm.last["tokens"])
+                     thinking=llm.last["think"], gave_up=llm.last["gave_up"], prompt_tokens=llm.last["tokens"])
         self.times["think"] = time.time() - t0
         t0 = time.time()
         if first is not None:
@@ -2477,6 +2504,7 @@ class Bot:
         set_state("playing" if self.play else "advising")
         doing.clear_note()  # "installing a fix" is over
         if self.use_llm:
+            llm.tell = self.say
             # Load the model now, in the background, at the size the bot uses: the 35B takes 15 to 30 s to load
             # and would otherwise hold up the first decision.
             import threading
@@ -2590,6 +2618,7 @@ class Bot:
             self.intent_cache.clear()  # keyed by turn: the last fight's must not answer for this one
             self.clear_intents.clear()
             self.shell_seen = None
+            self.eruption = giant.Eruption()
             self.statuses.unknown.clear()
             self.slot_cache.clear()
             self.text_cache.clear()

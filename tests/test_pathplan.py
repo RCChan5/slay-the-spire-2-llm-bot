@@ -53,7 +53,7 @@ check("act 2 guide section is used for act 2", "Act 2 rules" in pp.guide_text(2)
 
 answers = []
 real = llm.ask
-llm.ask = lambda system, user, model=None, kind="", options=None: answers.pop(0) if answers else None
+llm.ask = lambda system, user, model=None, kind="", options=None, careful=False: answers.pop(0) if answers else None
 answers[:] = [{"route": 2, "reason": "safer"}]
 p = pp.pick_route(best, st, "starter")
 check("the LLM's pick is used", (p.source, p.route is best[1]), ("llm", True))

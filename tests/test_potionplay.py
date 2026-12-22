@@ -55,7 +55,7 @@ POWER = ("Power Potion", "Choose 1 of 3 random Power cards to add into your Hand
 answers, prompts = [], []
 
 
-def fake_ask(system, user, model=None, kind=""):
+def fake_ask(system, user, model=None, kind="", careful=False):
     llm.last.update(seconds=0.0, error="", raw="")
     prompts.append((system, user))
     return answers.pop(0) if answers else None

@@ -20,7 +20,7 @@ from typing import NamedTuple
 
 from . import context as cx
 from .review import learned_rules
-from . import llm
+from . import giant, llm
 from .cards import parse
 from .planner import Action, Plan, describe, plan_with
 from .screen import Combat
@@ -123,9 +123,9 @@ def lock_build(build: str, committed_at, new_build: str, deck) -> str:
 COMMIT_BY_FLOOR = 6
 
 
-# The rules (system text), the question, the thinking and the answer share the model's 8192 tokens. A question longer
-# than this many characters goes without notes: losing the start of the question would be worse. (The longest seen
-# on the Mac had 10900.)
+# The rules (system text), the question, the thinking and the answer share the model's window (llm.OPTIONS num_ctx).
+# A question longer than this many characters goes without notes: losing the start of the question would be worse.
+# (The longest seen on the Mac had 10900.)
 NOTES_ROOM = 14500
 
 
@@ -137,6 +137,7 @@ def with_notes(lines: list[str], at: int, notes) -> list[str]:
 
 
 # ---------- fights
+CAREFUL_FIGHTS = ("elite", "boss")  # the fights worth longer thinking (user's choice); normal ones stay quick
 FIGHT_SYSTEM = """You are playing Slay the Spire 2 as the Ironclad. Decide the order to play the cards in hand this turn.
 
 Rules, in priority order:
@@ -245,6 +246,9 @@ def _enemy_lines(c: Combat, names: list[str]) -> list[str]:
         if shell is not None:
             out.append(f"   HARDENED SHELL: it can lose only {shell} more HP this turn. Spend the energy beyond that on "
                        "block, Powers or other enemies.")
+        eruption = giant.prompt_line(e, name)
+        if eruption:
+            out.append(eruption)
         known = cx.monster_line(name) if name != "enemy" else ""
         if known:
             out.append(f"   known: {known}")
@@ -358,18 +362,22 @@ def _wasted_block(c: Combat, e) -> bool:
 
 def decide_fight(c: Combat, options: list[Plan], names: list[str], relics: list[str], fallback: Plan,
                  new_cards: list[str] = (), build_plan: str = "", potions=(), reason: str = "", slots: int = 3,
-                 held: int = 0, nudge: bool = False, notes=(), build: str | None = None) -> FightChoice:
+                 held: int = 0, nudge: bool = False, notes=(), build: str | None = None,
+                 room: str = "normal") -> FightChoice:
     """potions: the ones that may be used now, with the reason (potions.spend_reason); nudge: ask once more if
-    the plan uses none of them."""
+    the plan uses none of them; room: "normal", "elite" or "boss"."""
     info = potion_lines(c, potions, reason, slots, held or len(potions)) if potions else []
     system = FIGHT_SYSTEM + (POTION_RULES if potions else "")
     user = fight_prompt(c, options, names, relics, new_cards, build_plan, info, notes, build)
     kept: FightChoice | None = None  # a legal answer without a potion, while asking about potions once more
     attempts = 2
     attempt = 0
+    kind = ("" if room == "normal" else room + " ") + f"fight, turn {c.turn}" + (", new cards" if new_cards else "")
+    careful = room in CAREFUL_FIGHTS
     while attempt < attempts:
-        ch, objection = _fight_answer(c, llm.ask(system, user, kind=f"fight, turn {c.turn}"
-                                                 + (", new cards" if new_cards else "")), fallback, attempt, potions)
+        ans = llm.ask(system, user, kind=kind, careful=careful)
+        careful = careful and not llm.last["gave_up"]  # it ran out of time once: no second long wait this turn
+        ch, objection = _fight_answer(c, ans, fallback, attempt, potions)
         attempt += 1
         if ch is None and not objection:
             break  # no usable JSON
@@ -499,7 +507,7 @@ def decide_pick(offers, deck, floor: int, build: str, committed_at: int | None, 
                 notes: list[str] = ()) -> PickChoice:
     ans = llm.ask(PICK_SYSTEM, pick_prompt(offers, deck, floor, build, committed_at, can_skip, hp, max_hp, relics,
                                              notes),
-                  kind=f"card pick, floor {floor}")
+                  kind=f"card pick, floor {floor}", careful=True)
     if isinstance(ans, dict):
         new_build = str(ans.get("build", build))
         new_build = canonical_build(new_build, build)
