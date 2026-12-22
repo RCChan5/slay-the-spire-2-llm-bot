@@ -91,6 +91,20 @@ r = pp.shop_first(shop_nodes, [0], st)
 check("the nearest shop, past the event instead of the elite", (r.nodes, r.shops[0]), ([0, 2, 4, 6], 2))
 check("no shop ahead", pp.shop_first(nodes, [0, 1], st), None)
 
+# Much gold (run 8 of 2026-12-22): the left lane has two elites and a rest, the right one a shop instead of them.
+lanes = [pp.Node(k, 0, 0.0, u) for k, u in (("enemy", [1, 2]), ("rest", [3]), ("merchant", [4]), ("elite", [5]), ("unknown", [5]), ("rest", []))]
+
+
+def way(gold, hp=70):
+    s = pp.State(2, hp, 80, gold, False, elites_done=1)
+    return pp.top_routes(lanes, [0], s)[0].kinds[1], "gold is a lot" in pp.route_prompt(pp.top_routes(lanes, [0], s), s, "x")
+
+
+check("little gold: the elite; much gold: the shop", [way(100), way(830)], [("rest", False), ("merchant", True)])
+check("without a shop on the map nothing is said", "gold is a lot" in pp.route_prompt(best, pp.State(1, 70, 80, 830, False), "x"), False)
+check("a treasure of 600 gold: re-plan", [pp.should_replan(pp.State(2, 70, 80, g, False), pp.State(2, 70, 80, 300, False), "treasure")
+      for g in (830, 340)], ["much more gold", None])
+
 import numpy as np
 from stsbot.mapfull import team_mark
 base = np.full((1440, 2560, 3), (110, 140, 160), np.uint8)  # parchment

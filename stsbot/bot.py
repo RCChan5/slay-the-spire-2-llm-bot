@@ -67,7 +67,7 @@ from .events import CURSE_GIVEN, best_option, read_options
 from .ocr import Line
 from .route import RunInfo, choose_room
 from .run import Run, read_top_bar
-from .screen import (DIGITS, FRAC, Card, Combat, assign_intents, join_text, parse_intent_tooltip,
+from .screen import (DIGITS, FRAC, Card, Combat, Enemy, assign_intents, join_text, parse_intent_tooltip,
                      read_card_choice, read_combat, screen_kind, settle_slots)
 from .status import StatusBook, icon_center, name_from_tooltip, red_icon
 from .window import GameWindow, bring_to_front, find_game, find_settled, grab, is_foreground
@@ -282,6 +282,7 @@ class Bot:
         self.potion_nudges: set[int] = set()  # the turns the LLM was asked twice about potions this fight
         self.fighting = False  # a fight is on, also while one of its choice screens covers it
         self.last_fight: Combat | None = None  # the fight as last read
+        self.blind = 0  # looks in a row at a fight without a living enemy
         self.choice_until = 0.0  # a potion was just used that shows cards to choose from
         self.choice_tries = 0
         self.swaps: set[str] = set()  # potion rewards a held potion was thrown out for, on this loot screen
@@ -1336,11 +1337,29 @@ class Bot:
         for i, e in enumerate(c.enemies):
             e.coming = self.foresight.coming(i) if e.hp > 0 else ""
 
+    def nobody_there(self, c: Combat) -> bool:
+        """The fight goes on, but no living enemy was read: look again, and then count on those of the last look. (A
+        Bowlbug with 4 HP was missed in run 8, and the bot ended its turn with the cards for it in hand.)"""
+        if any(e.hp > 0 for e in c.enemies) or giant.NAME in self.name_cache.values():
+            self.blind = 0
+            return False
+        self.blind += 1
+        if self.blind <= 3:
+            pause(0.6)
+            return True
+        before = self.last_fight
+        if not c.enemies and before is not None and self.fighting and before.turn in (c.turn, c.turn - 1):
+            c.enemies = [Enemy(e.hp, e.max_hp, e.x, e.y) for e in before.enemies if e.hp > 0]
+            self.say(f"  no enemy was read; counting on {len(c.enemies)} from the last look")
+        return False
+
     # ---------- combat
     def combat_step(self, img, lines, W, H) -> bool:
         """One decision in combat. Returns True if the bot acted (so the screen will change)."""
         c = read_combat(lines, W, H)
         if c is None:
+            return False
+        if self.play and self.nobody_there(c):
             return False
         wrong = self.watch.see(c)
         if wrong is not None:

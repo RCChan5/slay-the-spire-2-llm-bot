@@ -22,6 +22,7 @@ from . import llm
 HEAL_BELOW = 0.75  # the user's rule (2026-11-13): below 75% HP, head for a campfire and heal there
 EASY_POOL = {1: 3, 2: 2, 3: 2}  # normal fights per act that come from the easy pool
 ELITE_TARGET = {1: (3, 2), 2: (3, 2), 3: (2, 2)}  # (strong deck, weak deck)
+RICH = 280  # gold from which a shop is worth a detour
 MAX_ROUTES = 20000  # a safety cap on enumeration (real maps have a few hundred routes)
 
 
@@ -148,6 +149,12 @@ def facts(nodes: list[Node], path: list[int], st: State) -> Route:
     return r
 
 
+def rich(gold: int) -> float:
+    """What a shop on the route is worth more with much gold: gold left at the end of the run is lost. (Run 8 of
+    2026-12-22 died with 1000 on a route without a shop, 12 points ahead of one that had it.)"""
+    return min(16.0, max(0.0, (gold - RICH) / 30))
+
+
 def score(r: Route, st: State) -> Route:
     """The guide's decision rules (section 11) as points. Thresholds are the guide's bot notes."""
     strong_t, weak_t = ELITE_TARGET.get(st.act, (2, 2))
@@ -179,9 +186,13 @@ def score(r: Route, st: State) -> Route:
         if st.act == 1:
             s += 2.0 if step <= 4 else -0.5
         elif st.act == 2:
-            s += 3.0 if st.gold >= 280 else (1.0 if step >= 8 else 0.0)
+            s += 3.0 if st.gold >= RICH else (1.0 if step >= 8 else 0.0)
         else:
             s += 1.0 + 0.2 * step  # Act 3: the furthest shop spends all the gold
+    if r.shops:
+        s += rich(st.gold)
+    elif st.gold >= RICH:
+        notes.append(f"no shop for the {st.gold} gold")
     # Below 75% HP (the user's rule): reach a campfire soon, with as few fights as possible on the way.
     # The lower the HP, the more it counts.
     if hp_ratio < HEAL_BELOW:
@@ -254,6 +265,8 @@ def route_prompt(routes: list[Route], st: State, deck_note: str, notes: list[str
     lines = [guide_text(st.act), "",
              *(["HP is below 75%: the player's rule is to head for a campfire and heal. Prefer the route that reaches "
                 "a campfire soonest with the fewest fights (and no elite) before it.", ""] if low else []),
+             *([f"{st.gold} gold is a lot, and it is worth nothing once the run ends. Prefer a route with a shop unless the "
+                "HP is too low to get there.", ""] if st.gold >= RICH and any(r.shops for r in routes) else []),
              f"Act {st.act}. HP {st.hp}/{st.max_hp}, gold {st.gold}. Deck: {deck_note} "
              f"({'strong' if st.strong else 'weak'} for now). Normal fights already taken this act: "
              f"{st.fights_done}; elites: {st.elites_done}."]
@@ -299,6 +312,8 @@ def should_replan(st: State, last: State | None, came_from: str) -> str | None:
         return "HP fell below 75%: heading for a campfire"
     if st.hp / max(1, st.max_hp) < 0.4 <= last.hp / max(1, last.max_hp):
         return "HP fell below 40%"
-    if (st.gold >= 280) != (last.gold >= 280):
+    if (st.gold >= RICH) != (last.gold >= RICH):
         return "gold changed the shop plan"
+    if st.gold >= max(RICH, last.gold + 200):  # a treasure or an event paid out
+        return "much more gold"
     return None
