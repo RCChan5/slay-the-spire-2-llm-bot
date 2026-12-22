@@ -9,7 +9,7 @@ keep running the bot to collect data").
 It starts the bot again when it has stopped, also when it has played the runs it was asked to, and helps when nothing
 new has happened for a while. A run that is still stuck after 15 minutes is written down in stuck_runs/ and given up, and
 a fresh one starts (the user's rule, see stsbot/giveup.py). Stuck means: the bot was started again, and since then
-floor, HP and gold are the same and no new turn of a fight came. A pause, a hold, a locked screen, a bot that
+floor, HP, gold and the enemies' HP are the same. A pause, a hold, a locked screen, a bot that
 crashes or low memory is not a stuck run. If a fresh run gets stuck at once too, the fault is hardly in the run: then it
 gives up at most one an hour. It leaves the bot alone
 
@@ -44,7 +44,7 @@ STOPPED = 6 * MIN  # the bot is not running: someone may be about to start it
 QUIET = 8 * MIN  # it runs, but nothing new has happened; an answer or a map takes 2 minutes at most
 SAME_FLOOR = 75 * MIN  # new messages, but still the same floor: the longest boss fight took 15 minutes
 STUCK = 15 * MIN  # without any progress: the run is given up (user's rule)
-NO_PROGRESS = 10 * MIN  # the bot talks, but floor, HP, gold and turn stay the same
+NO_PROGRESS = 10 * MIN  # the bot talks, but floor, gold and everyone's HP stay the same
 AT_LEAST = 5 * MIN  # what the bot gets after it was started again, before its run is given up
 AWAY = 15 * MIN  # paused, and the mouse has not moved for this long: nobody is there
 NEXT = 60 * MIN  # between two tries once the first ones did not help
@@ -80,13 +80,9 @@ class Facts:
 
 
 def fight_state(text: str) -> tuple | None:
-    """(turn, the enemies' HP) of a line like "turn 3  HP 60/80 ... enemies [12/40 intent 5]"; None for other lines. The
-    hand is left out: a loop that moved cards about looked like new turns (run 6 of 2026-12-22, stuck for an hour)."""
-    m = re.match(r"turn (\d+)", text)
-    if not m:
-        return None
-    foes = text.partition("enemies [")[2]
-    return (int(m[1]), *re.findall(r"(\d+)/\d+", foes))
+    """The enemies' HP from a line like "turn 3  HP 60/80 ... enemies [12/40 intent 5]"; None for other lines. The hand and
+    the turn are left out: in a loop that moved cards about both seemed to go on (run 6 of 2026-12-22, stuck for an hour)."""
+    return tuple(re.findall(r"(\d+)/\d+", text.partition("enemies [")[2])) or None if re.match(r"turn \d", text) else None
 
 
 class Keeper:
@@ -108,7 +104,7 @@ class Keeper:
         self.run = (f.floor, f.run)
         for line in f.lines:
             text = re.sub(r"\d+\.\d+|^\d\d:\d\d:\d\d ", "", line).strip()  # times differ in a loop, the rest does not
-            # A new turn of a fight, or damage done in it, is progress. Other words can differ each time in a loop.
+            # Damage done in a fight is progress (HP lost is, too). Other words can differ each time in a loop.
             # Right after a start the same turn may just be read a little differently.
             if (t := fight_state(text)) and t not in self.turns:
                 self.turns.append(t)
