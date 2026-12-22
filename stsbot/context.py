@@ -232,6 +232,11 @@ def _cards_in(text: str) -> frozenset:
     return frozenset(found)
 
 
+def cards_named(text: str) -> frozenset:
+    """Card names written in a text, with capitals as in the game; not the starting Strike, Defend and Bash."""
+    return _cards_in(text)
+
+
 def build_cards(build: str, heading: str = "Key cards") -> frozenset:
     """Card names mentioned in a section of the build's file."""
     return _cards_in(build_section(build, heading))

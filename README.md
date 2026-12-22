@@ -56,7 +56,7 @@ published here). Without it the bot still plays with its built-in rules. Files i
 | `ironclad_play_guide.md` | Fallback when `builds/` is missing: Markdown with `## Build types at a glance`, `## Build 1:` to `## Build 4:`, `## Rules for the bot` |
 | `map_pathing_guide.md` | Markdown with numbered sections: `## 1.` core idea, `## 3.` fight types, `## 4.`/`## 7.`/`## 8.` Acts 1 to 3, `## 5.` shops, `## 6.` pivots, `## 11.` decision rules |
 
-The bot writes `what_i_learned.md` and `learned_rules.md` there itself after each run.
+The bot writes `what_i_learned.md` and the `learned_rules/` folder there itself after each run.
 
 ## How it works
 
@@ -224,6 +224,13 @@ The bot writes `what_i_learned.md` and `learned_rules.md` there itself after eac
     - Card picks: it leans toward a build early, commits by floor 4-6 using the guide's build rules
       (saved with the run, it then sticks), and skips off-build cards, watching the deck's counts of
       damage, block, AoE, draw and scaling to fill real gaps.
+    - Notes within a run (`stsbot/notes.py`): every question starts from nothing, so the bot adds short notes of what
+      it saw. In a fight: the cards already played this turn, the last three turns with the HP lost in each,
+      earlier fights with the same enemies, and what fights against one enemy, groups and elites have cost so
+      far. For card picks, relics, shops, events, routes and potion swaps: the same totals, the last fights, and
+      the last picks, relics and purchases. At most about 700 characters a question; saved in `data/run.json`, so
+      a restart keeps them, and cleared by a new run. The end of each fight prints a `notes:` line, and the log's
+      `prompt_tokens` says how long each fight question was.
     - `--no-llm` (or the dashboard switch) uses the built-in rules instead. The built-in card values now
       use the tier list in `context/` too.
 21. **Speed** (measured in a 4-player fight: about 13 s per card, the LLM about 1 s of it). The bot now
@@ -239,11 +246,21 @@ The bot writes `what_i_learned.md` and `learned_rules.md` there itself after eac
     log into a short story (each fight with its enemies, HP lost each enemy turn against what the plan
     predicted, the death, card picks and skips with reasons, the build, campfires, events) and the local LLM
     reviews it: what happened, mistakes, what worked, lessons. They are added to
-    `context/what_i_learned.md`, and a second call keeps the top 10 rules in `context/learned_rules.md`,
-    which go into every fight and card-pick prompt. Lessons and rules must fit the play guide's strategy
+    `context/what_i_learned.md`, and a second call sorts them into `context/learned_rules/`: `general.md` for
+    any deck, and one file per build, named like the build's guide. Every fight, card, event, relic and shop
+    prompt gets 15 of these rules: general ones until the deck commits to a build, then up to 10 of that build's
+    own first and general ones after them (more general ones if the build has fewer). `MAX_RULES` in
+    `stsbot/review.py` is the 15; `python -m tools.rulestime` times other numbers (stop the bot first). An
+    older single `learned_rules.md` is used as the general list until `general.md` exists.
+    Before anything is kept, `stsbot/rulecheck.py` compares it with the logs, the card data and the build guides:
+    an event option blamed for HP it does not cost, a card called an attack, skill, Power, block or AoE card that it
+    is not, a build told to skip its own key card. A wrong statement goes back to the LLM with the fact and is
+    dropped if it stays wrong. The log also says how the bot died; if a boss at 0 HP still killed it and the review
+    leaves that out, the rule is added. Rules that were already in a file are never dropped by this check, and it
+    cannot tell whether a rule is good advice. `python -m stsbot.rulecheck` checks the stored rules by hand. Lessons and rules must fit the play guide's strategy
     (commit to a build, skip what does not serve it). It takes about 5 to 10 seconds, once per run (a restart
     on the game-over screen does not review again). `python -m stsbot.review` reviews the last run by hand;
-    `--story` only prints the story. The dashboard shows the rules and the latest review. Both files are
+    `--story` only prints the story. The dashboard shows the rules in use, all lists and the latest review. These files are
     written by the bot and kept out of git; edit or delete them freely.
 23. **Act route planning** (`stsbot/mapfull.py`, `stsbot/pathplan.py`, `context/map_pathing_guide.md`): on a
     fresh act map the bot scrolls through the whole map (about 3 screens; 3 wheel notches move it 0.222 of
@@ -339,6 +356,7 @@ Every decision is logged to `logs/YYYYMMDD.jsonl` (state, plan, score, card text
 .venv\Scripts\python -m tests.test_draft     # card reward choices, no game needed
 .venv\Scripts\python -m tests.test_route     # route choices (made-up maps + saved map shots)
 .venv\Scripts\python -m tests.test_potions   # potion rules
+.venv\Scripts\python -m tests.test_rulecheck # learned rules against the facts
 .venv\Scripts\python -m tests.test_potionplay   # potions in play: a stand-in model and game
 .venv\Scripts\python -m tests.test_shop      # what to buy, on made-up shops
 .venv\Scripts\python -m tests.test_shopread  # reading the shop and buying, with a stand-in game
@@ -349,6 +367,7 @@ Every decision is logged to `logs/YYYYMMDD.jsonl` (state, plan, score, card text
 .venv\Scripts\python -m tests.test_pathplan  # act route planning on a made-up map
 .venv\Scripts\python -m tests.test_review    # run review (stand-in model); --live for the real one
 .venv\Scripts\python -m tests.test_speed     # hover wait, unnamed icons
+.venv\Scripts\python -m tests.test_notes     # the notes about the current fight and run
 .venv\Scripts\python -m tests.test_unstick   # which model gets the screenshot (stand-in Ollama)
 .venv\Scripts\python -m tests.test_brain     # the LLM layer (stand-in model); add --live for the real one
 .venv\Scripts\python -m tests.test_fights   # small numbers on saved fights (limits set for the Mac's reader)

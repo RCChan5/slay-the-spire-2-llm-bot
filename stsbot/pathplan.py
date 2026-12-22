@@ -249,17 +249,20 @@ def guide_text(act: int) -> str:
     return "\n\n".join(p for p in parts if p)
 
 
-def route_prompt(routes: list[Route], st: State, deck_note: str) -> str:
+def route_prompt(routes: list[Route], st: State, deck_note: str, notes: list[str] = ()) -> str:
     low = st.hp / max(1, st.max_hp) < HEAL_BELOW
     lines = [guide_text(st.act), "",
              *(["HP is below 75%: the player's rule is to head for a campfire and heal. Prefer the route that reaches "
                 "a campfire soonest with the fewest fights (and no elite) before it.", ""] if low else []),
              f"Act {st.act}. HP {st.hp}/{st.max_hp}, gold {st.gold}. Deck: {deck_note} "
              f"({'strong' if st.strong else 'weak'} for now). Normal fights already taken this act: "
-             f"{st.fights_done}; elites: {st.elites_done}.", "", "Candidate routes:"]
+             f"{st.fights_done}; elites: {st.elites_done}."]
+    at = len(lines)
+    lines += ["", "Candidate routes:"]
     for k, r in enumerate(routes, 1):
         lines.append(f"{k}. {r.summary()}")
-    return "\n".join(lines)
+    from .brain import with_notes
+    return "\n".join(with_notes(lines, at, notes))
 
 
 @dataclass
@@ -269,12 +272,12 @@ class RoutePick:
     source: str  # "llm" or "rules"
 
 
-def pick_route(routes: list[Route], st: State, deck_note: str) -> RoutePick:
+def pick_route(routes: list[Route], st: State, deck_note: str, notes: list[str] = ()) -> RoutePick:
     if not routes:
         return RoutePick(None, "no route found", "rules")
     if len(routes) == 1:
         return RoutePick(routes[0], "the only route", "rules")
-    ans = llm.ask(ROUTE_SYSTEM, route_prompt(routes, st, deck_note), kind=f"route, act {st.act}",
+    ans = llm.ask(ROUTE_SYSTEM, route_prompt(routes, st, deck_note, notes), kind=f"route, act {st.act}",
                   options={**llm.OPTIONS, "num_predict": 200})
     if isinstance(ans, dict):
         try:
