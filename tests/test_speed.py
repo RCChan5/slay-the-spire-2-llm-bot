@@ -231,6 +231,13 @@ check("the last campfire: on to the boss", map_choice([fire, Room("rest", 0.4, 0
 check("the boss click did nothing: back to the campfire", map_choice([fire], tries=1), ["back"])
 check("rooms above that cannot be entered: back to the campfire", map_choice([fire, Room("elite", 0.5, 0.4, 0.9)]), ["back"])
 
+from stsbot.status import name_from_tooltip
+check("status tooltips: the title, not a status in the text", [name_from_tooltip(t, ["Reattach"]) for t in (
+    "Rupture Whenever you lose HP on your turn, gain 1 Strength.", "Strength Increases attack damage by 3.",
+    "Something New At the start of your turn, gain 2 Strength.", "Reattach Revives with 25 HP.",
+    "Decimillipede Vulnerable Takes 50% more damage from Attacks.")],
+      ["Rupture", "Strength", None, "Reattach", "Vulnerable"])
+
 from stsbot.run import Run, TopBar, read_top_bar
 bar_of = lambda *words: read_top_bar([Line(t, (int(x * 1867) - 10, 30, 20, 20), 1.0) for t, x in words], 1867, 1050)
 check("the floor beside 3 and beside 5 potion slots", [bar_of(("80/80", 0.118), ("278", 0.212), (f, x), ("17", 0.93)).floor

@@ -499,19 +499,18 @@ class Bot:
             powers = self.monster_powers(who) if who is not c else []
             for fx, fy, n in who.status_slots:
                 name = self.statuses.identify(img, fx, fy)
-                if name is None and powers:
-                    # Not recognised: the monster data says which power it starts with (Vantom: Slippery 9).
-                    left = [p for p in powers if p not in who.statuses]
-                    if len(left) == 1:
-                        name = left[0]
-                        self.statuses.learn(name, img, fx, fy)
-                        self.say(f"  learned status icon from the monster data: {name}")
                 if name is None and self.play and not self.statuses.is_unknown(img, fx, fy):
                     ix, iy = icon_center(fx, fy)
                     text = self.tooltip(ix, iy, (ix - 0.3, ix + 0.3, iy - 0.35, iy + 0.12))
                     hovered = True
-                    name = name_from_tooltip(text)
-                    if name:
+                    name = name_from_tooltip(text, powers)
+                    left = [p for p in powers if p not in who.statuses]
+                    if name is None and not text.strip() and c.turn == 1 and len(left) == 1:
+                        # No tooltip read: the monster data says which power it starts with (Vantom: Slippery 9).
+                        # Not learned: later in a fight this once saved Strength's sword as Reattach.
+                        name = left[0]
+                        self.say(f"  status icon taken from the monster data: {name}")
+                    elif name:
                         self.statuses.learn(name, img, fx, fy)
                         self.say(f"  learned status icon: {name}")
                     else:
