@@ -2,6 +2,7 @@ __pycache__/
 *.pyc
 shots/
 logs/
+stuck_runs/
 .venv/
 data/
 images/

@@ -5,7 +5,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from stsbot import reopen as ro
+from stsbot import giveup as gu
 from stsbot.ocr import Line
 from tools import keepgoing as kg
 from tools.keepgoing import MIN, Facts, Keeper
@@ -44,22 +44,42 @@ gone = lambda m: Facts(running=False, state="playing")
 tries = play(Keeper(0), 200, gone)
 check("a bot that stopped is started after 6 minutes, three times, then once an hour",
       tries, [(6, "start"), (12, "start"), (18, "start"), (78, "start"), (138, "start"), (198, "start")])
-check("with leave to, the room is loaded again from the second try on", [w for _, w in play(Keeper(0, True), 70, gone)],
-      ["start", "reopen", "reopen"])
 check("it ends when nothing helped for a day", (play(Keeper(0), 3000, gone, step=1)[-1][1],
                                                 20 * 60 < play(Keeper(0), 3000, gone, step=1)[-1][0] < 26 * 60), ("end", True))
 
 # stuck: it runs, and says the same things over and over
 loop = lambda m: Facts(lines=[f"10:{int(m) % 60:02d}:00 unstick 1/3 (the map screen): pressing Skip [{m:.1f}s]",
                               f"10:{int(m) % 60:02d}:00 route: next monster (room 3 of 15) {m:.2f}"], floor=3)
-check("the same messages again and again are nothing new", play(Keeper(0), 12, loop), [(10, "start")])
-check("new messages, but the same floor for more than an hour", play(Keeper(0), 80, lambda m: Facts(lines=[f"turn {int(m * 2)}"], floor=9)),
-      [(76, "start")])
-k = Keeper(0, True)
-play(k, 25, loop)
-before = k.tries
-play(k, 30, busy, start=25)
-check("once it moves on, the count starts again", (before, k.tries), (2, 0))
+check("a stuck run: the bot is started again, then the run is given up at 15 minutes; if that did not help, once an hour",
+      play(Keeper(0), 130, loop), [(8, "start"), (15, "give up"), (24, "start"), (32, "start"), (40, "start"),
+                                (75, "give up"), (84, "start"), (92, "start"), (100, "start")])
+talk = lambda m: Facts(lines=[f"event: at the well chose Drink, thought {int(m * 2)}", "ding: stuck (the event screen)"], floor=7)
+check("new words in a loop with the model are no progress", play(Keeper(0), 17, talk), [(10, "start"), (16, "give up")])
+fight = lambda m: Facts(lines=[f"turn {int(m / 2)}  HP 40/80 block 0"], floor=17, run=(40, 99))
+check("a boss fight of 40 minutes with the same HP is not stuck", play(Keeper(0), 40, fight), [])
+check("a stuck screen after a good start of the run", play(Keeper(0), 60, lambda m: busy(m) if m < 30 else Facts(
+    lines=["ding: stuck (x)"], floor=6)), [(38, "start"), (45, "give up"), (54, "start")])
+
+
+def twice(m):
+    """Stuck, given up at 15; the new run gets to floor 5 and is stuck again."""
+    return loop(m) if m < 16 else busy(m) if m < 60 else Facts(lines=["this screen needs you; stopping"], running=False, floor=11)
+
+
+check("the next run may be given up too once it has got somewhere", [w for _, w in play(Keeper(0), 78, twice)],
+      ["start", "give up", "start", "start", "give up"])
+k = Keeper(0)
+play(k, 16, loop)
+k.not_given_up(15 * MIN)
+check("the game did not go along: an hour of peace", play(k, 70, loop, start=16)[0], (75, "give up"))
+
+# not a stuck run
+wake = lambda m: Facts(running=False, lines=["found the game", "Traceback"], floor=4)
+check("a bot that crashes: started again, the run is kept", {w for _, w in play(Keeper(0), 100, wake)}, {"start"})
+check("a pop-up in front of the game: the run is kept", {w for _, w in play(Keeper(0), 100, lambda m: Facts(
+    state="paused", why="game is not the window in front", lines=["ding: stuck (x)"], floor=4))}, {"start"})
+check("new messages, HP changes, but the same floor for more than an hour: started again, not given up",
+      play(Keeper(0), 80, lambda m: Facts(lines=[f"turn {int(m * 2)}", "ding: stuck (x)"], floor=9)), [(76, "start")])
 
 # left alone
 check("the Stop button is respected", play(Keeper(0), 600, lambda m: Facts(running=False, state="stopped", why="Stop button")), [])
@@ -88,11 +108,12 @@ check("the model is unloaded until there is room", (kg.room_to_start(lambda: fre
 check("no room: not started", kg.room_to_start(lambda: 40, lambda s: None), False)
 check("room enough: the model stays", (kg.room_to_start(lambda: 80), calls), (True, ["unload"] * 2))
 
-# ---------- loading the room again
+# ---------- giving up
 W, H = 1867, 1050
-ro.pause = lambda s: None
+gu.pause = lambda s: None
 MENU = [("Resume", 0.40), ("Settings", 0.47), ("Give Up", 0.55), ("Save and Quit", 0.62)]
-MAIN = [("Continue", 0.5), ("Multiplayer", 0.6), ("Timeline", 0.7), ("Quit", 0.8)]
+ASK = [("Give up this run?", 0.4), ("Yes", 0.55), ("No", 0.62)]
+END = [("Defeated!", 0.3), ("Main Menu", 0.87)]
 
 
 def lines(rows):
@@ -100,36 +121,52 @@ def lines(rows):
 
 
 class Game:
-    def __init__(self, menu=MENU, window=False, after=MAIN):
-        self.now, self.menu, self.window, self.after, self.pressed = [("Some screen", 0.5)], menu, window, after, []
+    def __init__(self, menu=MENU, window=False, ask=ASK):
+        self.now, self.menu, self.window, self.ask, self.pressed = [("Some screen", 0.5)], menu, window, ask, []
 
     def look(self):
         return lines(self.now), W, H
 
-    def press(self, what, w, h):
+    def press(self, what):
         self.pressed.append(what if what == "esc" else what.text)
         if what == "esc":
             if self.window:
                 self.window = False
             else:
                 self.now = self.menu
-        elif what.text.lower().startswith("save"):
-            self.now = self.after
+        elif what.text == "Give Up":
+            self.now = self.ask
+        elif what.text == "Yes":
+            self.now = END
 
 
-def reopened(game, **kw):
-    return ro.reopen(None, game.look, game.press, say=lambda m: None, **kw), game.pressed
+def end(game, **kw):
+    return gu.give_up(game.look, game.press, say=lambda m: None, wait=0.01, **kw), game.pressed
 
 
-check("Escape, then Save and Quit", reopened(Game()), (True, ["esc", "Save and Quit"]))
-check("a window in the way is closed first", reopened(Game(window=True)), (True, ["esc", "esc", "Save and Quit"]))
-check("the button not read as it should be: nothing is clicked", reopened(Game([("Resume", 0.4), ("Give Up", 0.55), ("Save and Qult", 0.62)])),
+check("Escape, Give Up, Yes", end(Game()), (True, ["esc", "Give Up", "Yes"]))
+check("a window in the way is closed first", end(Game(window=True)), (True, ["esc", "esc", "Give Up", "Yes"]))
+check("without a question", end(Game(ask=END)), (True, ["esc", "Give Up"]))
+check("the button not read as it should be: nothing is clicked", end(Game([("Resume", 0.4), ("Giwe Up", 0.55), ("Save and Quit", 0.62)])),
       (False, ["esc"]))
-check("two of them: nothing is clicked", ro.quit_line(lines([("Save and Quit", 0.5), ("Save & Quit", 0.6)])), None)
-check("a line with both buttons is not it", ro.quit_line(lines([("Give Up Save and Quit", 0.6)])), None)
+check("a question that is not understood is closed", end(Game(ask=[("Sure?", 0.4), ("Ja", 0.5)])), (False, ["esc", "Give Up", "esc"]))
 done = Game()
-done.now = MAIN
-check("at the main menu already", reopened(done), (True, []))
-check("no main menu afterwards", reopened(Game(after=[("Something", 0.5)]), wait=0.01), (False, ["esc", "Save and Quit"]))
+done.now = END
+check("the run is over already", end(done), (True, []))
+
+root = Path(tempfile.mkdtemp())
+(root / "data").mkdir()
+(root / "logs").mkdir()
+(root / "data" / "run.json").write_text(json.dumps({"floor": 7, "act": 1, "hp": 33, "gold": 5, "reviewed": False}))
+(root / "data" / "bot_says.json").write_text(json.dumps({"lines": ["a", "ding: stuck (x)"]}))
+(root / "logs" / "keepgoing.txt").write_text("start: nothing new")
+out = gu.write_down("floor 7: no progress", None, lines([("Strange Screen", 0.5)]), W, H, root)
+gu.finish(out, True, root)
+rec = json.loads((root / "stuck_runs" / "list.jsonl").read_text())
+check("what is written down", (rec["floor"], rec["hp"], rec["why"], rec["given_up"], rec["last_messages"][-1]),
+      (7, 33, "floor 7: no progress", True, "ding: stuck (x)"))
+check("with the words on the screen and what was tried", ("Strange Screen" in (out / "words.txt").read_text(),
+                                                          "nothing new" in (out / "tried.txt").read_text()), (True, True))
+check("no lessons from a run that was given up", json.loads((root / "data" / "run.json").read_text())["reviewed"], True)
 
 print(f"test_keepgoing: {passed} passed, {failed} failed")

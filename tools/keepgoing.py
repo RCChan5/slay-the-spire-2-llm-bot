@@ -7,8 +7,11 @@ keep running the bot to collect data").
     python -m tools.keepgoing --status     # what it did last
 
 It starts the bot again when it has stopped, also when it has played the runs it was asked to, and helps when nothing
-new has happened for a while: three tries, then one an hour. A try starts the bot again; with --reopen, all but the first
-also load the room again through the game's menu (stsbot/reopen.py). It never gives up a run. It leaves the bot alone
+new has happened for a while. A run that is still stuck after 15 minutes is written down in stuck_runs/ and given up, and
+a fresh one starts (the user's rule, see stsbot/giveup.py). Stuck means: the bot was started again, and since then
+floor, HP and gold are the same and no new turn of a fight came. A pause, a hold, a locked screen, a bot that
+crashes or low memory is not a stuck run. If a fresh run gets stuck at once too, the fault is hardly in the run: then it
+gives up at most one an hour. It leaves the bot alone
 
 - after the dashboard's Stop button or Ctrl+C, until someone starts the bot again,
 - while someone moves the mouse, and while the screen is locked,
@@ -38,8 +41,11 @@ HOLD, END, STATUS = "keepgoing_hold.json", "keepgoing_end", "keepgoing.json"
 
 MIN = 60.0
 STOPPED = 6 * MIN  # the bot is not running: someone may be about to start it
-QUIET = 10 * MIN  # it runs, but nothing new has happened; an answer or a map takes 2 minutes at most
+QUIET = 8 * MIN  # it runs, but nothing new has happened; an answer or a map takes 2 minutes at most
 SAME_FLOOR = 75 * MIN  # new messages, but still the same floor: the longest boss fight took 15 minutes
+STUCK = 15 * MIN  # without any progress: the run is given up (user's rule)
+NO_PROGRESS = 10 * MIN  # the bot talks, but floor, HP, gold and turn stay the same
+AT_LEAST = 5 * MIN  # what the bot gets after it was started again, before its run is given up
 AWAY = 15 * MIN  # paused, and the mouse has not moved for this long: nobody is there
 NEXT = 60 * MIN  # between two tries once the first ones did not help
 TRIES = 24  # in a row without anything new, then it ends
@@ -50,7 +56,8 @@ DISK_GB = 15.0  # free
 MEMORY, TO_START = 50.0, 60.0  # percent free: below the first the bot is stopped, and it is started only above the second
 MEMORY_AGAIN = 20 * MIN
 NO_NEWS = re.compile(r"unstick|nothing changed|ding|saved shots/|screen: |paused|stopped|the screen changed|found |main menu|"
-                     r"note: |this screen needs|the game is paused|status icon|enemy: ")
+                     r"note: |review|game over|mode: |character: |this screen needs|the game is paused|status icon|enemy: ")
+TROUBLE = re.compile(r"unstick|ding: stuck|this screen needs you|stopped: .*(did not|go away|not getting)")
 BOT = ["-u", "-m", "stsbot", "--play", "--no-draw", "--no-route-line"]  # without --runs: it goes on after every run
 
 
@@ -62,6 +69,7 @@ class Facts:
     why: str = ""
     lines: list = field(default_factory=list)  # the bot's latest messages
     floor: int = 0
+    run: tuple = ()  # HP and gold: a change is progress
     pointer: tuple = (0, 0)
     game: bool = True
     held: bool = False
@@ -74,24 +82,32 @@ class Facts:
 class Keeper:
     """Decides; does nothing itself."""
 
-    def __init__(self, now: float, may_reopen: bool = False):
-        self.begun = self.news = self.moved = self.floor_since = now
+    def __init__(self, now: float):
+        self.begun = self.news = self.moved = self.floor_since = self.progress = now
         self.stopped = self.gone = self.memory = None
-        self.tries, self.last_try = 0, 0.0
+        self.tries, self.last_try = 0, float("-inf")
         self.floor, self.pointer = None, None
         self.seen: deque = deque(maxlen=400)
-        self.may_reopen = may_reopen
+        self.run = None
+        self.given_up: float | None = None  # when the last run was given up, until the next one has got somewhere
 
     def look(self, now: float, f: Facts) -> tuple[str, str]:
-        """(what to do, why): "" nothing, "start" the bot again, "reopen" the room first, "memory", "end"."""
+        """(what to do, why): "" nothing, "start" the bot again, "give up" the run first, "memory", "end"."""
+        moved_on = (f.floor, f.run) != self.run and self.run is not None
+        self.run = (f.floor, f.run)
         for line in f.lines:
             text = re.sub(r"\d+\.\d+|^\d\d:\d\d:\d\d ", "", line).strip()  # times differ in a loop, the rest does not
             if text not in self.seen:
                 self.seen.append(text)
                 if not NO_NEWS.match(text):
                     self.news = now
-                    if now - self.last_try > 3 * MIN:  # not just the messages of a bot that starts
-                        self.tries = 0
+                    # A new turn of a fight is progress; other words can differ each time in a loop with the model.
+                    # Right after a start the same turn may just be read a little differently.
+                    moved_on |= bool(re.match(r"turn \d", text)) and now - self.last_try > 3 * MIN
+        if moved_on:
+            self.progress, self.tries = now, 0
+            if (f.floor or 0) > 2:
+                self.given_up = None
         if f.floor != self.floor:
             self.floor, self.floor_since = f.floor, now
         if f.pointer != self.pointer:
@@ -107,25 +123,35 @@ class Keeper:
             return "end", "macOS no longer lets it see the screen or use the mouse"
         by_hand = f.why in ("Stop button", "Ctrl+C") and not f.running
         if f.held or by_hand or f.locked:  # start the clocks again afterwards
-            self.news = self.floor_since = now
+            self.news = self.floor_since = self.progress = now
             self.stopped = None if f.running else now
             return "", ""
         if self.gone:
             return ("end", "the game is closed") if now - self.gone > GAME_GONE else ("", "")
         if f.free_memory < MEMORY and (self.memory is None or now - self.memory > MEMORY_AGAIN):
-            self.memory = now
+            self.memory = self.progress = now
             return "memory", f"only {f.free_memory:.0f}% of memory free"
         if f.running and f.state == "paused":
             if now - self.moved < AWAY:
-                self.news = self.floor_since = now
+                self.news = self.floor_since = self.progress = now
                 return "", ""
+            self.progress = now  # something is in front of the game: that is not the run's fault
             why = f"paused for long and nobody is there ({f.why})"
+        elif (now - self.progress >= STUCK and self.tries and now - self.last_try >= AT_LEAST
+              and (self.given_up is None or now - self.given_up >= NEXT)
+              and (f.running or now - self.moved >= STOPPED)  # someone at the mouse, with the bot stopped
+              and any(TROUBLE.search(l) for l in f.lines[-15:])):
+            self.given_up = self.last_try = self.news = self.floor_since = self.progress = self.moved = now
+            self.stopped, self.tries = None if f.running else now, 0
+            return "give up", f"floor {f.floor}: no progress for 15 minutes, also after a new start of the bot"
         elif not f.running:
             if now - self.stopped < STOPPED or now - self.moved < STOPPED:
                 return "", ""
             why = "the bot had stopped" + (f" ({f.why})" if f.why else "")
         elif now - self.news > QUIET:
             why = f"nothing new for {(now - self.news) / MIN:.0f} minutes"
+        elif now - self.progress > NO_PROGRESS and now - self.last_try > QUIET:
+            why = f"no progress for {(now - self.progress) / MIN:.0f} minutes"
         elif now - self.floor_since > SAME_FLOOR:
             why = f"still floor {f.floor} after {(now - self.floor_since) / MIN:.0f} minutes"
         else:
@@ -134,11 +160,14 @@ class Keeper:
             return "", ""
         if self.tries >= TRIES:
             return "end", "nothing helped for a day: " + why
-        do = "reopen" if self.tries and self.may_reopen else "start"
         self.tries += 1
         self.last_try = self.news = self.floor_since = self.moved = now
         self.stopped = None if f.running else now
-        return do, why
+        return "start", why
+
+    def not_given_up(self, now: float) -> None:
+        """The game did not go along: try again in an hour, and only start the bot until then."""
+        self.tries, self.last_try, self.given_up = 3, now, now
 
 
 # ---------- the machine
@@ -163,7 +192,7 @@ def facts(now: float) -> Facts:
     from stsbot.dashboard import bot_running
     from stsbot.window import find_game
     running = bot_running()
-    state = _json(DATA / "bot_state.json")
+    state, run = _json(DATA / "bot_state.json"), _json(DATA / "run.json")
     try:
         pointer = tuple(inputs.cursor_pos())
     except Exception:
@@ -174,7 +203,7 @@ def facts(now: float) -> Facts:
         game = any(is_game_name(p.info["name"]) for p in psutil.process_iter(["name"]))
     locked, allowed = mac_session() if sys.platform == "darwin" else (False, True)
     return Facts(running, state.get("state", ""), state.get("why", ""), (read_says(running) or {}).get("lines", []),
-                 _json(DATA / "run.json").get("floor") or 0, pointer, game, held(now), locked, allowed,
+                 run.get("floor") or 0, (run.get("hp"), run.get("gold")), pointer, game, held(now), locked, allowed,
                  shutil.disk_usage(ROOT).free / 1e9, free_memory())
 
 
@@ -224,24 +253,28 @@ def room_to_start(free=free_memory, sleep=time.sleep) -> bool:
     return False
 
 
-def do(what: str) -> None:
+def do(what: str, why: str) -> bool:
+    """False if a run should have been given up and was not."""
     stop_bot()
-    if what == "reopen":
-        r = subprocess.run([sys.executable, "-m", "stsbot.reopen"], cwd=str(ROOT), capture_output=True, text=True, timeout=180)
+    done = True
+    if what == "give up":
+        r = subprocess.run([sys.executable, "-m", "stsbot.giveup", why], cwd=str(ROOT), capture_output=True, text=True, timeout=240)
         say("  " + (r.stdout.strip().replace("\n", "; ") or r.stderr.strip()[-300:]))
+        done = r.returncode == 0
     if not room_to_start():
         say(f"  only {free_memory():.0f}% of memory free; not started, trying again later")
-        return
+        return done
     start_bot()
+    return done
 
 
-def watch(may_reopen: bool = False) -> None:
+def watch() -> None:
     awake = None
     if sys.platform == "darwin":
         import os
         awake = subprocess.Popen(["caffeinate", "-dims", "-w", str(os.getpid())])
-    k = Keeper(time.time(), may_reopen)
-    say("watching" + (", may load a room again" if may_reopen else ""))
+    k = Keeper(time.time())
+    say("watching")
     errors = 0
     try:
         while not (DATA / END).exists() and errors < 100:
@@ -253,7 +286,8 @@ def watch(may_reopen: bool = False) -> None:
                 if what == "end":
                     return
                 if what:
-                    do(what)
+                    if not do(what, why):
+                        k.not_given_up(time.time())
                 errors = 0
             except Exception as e:  # one failed look must not end the night
                 errors += 1
@@ -272,7 +306,6 @@ def main(argv=None):
     ap.add_argument("--end", action="store_true", help="stop watching; the bot plays on")
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--here", action="store_true", help="watch in this window instead of in the background")
-    ap.add_argument("--reopen", action="store_true", help="may load a stuck room again with Save and Quit and Continue")
     a = ap.parse_args(argv)
     DATA.mkdir(exist_ok=True)
     LOGS.mkdir(exist_ok=True)
@@ -286,11 +319,11 @@ def main(argv=None):
         if (lock := one_watcher()) is None:
             sys.exit("it is watching already")
         (DATA / END).unlink(missing_ok=True)
-        watch(a.reopen)
+        watch()
         del lock
     else:
         log = (LOGS / "keepgoing_errors.txt").open("a", encoding="utf-8")
-        subprocess.Popen([sys.executable, "-u", "-m", "tools.keepgoing", "--here", *["--reopen"] * a.reopen], cwd=str(ROOT), stdout=log,
+        subprocess.Popen([sys.executable, "-u", "-m", "tools.keepgoing", "--here"], cwd=str(ROOT), stdout=log,
                          stderr=log, stdin=subprocess.DEVNULL, start_new_session=sys.platform != "win32")
         print("watching; its log is logs/keepgoing.txt")
 
