@@ -303,6 +303,33 @@ b.deck_select_step(None, g.lines(), W, H, g.prompt)
 check("the marked card is copied, once, and tracked", (g.done, g.confirms, [c.name for c in b.state.deck.cards][n:], b.grid_pick),
       ("Defend+", 1, ["Defend+"], None))
 
+# Gambler's Brew, run 6 of 2026-12-22: "Choose any number of cards to replace." was taken for a turn for an hour.
+from types import SimpleNamespace as NS
+
+hand, clicks = ["Strike", "Defend", "Spore Mind", "Bash", "Strike"], []
+
+
+def hand_click(win, x, y):
+    if abs(x - botmod.CONFIRM[0]) < 0.02:
+        clicks.append("check mark")
+    else:
+        clicks.append(hand.pop(round((x - 0.3) / 0.1)))
+
+
+b = at_grid(Grid([], ""))
+b.prompt_tries = 0
+b.read = lambda img: (None, W, H)
+real_read, real_card, real_inputs = botmod.read_combat, botmod.cx.card, botmod.inputs
+botmod.read_combat = lambda *a: NS(hand=[NS(name=n, x=0.3 + 0.1 * i, y=0.82) for i, n in enumerate(hand)])
+botmod.cx.card = lambda n: {"type": "Curse"} if n == "Spore Mind" else {"type": "Attack"}
+botmod.inputs = NS(click=hand_click)
+while "check mark" not in clicks:
+    b.any_number_step(None, None, W, H)
+botmod.read_combat, botmod.cx.card, botmod.inputs = real_read, real_card, real_inputs
+check("curses and Strikes are replaced one by one, then the check mark", (clicks, hand),
+      (["Strike", "Spore Mind", "Strike", "check mark"], ["Defend", "Bash"]))
+check("the prompt", bool(botmod.ANY_NUMBER.search("Choose any number of cards to replace.")), True)
+
 UP = ["Strike"] * 4 + ["Defend"] * 4 + ["Spite", "Pommel Strike", "Taunt", "Anger"]
 for slip, name in ((0, "straight away"), (1, "after a click that hit the row above")):
     g = Grid(UP, "Choose a card to Upgrade.", slip=slip)

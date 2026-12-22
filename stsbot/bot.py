@@ -121,6 +121,7 @@ def known_ending(words: list[str]) -> str:
             or " ".join(words[-2:]))
 
 
+ANY_NUMBER = re.compile(r"choose\s*any\s*number\s*of\s*cards?\s*to", re.I)
 COPY = re.compile(r"(?:choose|select)\s*(?:a|1)\s*cards?\s*to\s*(?:copy|duplicate)", re.I)
 
 
@@ -2654,6 +2655,34 @@ class Bot:
         pause(1.5)
         return True
 
+    def any_number_step(self, img, lines, W, H) -> None:
+        """"Choose any number of cards to replace." (Gambler's Brew): curses, statuses and Strikes go, then the check mark."""
+        if self.prompt_tries >= 4:
+            self.prompt_tries = 0
+            raise Stuck("the choice of any number of cards did not go away")
+        if self.prompt_tries == 0:
+            self.save_shot(img, "any_number")  # to check the layout
+            c = read_combat(lines, W, H)
+            out = [h for h in (c.hand if c else []) if h.name == "Strike"
+                   or str((cx.card(h.name) or {}).get("type", "")).lower() in ("curse", "status")]
+            self.say(f"  hand prompt: replacing {', '.join(h.name for h in out) or 'what is chosen already'}")
+            self.log(kind="hand_prompt", action="replace", picks=[h.name for h in out], play=self.play)
+            for h in sorted(out, key=lambda h: -h.x)[:1]:  # one at a time: the hand moves together after each
+                self.guard()
+                inputs.click(self.win, h.x, h.y + 0.06)
+                self.remember_pointer()
+                self.move(*REST)
+                pause(0.7)
+                left = read_combat(*self.read(self.frame()))
+                if len(out) > 1 and left is not None and len(left.hand) < len(c.hand):
+                    return  # the next look takes the next one
+        self.prompt_tries += 1
+        self.guard()
+        inputs.click(self.win, *CONFIRM)
+        self.remember_pointer()
+        self.move(*REST)
+        pause(1.2)
+
     def hand_prompt_step(self, img, lines, W, H, prompt) -> bool:
         """A card asked to choose cards from the hand (upgrade, discard, exhaust): pick by the rules, confirm."""
         if prompt.confirm:  # the preview is up: the card is chosen, confirm it
@@ -2806,6 +2835,10 @@ class Bot:
         if pile and kind in ("combat", "unknown", "enemy_turn"):
             if self.pile_pick_step(img, lines, W, H, pile):
                 self.idle_since = time.time()
+            return False
+        if self.play and kind in ("combat", "unknown", "enemy_turn") and any(ANY_NUMBER.search(l.text) for l in lines):
+            self.any_number_step(img, lines, W, H)
+            self.idle_since = time.time()
             return False
         # Before the hand prompts: the offered cards' texts can carry their words ("Choose a Card ... Exhaust").
         choice = (self.fight_choice_lines(lines, W, H) if self.play and self.fighting
