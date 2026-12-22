@@ -111,4 +111,5 @@ screen. Do these in order and stop at the first one that is off.
 
 ## Not finished on Windows either
 
-- Shops: the bot walks in and out without buying. `--capture-shop` saves screenshots of the next shop to build it from.
+- Shops: the places on the shop screen were measured on one Mac shop (1867x1050); a purchase that does not lower the
+  gold stops the buying and saves `shots/shop_failed_*.png`.

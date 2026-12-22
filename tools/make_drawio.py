@@ -124,7 +124,7 @@ PAGES = [
         ("pile", "Choose a card to put on top of your Draw Pile: LLM picks (dimmed card left out)", "llm"),
         ("deck", "Choose a card to Enchant / Transform: LLM picks, then the check mark", "llm"),
         ("hand", "Upgrade / discard / exhaust from hand: rules pick, confirm", "rule"),
-        ("shop", "Shop: not handled yet (walks in and out; next shop: screenshots)", "step"),
+        ("shop", "Shop: open the wares, hover relics and potions, LLM picks what to buy, check the gold after each", "llm"),
     ], [
         ("rooms", "camp", ""), ("camp", "rest", "yes"), ("camp", "smith", "no"), ("rooms", "event", ""),
         ("event", "eventllm", ""), ("rooms", "chest", ""), ("chest", "relic", ""), ("rooms", "pile", ""),
