@@ -25,7 +25,7 @@ import cv2
 import numpy as np
 
 from . import inputs
-from .cards import effects_for, fill_from_known
+from .cards import effects_for, fill_from_known, is_minus, parse
 from .ocr import Ocr
 from .draft import choose
 from .mapdraw import IMAGES, draw_on_map, pick_picture
@@ -194,6 +194,7 @@ class Bot:
         self.map_tries = 0
         self.room_unfinished = (-1, 0)  # (floor, how often its map opened before the room was finished)
         self.eruption = giant.Eruption()  # the Waterfall Giant's explosion after 0 HP
+        self.minus: dict[str, bool] = {}  # is this fight's Strength or Dexterity below 0?
         self.shell_seen: tuple | None = None  # (turn, enemy x) whose Hardened Shell showed a number
         self.event_added: tuple | None = None  # the event option whose card was put into the tracked deck
         self.floor_x = 0.443  # where the floor number was last read (this is with 3 potion slots)
@@ -948,6 +949,26 @@ class Bot:
         if done:
             self.say("  " + done)
 
+    def fix_signs(self, c: Combat) -> None:
+        """Give a Strength or Dexterity below 0 its minus: Qwen4 once counted on 21 block when its cards gave 9."""
+        for name, attr, less in (("Dexterity", "block", "Frail"), ("Strength", "damage", "Weak")):
+            n = c.statuses.get(name, 0)
+            if n <= 0:
+                self.minus.pop(name, None)
+                continue
+            pairs = []
+            for card in c.hand:
+                known = cx.card(card.name) if cx.available() else None
+                base = getattr(parse(known.get("text_upgraded" if card.name.endswith("+") else "text") or "",
+                                     str(known.get("type", "")).title()), attr) if known else 0
+                if base and card.effects:
+                    pairs.append((getattr(card.effects, attr), base))
+            found = is_minus(n, pairs, 0.75 if less in c.statuses else 1.0)
+            if found is not None:
+                self.minus[name] = found
+            if self.minus.get(name):
+                c.statuses[name] = -n
+
     def watch_giant(self, c: Combat, names: list[str]) -> list[str]:
         """Remember the Waterfall Giant's Steam Eruption; once it is at 0 HP, put it back into the fight as the
         explosion to block (see giant.py). Returns the enemies' names."""
@@ -1007,6 +1028,7 @@ class Bot:
                 card.cost = costs[card.name]
             if (c.turn, card.name) in self.blocked:
                 card.effects.unplayable = True
+        self.fix_signs(c)
         if self.play and c.hand:
             self.move(*REST)
             pause(0.1)
@@ -2363,6 +2385,7 @@ class Bot:
             self.intent_cache.clear()  # keyed by turn: the last fight's must not answer for this one
             self.clear_intents.clear()
             self.shell_seen = None
+            self.minus.clear()
             self.eruption = giant.Eruption()
             self.statuses.unknown.clear()
             self.slot_cache.clear()
