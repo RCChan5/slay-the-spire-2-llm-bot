@@ -25,6 +25,7 @@ class TopBar:
     max_hp: int | None = None
     gold: int | None = None
     floor: int | None = None
+    floor_x: float | None = None  # where it stands: a relic with more potion slots pushes it to the right
     deck_count: int | None = None
     ascension: int | None = None
 
@@ -44,8 +45,9 @@ def read_top_bar(lines: list[Line], W: int, H: int) -> TopBar:
                 t.ascension = int(txt)  # the number on the character badge
             elif 0.17 < cx < 0.26:
                 t.gold = int(txt)
-            elif 0.42 < cx < 0.5:  # one digit sits near 0.44, two digits near 0.48
-                t.floor = int(txt)
+            elif 0.39 < cx < 0.62 and (t.floor_x is None or cx < t.floor_x):
+                # 0.441 to 0.445 with 3 potion slots, 0.510 with 5; the room and boss icons are right of it
+                t.floor, t.floor_x = int(txt), cx
             elif 0.92 < cx < 0.95:
                 t.deck_count = int(txt)
     return t
@@ -74,6 +76,7 @@ class Run:
     act_fights: int = 0  # normal fights and elites entered this act before the current plan
     act_elites: int = 0
     act_floor: int = 0  # the floor the act was counted up on
+    floor_ahead: int = 0  # a floor read too far ahead to believe yet (not saved)
     just_started: bool = False  # the bot started this run and has not seen its floor yet (not saved)
 
     def save(self):
@@ -122,7 +125,11 @@ class Run:
             self.ascension = bar.ascension
             self.save()
         if bar.floor is not None and self.floor and bar.floor > self.floor + 3:
-            bar.floor = None  # a jump of several floors at once is a misread (5 read as 57 once)
+            # A jump of several floors at once is a misread (5 read as 57 once), unless it then goes on like the
+            # floors do: some were missed, and the count would stay behind for the rest of the run.
+            if not (self.floor_ahead and self.floor_ahead < bar.floor <= self.floor_ahead + 3):
+                self.floor_ahead = bar.floor
+                bar.floor = None
         if bar.floor is not None and self.just_started and bar.floor > 3:
             bar.floor = None  # a run cannot start there (floor 1 was read as 10 with the map icon beside it)
         if bar.floor is not None:
@@ -133,6 +140,7 @@ class Run:
             if bar.floor < self.floor and not new_run:
                 bar.floor = None  # floors only go up within a run: a drop that is not a new run is a misread
         if bar.floor is not None:
+            self.floor_ahead = 0
             self.just_started = False
             if bar.floor < self.floor:
                 self.deck = Deck.starter(self.character, self.ascension)

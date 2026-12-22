@@ -149,6 +149,7 @@ b5.ancient_step(offers)
 botmod.inputs, botmod.cx = real_inputs, real_cx
 check("removing 5 cards at once is left out; the pick is clicked", (asked, clicked), ([["Pael's Tears", "Pael's Blood"]], [0.9]))
 
+from stsbot.draft import Deck
 from stsbot.mapread import Room, ancient_point
 paper = np.full((1050, 1867, 3), (110, 140, 160), np.uint8)
 above = [Room("enemy", x, 0.45, 0.9) for x in (0.35, 0.5, 0.65)]
@@ -202,6 +203,45 @@ def after_popup(later, sure=None):
 check("a damage number floats off, the enemy sleeps: nothing to block", after_popup([]), 0)
 check("a damage number floats off, the intent shows again", after_popup([("4x2", 0.484, 0.528)]), 8)
 check("a damage number hides the intent read before", after_popup([], (15, 1)), 15)
+
+
+def map_choice(rooms, tries=0):
+    """What the bot clicks on a map with no room to enter, while the campfire's Proceed shows through."""
+    b, clicks = Bot.__new__(Bot), []
+    b.play, b.draw, b.mapping, b.use_route, b.win, b.last_room = True, False, "plan", False, None, ""
+    b.map_tries, b.room_unfinished = tries, (-1, 0)
+    b.state = NS(floor=16, hp=80, max_hp=80, gold=278, ascension=0, deck=Deck.starter(), drawn_floors=[])
+    b.say, b.log, b.move = lambda m: None, lambda **k: None, lambda *a: None
+    b.frame = b.guard = b.remember_pointer = lambda: None
+    b.read_relics = lambda img: None
+    b.press = lambda point, wait: clicks.append("back")
+    saved = {n: getattr(botmod, n) for n in ("read_map", "boss_point", "pause", "inputs", "mapfull")}
+    botmod.read_map, botmod.boss_point = lambda img: NS(rooms=rooms, current=0), lambda img: (0.492, 0.391)
+    botmod.pause = lambda s: None
+    botmod.inputs = NS(click=lambda win, x, y: clicks.append((x, y)))
+    botmod.mapfull = NS(MAX_STEPS=3, scroll_by=lambda *a, **k: None, same_view=lambda a, b: True)
+    b.map_step(None, [Line("Proceed", (1620, 780, 100, 40), 1.0)], 1867, 1050)
+    for n, v in saved.items():
+        setattr(botmod, n, v)
+    return clicks
+
+
+fire = Room("rest", 0.651, 0.633, 0.9, visited=True)
+check("the last campfire: on to the boss", map_choice([fire, Room("rest", 0.4, 0.647, 0.9)]), [(0.492, 0.391)])
+check("the boss click did nothing: back to the campfire", map_choice([fire], tries=1), ["back"])
+check("rooms above that cannot be entered: back to the campfire", map_choice([fire, Room("elite", 0.5, 0.4, 0.9)]), ["back"])
+
+from stsbot.run import Run, TopBar, read_top_bar
+bar_of = lambda *words: read_top_bar([Line(t, (int(x * 1867) - 10, 30, 20, 20), 1.0) for t, x in words], 1867, 1050)
+check("the floor beside 3 and beside 5 potion slots", [bar_of(("80/80", 0.118), ("278", 0.212), (f, x), ("17", 0.93)).floor
+                                                      for f, x in (("5", 0.442), ("16", 0.509))], [5, 16])
+run = Run(floor=10)
+run.save = lambda: None
+floors = []
+for f in (14, 14, 57, 14, 15, 16):
+    run.see(TopBar(floor=f, deck_count=20))
+    floors.append(run.floor)
+check("a floor count left behind catches up, a misread does not count", floors, [10, 10, 10, 10, 15, 16])
 
 _real, _real_caps = _llm.ask, _llm.capabilities
 _llm.capabilities = lambda model: {"completion", "vision"}  # no Ollama needed
