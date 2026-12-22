@@ -123,7 +123,7 @@ def screen_kind(lines: list[Line], W: int, H: int) -> str:
         return "map"
     if "compendium" in texts and ("singleplayer" in texts or "continue" in texts):
         return "main_menu"
-    if sum(w in texts for w in ("standard", "daily", "custom")) >= 2:  # one of the three may be misread
+    if "standard" in texts and "daily" in texts and "custom" in texts:
         return "mode_select"
     words = {l.text.strip().lower() for l in lines}
     if words & {"ironclad", "silent", "defect", "regent", "necrobinder", "the ironclad", "the silent",
@@ -139,12 +139,6 @@ def screen_kind(lines: list[Line], W: int, H: int) -> str:
     if re.search(r"\bproceed\b", texts):
         return "proceed"
     return "unknown"
-
-
-def is_card_name(t: str, fx: float, fy: float) -> bool:
-    """Is this text, at this place, the name of a card in hand?"""
-    return bool(0.76 < fy < 0.93 and 0.18 < fx < 0.84 and re.match(r"^[A-Za-z][A-Za-z' !\-]{2,}\+?$", t)
-                and t.lower() not in NOT_CARD_NAMES and t.split()[0].lower() not in TEXT_WORDS)
 
 
 def read_combat(lines: list[Line], W: int, H: int) -> Combat | None:
@@ -176,8 +170,9 @@ def read_combat(lines: list[Line], W: int, H: int) -> Combat | None:
         if DIGITS.match(t) or INTENT.match(t):
             digits.append((t, fx, fy))
             continue
-        if is_card_name(t, fx, fy):
-            names.append((t, fx, fy))
+        if 0.76 < fy < 0.93 and 0.18 < fx < 0.84 and re.match(r"^[A-Za-z][A-Za-z' !\-]{2,}\+?$", t):
+            if t.lower() not in NOT_CARD_NAMES and t.split()[0].lower() not in TEXT_WORDS:
+                names.append((t, fx, fy))
     if energy is None or hp is None:
         return None
 

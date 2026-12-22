@@ -1,5 +1,6 @@
-"""Local OCR: PaddleOCR (PP-OCRv5) on the GPU; on a Mac, Apple's own Vision text recognition
-(ocr_apple.py; PaddleOCR takes about 11 s a screen on a Mac's CPU). Adapted from the author's screen assistant.
+"""Local OCR: PaddleOCR (PP-OCRv5) on the GPU. On a Mac, where PaddleOCR takes about 11 s a screen on the CPU,
+the same family of models (PP-OCRv6 small, inside the rapidocr package) through ONNX Runtime.
+Adapted from the author's screen assistant.
 
     engine = Ocr()
     for line in engine.read(image):          # BGR image or crop
@@ -33,7 +34,7 @@ class Line:
 
 
 def default_device() -> str:
-    return "apple" if sys.platform == "darwin" else "gpu:0"
+    return "onnx" if sys.platform == "darwin" else "gpu:0"
 
 
 class Ocr:
@@ -43,7 +44,21 @@ class Ocr:
         self._ocr = None
         self._rec = None
 
+    def _load_onnx(self):
+        from rapidocr import RapidOCR
+
+        self._ocr = RapidOCR(params={
+            "Global.log_level": "error",
+            "Global.use_cls": False,  # all text is upright
+            "Global.text_score": 0.0,
+            "Global.max_side_len": 2560,
+            "Det.limit_type": "max",
+            "Det.limit_side_len": 2560,
+        })
+
     def _load(self):
+        if self.device == "onnx":
+            return self._load_onnx()
         from paddleocr import PaddleOCR
 
         self._ocr = PaddleOCR(
@@ -58,22 +73,25 @@ class Ocr:
             device=self.device,
         )
 
+    def _results(self, img: np.ndarray):
+        """(text, score, corner points) of every line found."""
+        if self.device == "onnx":
+            r = self._ocr(img)
+            return [] if r.txts is None else zip(r.txts, r.scores, r.boxes)
+        return [found for res in self._ocr.predict(img)
+                for found in zip(res["rec_texts"], res["rec_scores"], res["rec_polys"])]
+
     def read(self, image: np.ndarray, scale: float = 1.0) -> list[Line]:
         """Detect and read every text line. `scale` > 1 enlarges small crops first."""
-        if self.device != "apple" and self._ocr is None:
+        if self._ocr is None:
             self._load()
         img = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC) if scale != 1 else image
-        if self.device == "apple":
-            from .ocr_apple import read_screen
-            out = [Line(l.text, tuple(round(v / scale) for v in l.box), l.confidence) for l in read_screen(img)]
-            return sorted(out, key=lambda l: (l.box[1], l.box[0]))
         out: list[Line] = []
-        for res in self._ocr.predict(img):
-            for text, score, poly in zip(res["rec_texts"], res["rec_scores"], res["rec_polys"]):
-                if not text.strip():
-                    continue
-                pts = np.asarray(poly, dtype=np.float32).reshape(-1, 2) / scale
-                x0, y0 = np.floor(pts.min(axis=0)).astype(int)
-                x1, y1 = np.ceil(pts.max(axis=0)).astype(int)
-                out.append(Line(text.strip(), (int(x0), int(y0), int(x1 - x0), int(y1 - y0)), float(score)))
+        for text, score, poly in self._results(img):
+            if not text.strip():
+                continue
+            pts = np.asarray(poly, dtype=np.float32).reshape(-1, 2) / scale
+            x0, y0 = np.floor(pts.min(axis=0)).astype(int)
+            x1, y1 = np.ceil(pts.max(axis=0)).astype(int)
+            out.append(Line(text.strip(), (int(x0), int(y0), int(x1 - x0), int(y1 - y0)), float(score)))
         return sorted(out, key=lambda l: (l.box[1], l.box[0]))
