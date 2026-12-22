@@ -14,6 +14,8 @@ from .screen import join_text
 
 CURSES = ["Curse", "Greed", "Ascender's Bane", "Doubt", "Regret", "Shame", "Pain", "Parasite", "Injury", "Clumsy",
           "Decay", "Normality", "Writhe"]
+# "Receive Greed.": a named curse, not "Receive a random Curse". Groups: how many (or None), its name.
+CURSE_GIVEN = re.compile(r"\b(?:Receive|Obtain|Gain)\s+(?:an?\s+|(\d)\s+)?(" + "|".join(CURSES[1:]) + r")\b")
 
 
 @dataclass

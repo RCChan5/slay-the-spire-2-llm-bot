@@ -36,7 +36,8 @@ def _data():
     by_card = {_norm(c["name"]): c for c in cards}
     tier_by_id = tiers.get("by_id", {})
     by_monster = {_norm(m["name"]): m for m in monsters}
-    by_relic = {_norm(r["name"]): r for r in relics}
+    # Fakes ("Anchor???": 4 Block, the real Anchor: 10) get a key of their own, or they would hide the real ones.
+    by_relic = {_norm(r["name"]) + ("?" if "?" in r["name"] else ""): r for r in relics}
     guide_path = CONTEXT / "ironclad_play_guide.md"
     guide = guide_path.read_text(encoding="utf-8") if guide_path.exists() else ""
     return by_card, tier_by_id, by_monster, by_relic, guide
@@ -81,8 +82,35 @@ def monster(name: str) -> dict | None:
     return _find(_data()[2], name)
 
 
-def relic(name: str) -> dict | None:
-    return _find(_data()[3], name)
+def is_monster(name: str) -> bool:
+    """Exactly this name is in the monster list (monster() also takes names that are only close)."""
+    return _norm(name) in _data()[2]
+
+
+def relic(name: str, text: str = "") -> dict | None:
+    """text: its description as read on screen. It decides between a relic and its fake of the same name."""
+    table = _data()[3]
+    real = _find({k: r for k, r in table.items() if not k.endswith("?")}, name)
+    fake = _find({k[:-1]: r for k, r in table.items() if k.endswith("?")}, name)
+    if not (real and fake) or _norm(real["name"]) != _norm(fake["name"]):
+        return fake if fake and ("?" in name or not real) else real
+    if text:
+        like = [difflib.SequenceMatcher(None, _norm(r["text"]), _norm(text)).ratio() for r in (real, fake)]
+        numbers = [set(re.findall(r"\d+", r["text"])) <= set(re.findall(r"\d+", text)) for r in (real, fake)]
+        if numbers[0] != numbers[1]:
+            return real if numbers[0] else fake
+        if abs(like[0] - like[1]) > 0.1:
+            return real if like[0] > like[1] else fake
+    return fake if "?" in name else real
+
+
+def relic_in(tooltip: str) -> dict | None:
+    """The relic a tooltip is about: its name comes first, then its description."""
+    words = tooltip.split()
+    for k in (4, 3, 2, 1):
+        if len(words) >= k and (r := relic(" ".join(words[:k]), " ".join(words[k:]))):
+            return r
+    return None
 
 
 def card_line(name: str) -> str:
@@ -97,6 +125,16 @@ def card_line(name: str) -> str:
     text = " ".join(text.split())  # one line: a two-line card text read as two prompt lines
     return (f"{name}: cost {cost if cost is not None else 'unplayable'}, {c.get('type', '?')}"
             + (f", tier {t}" if t else "") + f". {text}")
+
+
+@lru_cache(maxsize=1)
+def power_names() -> tuple[str, ...]:
+    """Every power that a monster starts with or gives with a move."""
+    out = set()
+    for m in _data()[2].values():
+        out |= {p.get("power") for p in m.get("starting_powers") or [] if isinstance(p, dict)}
+        out |= {q.get("power") for x in m.get("moves") or [] for q in x.get("effects") or [] if isinstance(q, dict)}
+    return tuple(sorted(p for p in out if isinstance(p, str) and len(p) > 2))
 
 
 def monster_names() -> list[str]:

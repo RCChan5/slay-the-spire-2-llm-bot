@@ -38,6 +38,7 @@ class Effects:
     exhaust: bool = False
     upgrades_hand: bool = False  # "Upgrade a card in your Hand" (Armaments)
     clears_hand: int = 0  # how many cards from the hand it discards or exhausts ("Exhaust 1 card", ...)
+    cheaper: int = 0  # "Costs N less for each Attack played this turn" (Stomp)
     unplayable: bool = False
     known: bool = False  # text was read and at least one effect understood
     text: str = ""
@@ -88,6 +89,8 @@ def parse(text: str, kind: str = "") -> Effects:
     e.upgrades_hand = bool(re.search(r"Upgrade\s*(a|\d+|ALL)\s*cards?\s*in\s*your\s*Hand", t, re.I))
     m = re.search(r"(Exhaust|Discard)\s*(a|\d+)\s*(random\s*)?cards?", t, re.I)
     e.clears_hand = (1 if m.group(2).lower() == "a" else int(m.group(2))) if m else 0
+    m = re.search(r"Costs?\s*(\d+)?\D{0,12}?less.{0,25}?each Attack played this turn", t, re.I)
+    e.cheaper = int(m.group(1) or 1) if m else 0
     e.end_hurt = _num(r"end of your turn.{0,40}?take\s*(\d+)\s*damage", t)
     m = re.search(r"end of your turn.{0,40}?lose\s*(\d+)\s*HP(\s*for each card)?", t, re.I)
     if m:
@@ -136,13 +139,21 @@ def is_minus(n: int, cards: list[tuple[int, int]], share: float = 1.0) -> bool |
     return None if votes == 0 else votes > 0
 
 
+def doubled_digit(n: int, cards: list[tuple[int, int]]) -> int:
+    """Strength read as 13 when every attack shows +3: a digit too many. cards: as in is_minus, without Weak. Returns
+    the Strength the cards show, or n."""
+    shown = {now - base for now, base in cards}
+    s = shown.pop() if len(shown) == 1 else 0
+    return s if n > 9 and 0 < s < n and str(n).endswith(str(s)) else n
+
+
 def fill_from_known(e: Effects, known_text: str, kind: str = "") -> Effects:
     """Fill what the screen read missed from the card list's text: end-of-turn damage or HP loss (Infection,
     Burn, Beckon, Regret) and play conditions. The hovered text once came out with its words out of order."""
     if not known_text:
         return e
     k = parse(known_text, kind)
-    for f in ("end_hurt", "end_loss", "loss_per_card"):
+    for f in ("end_hurt", "end_loss", "loss_per_card", "cheaper"):
         if not getattr(e, f) and getattr(k, f):
             setattr(e, f, getattr(k, f))
     if not e.condition and k.condition:

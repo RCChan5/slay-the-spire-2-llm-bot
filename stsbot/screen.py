@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from .relicrules import NONE, Rules
 from .cards import Effects
 from .ocr import Line
 
@@ -81,6 +82,14 @@ class Combat:
     player_x: float = 0.25
     statuses: dict[str, int] = field(default_factory=dict)
     status_slots: list[tuple[float, float, int]] = field(default_factory=list)
+    tender: bool = False  # each card played lowers Strength and Dexterity by 1 until the end of the turn
+    double_in: int | None = None  # turns until the next block card is doubled (0: now, None: never; turnwatch.py)
+    double_every: int = 0  # turns that doubling then sleeps (0: it does not come back)
+    relics: Rules = NONE  # what the relics do in a fight (relicrules.py)
+    attacks: int = 0  # Attacks, Skills and all cards played this turn, and Powers this fight
+    skills: int = 0
+    played: int = 0
+    powers: int = 0
 
     def summary(self) -> str:
         hand = ", ".join(f"{c.name}({c.cost})" for c in self.hand)
@@ -116,11 +125,13 @@ def screen_kind(lines: list[Line], W: int, H: int) -> str:
         return "treasure_open"
     if re.search(r"what\s*shall", texts):  # "What shall I do?" (OCR sometimes drops the I)
         return "campfire"
-    if "card to upgrade" in texts:
+    # The lists say it at the very bottom; higher up it is an event's option ("Choose a card to Transform.", Symbiote).
+    bottom = " | ".join(l.text for l, fx, fy in _frac(lines, W, H) if fy > 0.85).lower()
+    if "card to upgrade" in bottom:
         return "upgrade_select"
-    if "card to remove" in texts:  # before "choose a card": this one takes a card away
+    if "card to remove" in bottom:  # this one takes a card away
         return "remove_select"
-    if "choose a card" in texts:
+    if re.search(r"choose a card(?!\s*to\b)", texts):
         return "card_choice"
     if "loot!" in texts or texts.startswith("loot") or " | loot" in texts:
         return "loot"
@@ -136,13 +147,20 @@ def screen_kind(lines: list[Line], W: int, H: int) -> str:
     if words & {"ironclad", "silent", "defect", "regent", "necrobinder", "the ironclad", "the silent",
                 "the defect", "the regent", "the necrobinder"}:  # the big name, read as one or two lines
         return "char_select"
-    if re.search(r"\b(vanquished|consciousness fades|defeat|victory|game over|you died|slain|conquered|"
-                 r"inadequately prepared)\b", texts) or any(re.fullmatch(r"defeated\W*", w) for w in words):
+    end = re.compile(r"\b(vanquished|consciousness fades|defeat|victory|game over|you died|slain|conquered|"
+                     r"inadequately prepared)\b")
+    # With HP left only a short line of its own counts: an event told of insects "sensing defeat" (Bugslayer).
+    alive = any((m := FRAC.match(l.text.strip())) and int(m.group(1)) > 0 for l, fx, fy in _frac(lines, W, H)
+                if fy < 0.06 and fx < 0.2)
+    if any(end.search(w) and (not alive or len(w.split()) <= 3) for w in words | ({texts} if not alive else set())) or any(
+            re.fullmatch(r"defeated\W*", w) for w in words):
         return "game_over"
     # The title changes ("Desecrated", "Defeated!"), the buttons do not. An event's options stand further right.
     # "Main Menu" comes with the run's points, so with many lines; "Continue" could be a button of something else then.
     low = {l.text.strip().lower().rstrip(".!") for l, fx, fy in _frac(lines, W, H) if 0.4 < fx < 0.6 and fy > 0.7}
-    if "main menu" in low or ("continue" in low and len(lines) <= 8):
+    dead = any((m := FRAC.match(l.text.strip())) and int(m.group(1)) == 0 for l, fx, fy in _frac(lines, W, H)
+               if fy < 0.06 and fx < 0.2)  # "Devastation" came with ten lines
+    if "main menu" in low or ("continue" in low and (dead or len(lines) <= 8)):
         return "game_over"
     if "neow" in texts and not re.search(r"\bproceed\b", texts):
         return "neow"

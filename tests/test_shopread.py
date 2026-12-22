@@ -286,6 +286,50 @@ check("a card is chosen, nothing confirmed yet", (g.chosen, g.confirms), ("Defen
 b.deck_select_step(None, g.lines(), W, H, g.prompt)
 check("then it is confirmed once", (g.done, g.confirms), ("Defend+", 1))
 
+# Dolly's Mirror in a shop, run 5 of 2026-12-22: no big picture of the chosen card, only the check mark.
+class Marked(Grid):
+    def lines(self):
+        big_one, self.chosen = self.chosen, None
+        out = super().lines()
+        self.chosen = big_one
+        return [] if self.done else out
+
+
+g = Marked(DECK, "Select 1 card to Copy.")
+b = at_grid(g)
+b.state.save = lambda: None
+n = len(b.state.deck.cards)
+b.deck_select_step(None, g.lines(), W, H, g.prompt)
+check("the marked card is copied, once, and tracked", (g.done, g.confirms, [c.name for c in b.state.deck.cards][n:], b.grid_pick),
+      ("Defend+", 1, ["Defend+"], None))
+
+# Gambler's Brew, run 6 of 2026-12-22: "Choose any number of cards to replace." was taken for a turn for an hour.
+from types import SimpleNamespace as NS
+
+hand, clicks = ["Strike", "Defend", "Spore Mind", "Bash", "Strike"], []
+
+
+def hand_click(win, x, y):
+    if abs(x - botmod.CONFIRM[0]) < 0.02:
+        clicks.append("check mark")
+    else:
+        clicks.append(hand.pop(round((x - 0.3) / 0.1)))
+
+
+b = at_grid(Grid([], ""))
+b.prompt_tries = 0
+b.read = lambda img: (None, W, H)
+real_read, real_card, real_inputs = botmod.read_combat, botmod.cx.card, botmod.inputs
+botmod.read_combat = lambda *a: NS(hand=[NS(name=n, x=0.3 + 0.1 * i, y=0.82) for i, n in enumerate(hand)])
+botmod.cx.card = lambda n: {"type": "Curse"} if n == "Spore Mind" else {"type": "Attack"}
+botmod.inputs = NS(click=hand_click)
+while "check mark" not in clicks:
+    b.any_number_step(None, None, W, H)
+botmod.read_combat, botmod.cx.card, botmod.inputs = real_read, real_card, real_inputs
+check("curses and Strikes are replaced one by one, then the check mark", (clicks, hand),
+      (["Strike", "Spore Mind", "Strike", "check mark"], ["Defend", "Bash"]))
+check("the prompt", bool(botmod.ANY_NUMBER.search("Choose any number of cards to replace.")), True)
+
 UP = ["Strike"] * 4 + ["Defend"] * 4 + ["Spite", "Pommel Strike", "Taunt", "Anger"]
 for slip, name in ((0, "straight away"), (1, "after a click that hit the row above")):
     g = Grid(UP, "Choose a card to Upgrade.", slip=slip)
@@ -301,6 +345,45 @@ b = at_grid(g)
 b.upgrade_step(None, g.lines(), W, H)
 check("the card upgraded in the game is the one recorded",
       [c.name for c in b.state.deck.cards if c.name.endswith("+")], [g.done + "+"])
+
+# ---------- the relic bar
+real_relic_in = cx.relic_in
+cx.relic_in = lambda text: next(({"name": n} for n in ("Burning Blood", "Vajra", "Sai") if text.startswith(n)), None)
+bar, hovered = [], []
+
+
+def bar_tooltip(x, y, region):
+    k = round((x - botmod.RELIC_X0) / botmod.RELIC_DX)
+    hovered.append(k)
+    return bar[k] if k < len(bar) else ""
+
+
+b = Bot.__new__(Bot)
+b.relics, b.relic_slots, b.relic_end = [], -1, 0
+b.tooltip, b.move, b.say, b.log = bar_tooltip, lambda *a: None, lambda m: None, lambda **k: None
+ROCK = "Odd Rock Gain one gold every turn."
+bright = np.full((720, 1280, 3), 200, np.uint8)  # the map behind the bar: every place looks filled
+bar[:] = ["Burning Blood Heal 6 HP.", ROCK, "Vajra Gain 1 Strength.", "B", "3 Legend", "Unknown"]
+b.read_relics(bright)
+check("scraps of the map are no relics, an unknown relic is", b.relics, ["Burning Blood", ROCK, "Vajra"])
+check("two empty places end the bar", hovered, [0, 1, 2, 3, 4])
+hovered.clear()
+b.read_relics(bright)
+check("nothing new: one look at the next place", (hovered, len(b.relics)), ([3], 3))
+bar[3] = "Sai Gain 7 Block."
+b.read_relics(bright)
+check("a new relic on a bright map is found", b.relics, ["Burning Blood", ROCK, "Vajra", "Sai"])
+dark = bright.copy()
+dark[:, int(1280 * (botmod.RELIC_X0 + 3.5 * botmod.RELIC_DX)):] = 0
+b.read_relics(dark)
+hovered.clear()
+b.read_relics(dark)
+check("a dark map: no look at all while the count stays", (hovered, len(b.relics)), ([], 4))
+bar[1] = ""
+b.relic_slots = -1
+b.read_relics(bright)
+check("one unread place does not end the bar", b.relics, ["Burning Blood", "Vajra", "Sai"])
+cx.relic_in = real_relic_in
 
 print(f"test_shopread: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

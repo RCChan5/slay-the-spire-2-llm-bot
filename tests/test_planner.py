@@ -146,6 +146,16 @@ whirl = next(p for p in opts if p.actions and c.hand[p.actions[0].card].name == 
 bash = next(p for p in opts if p.actions and c.hand[p.actions[0].card].name == "Bash")
 check("Slippery: Whirlwind's 2 hits use stacks, Bash alone deals 1", ("deal 2" in whirl.why, "deal 1" in bash.why), (True, True))
 
+# Soul Fysh, run 5 of 2026-12-22: Stomp gets cheaper with each Attack, and Intangible lets a hit deal only 1.
+STOMP = ("Stomp", 3, "Deal 12 damage to ALL enemies. Costs 1 less for each Attack played this turn.", "Attack")
+c = Combat(60, 80, 0, 3, 3, 4, hand(STOMP, S), [Enemy(18, 211, 0.7, 0.7, 30, 1)])
+best = plan_turn(c)
+check("Strike first makes Stomp cost 2: a kill", ([c.hand[a.card].name for a in best.actions], "kill 1" in best.why),
+      (["Strike", "Stomp"], True))
+fysh = Enemy(60, 211, 0.7, 0.7, 0, 1)
+fysh.statuses["Intangible"] = 1
+check("a hit on Intangible deals 1", "deal 1," in plan_turn(Combat(60, 80, 0, 2, 3, 5, hand(B), [fysh])).why, True)
+
 # Cards that hurt at the end of the turn.
 from stsbot.cards import parse as _parse
 bk = _parse("At the end of your turn, if this is in your Hand, lose 6 HP.", "Status")
@@ -236,6 +246,10 @@ check("Dexterity -4: Defend shows 1", is_minus(4, [(1, 5), (4, 8)]), True)
 check("Dexterity +4: Defend shows 9", is_minus(4, [(9, 5)]), False)
 check("with Frail: 5 + 4 gives 6", is_minus(4, [(6, 5)], 0.75), False)
 check("a card whose number was not read says nothing", is_minus(4, [(5, 5)]), None)
+from stsbot.cards import doubled_digit  # noqa: E402
+
+check("Strength 13 when the attacks show +3", doubled_digit(13, [(9, 6), (11, 8)]), 3)
+check("a real Strength 13 stays", (doubled_digit(13, [(19, 6)]), doubled_digit(13, []), doubled_digit(3, [(9, 6)])), (13, 13, 3))
 cx.available = lambda: True
 cx.card = lambda n: {"Defend": {"type": "Skill", "text": "Gain 5 Block."}, "Strike": {"type": "Attack", "text": "Deal 6 damage."}}.get(n)
 b = SimpleNamespace(minus={})
@@ -260,6 +274,27 @@ check("a title never seen before: the button tells", (screen_of("Desecrated", "C
       screen_of(*["more"] * 9, "Continue")), ("game_over", "game_over", "unknown"))
 check("the last end screen, with the run's points", screen_of("Desecrated", *["Floors climbed 17"] * 12, "Main Menu"), "game_over")
 check("a story about someone defeated is none", screen_of("It was defeated long ago.", "Leave"), "unknown")
+
+TOP = Line("88/98", (150, 20, 80, 20), 1.0)
+BUGS = [Line(t, (1100, 300 + 90 * i, 500, 40), 1.0) for i, t in enumerate(("Bugslayer", "The insects, sensing defeat, scatter.", "Leave"))]
+check("an event that tells of defeat, with HP left (run 6)", (screen_kind([TOP] + BUGS, 1920, 1080), screen_kind(BUGS, 1920, 1080)),
+      ("unknown", "game_over"))
+check("a short title counts with HP left", screen_kind([TOP, Line("Victory!", (900, 300, 200, 40), 1.0)], 1920, 1080), "game_over")
+
+DEAD = [Line("0/80", (150, 20, 80, 20), 1.0)] + [Line(t, (900, 250 + 50 * i, 120, 30), 1.0) for i, t in enumerate(
+    ("Devastation", "Death is whimsical today.", "99", "2", "10", "5", "Anchor", "1"))] + [Line("Continue", (900, 900, 120, 40), 1.0)]
+check("a new title with many lines, and no HP left", (screen_kind(DEAD, 1920, 1080), screen_kind([TOP] + DEAD[1:], 1920, 1080)),
+      ("game_over", "unknown"))
+
+def asks_for(text, fy):
+    return screen_kind([TOP, Line("Symbiote", (300, 200, 200, 40), 1.0), Line(text, (1100, int(fy * 1080), 400, 30), 1.0)], 1920, 1080)
+
+
+check("an event's option speaks of choosing a card (Symbiote, run 7)", [asks_for(f"Choose a card to {w}.", 0.7)
+      for w in ("Transform", "Upgrade", "Remove")], ["unknown"] * 3)
+check("the card lists say it at the bottom", [asks_for(f"Choose a card to {w}.", 0.96) for w in ("Upgrade", "Remove")],
+      ["upgrade_select", "remove_select"])
+check("the card reward", asks_for("Choose a Card", 0.2), "card_choice")
 
 # The boss's zoomed-out fight, run 4: Strength 3 under the bar was read as 3 block.
 from stsbot.screen import read_combat  # noqa: E402

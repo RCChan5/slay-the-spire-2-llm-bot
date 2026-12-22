@@ -62,20 +62,21 @@ from stsbot import bot as botmod
 from types import SimpleNamespace as NS
 
 b4 = Bot.__new__(Bot)
+b4.watch = botmod.TurnWatch()
 b4.play, b4.text_turn, b4.say, damage, hovers = True, 1, lambda m: None, 6, []
-b4.text_cache = {("Strike", ()): ("Attack", "Deal 6 damage."), ("Bash", ()): ("Attack", "Deal 8 damage. Apply 2 Vulnerable.")}
+b4.text_cache = {("Strike", (), ((), False)): ("Attack", "Deal 6 damage."), ("Bash", (), ((), False)): ("Attack", "Deal 8 damage. Apply 2 Vulnerable.")}
 def hover(c, card):
     hovers.append(card.name)
     b4.text_cache[b4.text_key(c, card)] = ("Attack", f"Deal {damage} damage.")
     return b4.text_cache[b4.text_key(c, card)]
 b4.card_text = hover
 hand = [NS(name="Defend"), NS(name="Strike"), NS(name="Bash")]
-b4.recheck_texts(NS(turn=2, hand=hand, statuses={}))
+b4.recheck_texts(NS(turn=2, hand=hand, statuses={}, double_in=None))
 check("same damage next turn: the kept texts stay", (hovers, len(b4.text_cache)), (["Strike"], 2))
 damage = 4
-b4.recheck_texts(NS(turn=2, hand=hand, statuses={}))
+b4.recheck_texts(NS(turn=2, hand=hand, statuses={}, double_in=None))
 check("checked once a turn", len(hovers), 1)
-b4.recheck_texts(NS(turn=3, hand=hand, statuses={}))
+b4.recheck_texts(NS(turn=3, hand=hand, statuses={}, double_in=None))
 check("Shrink: less damage, so every card is read again", list(b4.text_cache.values()), [("Attack", "Deal 4 damage.")])
 
 botmod.find_game = lambda: botmod.GameWindow(1, "g", 0, 0, 1920, 1080)
@@ -138,6 +139,12 @@ botmod.cx = NS(available=lambda: True, relic=lambda n: {"name": n, "text": texts
 pael = [Line(t, (int(x * 1867) - 50, int(y * 1050) - 10, 100, 20), 1.0) for t, x, y in PAEL]
 offers = botmod.ancient_offers(pael, 1867, 1050)
 check("an Ancient's three relics", [o.title for o in offers], ["Pael's Tears", "Pael's Tooth", "Pael's Blood"])
+wing = {"Pael's Tears": "Gain energy.", "Pael's Wing": "You may sacrifice card rewards to Pael."}
+texts.update(wing)
+winged = [Line(t, (800, int(y * 1050), 100, 20), 1.0) for t, y in (("Pael's Tears", 0.726), (wing["Pael's Tears"], 0.755),
+          ("Pael's Wing", 0.814), (wing["Pael's Wing"], 0.844))]
+check("an Ancient whose gift speaks of card rewards", (screen_kind(winged, 1867, 1050),
+      [o.title for o in botmod.ancient_offers(winged, 1867, 1050)]), ("reward", ["Pael's Tears", "Pael's Wing"]))
 check("no Ancient on another screen", botmod.ancient_offers(pael[:3], 1867, 1050), [])
 b5, asked, clicked = Bot.__new__(Bot), [], []
 b5.play, b5.win, b5.say, b5.grid_tries, b5.state = True, None, lambda m: None, (-1, "", 0), NS(floor=18)
@@ -252,6 +259,23 @@ check("an unknown screen goes to the LLM soon, others later", [asks_llm(*a) for 
 check("the LLM's thinking time does not count as stuck", [asks_llm("combat", 130, True, 60), asks_llm("combat", 160, True, 60)],
       [False, True])
 
+
+def asks_idle(kind, secs, thought=0.0):
+    """The same, when the screen reads differently each time and no step has worked for this many seconds."""
+    b, asked = Bot.__new__(Bot), []
+    b.play, b.use_ding, b.dinged, b.unstick_tries, b.unstick_tried, b.name_cache = True, False, False, 0, [], {}
+    b.say, b.log = lambda m: None, lambda **k: None
+    b.try_unstick = lambda why: asked.append(why) or True
+    b.same_sig, b.same_since, b.idle_since = ("before", ()), time.time(), time.time() - secs
+    b.busy_seen = botmod.llm.busy - thought
+    b.watch_progress([], 1050, kind)
+    return bool(asked)
+
+
+check("text that flickers does not hide a screen where nothing works", [asks_idle(*a) for a in (
+    ("card_choice", 91), ("card_choice", 60), ("card_choice", 130, 60), ("combat", 200), ("map", 200))],
+      [True, False, False, False, False])
+
 # "Choose 2 cards to Remove." (the Amalgamator event), as read on the Mac.
 def card_at(x, name):
     return [Line(name, (int(x * 1867) - 40, 295, 80, 24), 1.0), Line("Attack", (int(x * 1867) - 30, 448, 60, 24), 1.0)]
@@ -301,6 +325,11 @@ b6.track_event_card("Neow", NS(title="Large Capsule", text="Obtain 2 random Reli
                                "to your Deck. | Obtain 2 random Relics. Add an additional Strike and Defend to your Deck."))
 check("Large Capsule's Strike and Defend are tracked as cards the deck knows",
       [(c.name, bool(c.text)) for c in b6.state.deck.cards][-2:], [("Strike", True), ("Defend", True)])
+b6.state = Run(floor=4)
+b6.state.save = lambda: None
+b6.track_event_card("Sunken Treasury", NS(title="Second Chest", text="Gain 356 Gold. Receive Greed."))
+b6.track_event_card("Other", NS(title="Curse", text="Obtain a random Curse. Gain 60 Gold."))
+check("a curse an event gives is tracked", [c.name for c in b6.state.deck.cards][len(Deck.starter().cards):], ["Greed"])
 left = []
 for act, act_floor, floor in ((1, 0, 1), (1, 0, 16), (2, 18, 18), (2, 18, 20), (2, 18, 33)):
     b6.state = NS(act=act, act_floor=act_floor, floor=floor)
@@ -308,6 +337,15 @@ for act, act_floor, floor in ((1, 0, 1), (1, 0, 16), (2, 18, 18), (2, 18, 20), (
 check("rooms left before the boss", left, [15, 0, 14, 12, 0])
 
 from stsbot.status import name_from_tooltip
+real_monster, real_is = botmod.cx.monster, botmod.cx.is_monster
+botmod.cx.is_monster = lambda n: n in ("Bowlbug (Rock)", "Terror Eel", "Rocket")
+botmod.cx.monster = lambda n: n in ("Bowlbug (Rock)", "Bowlbug (Rcck)", "Terror Eel", "Rocket", "(Rock)", "(Rcck)") or None  # close ones too
+check("the monster's name among other words", [botmod.known_ending(t.split()) for t in (
+    "ttacks any Bowlbug (Rock)", "Bowlbug (Rock) ecomes", "Bowlbug (Rock)", "any Bowlbug (Rcck)", "Some New Thing", "")],
+      ["Bowlbug (Rock)"] * 3 + ["Bowlbug (Rcck)", "New Thing", ""])
+botmod.cx.monster, botmod.cx.is_monster = real_monster, real_is
+check("Plow's text names Strength", name_from_tooltip("Plow When this enemy has taken 150 damage it is stunned and loses all Strength."), "Plow")
+check("Vigor is a status", name_from_tooltip("22 Vigor Terror Eel's next Attack deals 6 additional damage."), "Vigor")
 check("status tooltips: the title, not a status in the text", [name_from_tooltip(t, ["Reattach"]) for t in (
     "Rupture Whenever you lose HP on your turn, gain 1 Strength.", "Strength Increases attack damage by 3.",
     "Something New At the start of your turn, gain 2 Strength.", "Reattach Revives with 25 HP.",
