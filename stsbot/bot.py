@@ -668,7 +668,8 @@ class Bot:
         pick, reason, source = 0, "first card", "rules"
         if self.use_llm:
             st = self.state
-            pick, reason, source = decide_deck_select(prompt, effect, names, st.deck, st.build, 0)
+            pick, reason, source = decide_deck_select(prompt, effect, names, st.deck, st.build, 0,
+                                                      st.notes.run_lines())
         self.say(f"deck select: {prompt} ({effect}) -> {source}: {names[pick]} ({reason})")
         self.log(kind="deck_select", prompt=prompt, effect=effect, pick=names[pick], source=source, reason=reason)
         if not self.play:
@@ -705,7 +706,7 @@ class Bot:
                 from .builds import tier_value
                 i = max(range(len(names)), key=lambda k: tier_value(names[k]) or 0.0)  # the highest-rated card
                 if self.use_llm:
-                    i = decide_deck_select(prompt, "", names, st.deck, st.build, i)[0]
+                    i = decide_deck_select(prompt, "", names, st.deck, st.build, i, st.notes.run_lines())[0]
             picks.append(left[i or 0])
         chosen = [clean_name(g.name) for g in picks]
         self.say(f"card choice: {prompt} -> {', '.join(chosen)}")
@@ -820,7 +821,8 @@ class Bot:
         if self.use_llm and len(names) > 1:
             c = read_combat(lines, W, H)
             if c is not None:
-                pick, reason, source = decide_pile_pick(prompt, names, c, list(self.name_cache.values()), fallback)
+                pick, reason, source = decide_pile_pick(prompt, names, c, list(self.name_cache.values()), fallback,
+                                                        notes=self.state.notes.fight_lines())
         self.say(f"  {source}: {names[pick]} ({reason})")
         self.log(kind="pile_pick", prompt=prompt, cards=names, pick=names[pick], source=source, reason=reason)
         if not self.play:
@@ -977,6 +979,8 @@ class Bot:
             self.log(kind="potion_failed", potion=p.name)
             p.failed = True
             return False
+        self.state.notes.played(c.turn, p.name + aim)
+        self.state.save()
         self.belt.pop(p.slot, None)
         self.belt_tries.pop(p.slot, None)
         if p.opens_choice:
@@ -1018,7 +1022,7 @@ class Bot:
                 pick, reason, source = decide_pile_pick(
                     "Choose one of these cards to add to your Hand now, for this fight only. (It is usually free to play "
                     "this turn.) Pick the one that helps most right now.", names, c, list(self.name_cache.values()), best,
-                    {n: o.text for n, o in zip(names, offers)})
+                    {n: o.text for n, o in zip(names, offers)}, self.state.notes.fight_lines())
             self.say(f"fight choice: {', '.join(names)}; {source}: {names[pick]} ({reason})")
             self.log(kind="fight_choice", cards=names, pick=names[pick], source=source, reason=reason)
             point = offers[pick].x, offers[pick].y + 0.12
@@ -1050,7 +1054,8 @@ class Bot:
         st = self.state
         out, reason, source = fallback, "the rules' choice", "rules"
         if self.use_llm:
-            out, reason, source = decide_swap(new, held, st.hp or 1, st.max_hp or 1, st.floor, st.build, fallback)
+            out, reason, source = decide_swap(new, held, st.hp or 1, st.max_hp or 1, st.floor, st.build, fallback,
+                                              st.notes.run_lines())
         self.say(f"  belt full, {name} offered: " + (f"throwing out {held[out].name}" if out is not None else "leaving it")
                  + f" ({reason}) [{source}]")
         self.log(kind="potion_swap", new=name, text=text, held=[p.name for p in held], source=source, reason=reason,
@@ -1128,8 +1133,9 @@ class Bot:
                 if match:
                     card.name = match[0]
         t0 = time.time()
+        names: list[str] = []
         if self.play and self.use_llm:
-            self.enemy_names(c)  # once per fight (cached); also names status icons from the monster data
+            names = self.enemy_names(c)  # once per fight (cached); also names status icons from the monster data
         self.enrich(img, c)
         self.reread_intents(c)
         saved = {d.name: (d.kind, d.text) for d in self.state.deck.cards}
@@ -1169,6 +1175,8 @@ class Bot:
                 self.say(f"  LLM would play: {what} ({ch.reason}) [{llm.last['seconds']:.1f}s]")
             return False
         self.fighting, self.last_fight = True, c
+        self.state.notes.see_fight(c, names, self.state.floor, self.fight_kind(c))
+        self.state.save()
         belt = self.fight_belt(img)
         spend = spend_reason(self.fight_kind(c), len(belt), belt_slots(img, self.state.ascension), hp_cost(plan), c.hp)
         potions = [p for p in belt if p.usable] if spend else []  # an empty belt, or nothing to spend them on: no question
@@ -1216,7 +1224,8 @@ class Bot:
                 if nudge:
                     self.potion_nudges.add(c.turn)
                 ch = decide_fight(c, options, names, self.relics, plan, new_cards, self.fight_build_plan(),
-                                  potions, spend, belt_slots(img, self.state.ascension), len(belt), nudge)
+                                  potions, spend, belt_slots(img, self.state.ascension), len(belt), nudge,
+                                  self.state.notes.fight_lines())
             if potions and ch.potion is None and rule.potion is not None and (
                     ch.source == "simulator"
                     or (spend == "emergency" and not any(isinstance(s, PotionStep) for s in ch.rest))):
@@ -1243,7 +1252,8 @@ class Bot:
             secs = "" if ch.source == "llm plan" else f" [{llm.last['seconds']:.1f}s]"
             self.say(f"  {ch.source}: {what} ({ch.reason}){secs}")
             self.log(kind="llm_fight", choice=what, reason=ch.reason, source=ch.source, enemies=list(self.name_cache.values()),
-                     seconds=round(llm.last["seconds"], 2), error=llm.last["error"])
+                     seconds=round(llm.last["seconds"], 2), error=llm.last["error"],
+                     prompt_tokens=llm.last["tokens"])
         self.times["think"] = time.time() - t0
         t0 = time.time()
         if first is not None:
@@ -1262,6 +1272,9 @@ class Bot:
                 self.remember_pointer()
                 self.move(*REST)
                 if self.card_was_played(c):
+                    aim = "" if a.target is None else f" -> enemy {a.target + 1}"
+                    self.state.notes.played(c.turn, card.name + aim)
+                    self.state.save()
                     break
                 self.say(f"  {card.name} did not play (drop {i + 1} of {len(drops)} missed)")
             else:
@@ -1274,6 +1287,8 @@ class Bot:
         else:
             self.guard()
             inputs.click(self.win, *END_TURN)
+            self.state.notes.turn_ended(c.turn)
+            self.state.save()
             self.remember_pointer()
             self.move(*REST)
             self.turns_played += 1
@@ -1342,7 +1357,7 @@ class Bot:
         if self.use_llm:
             st = self.state
             lc = decide_pick(offers, st.deck, st.floor, st.build, st.build_floor, can_skip, st.hp or 1,
-                             st.max_hp or 1, ch.pick, self.relics)
+                             st.max_hp or 1, ch.pick, self.relics, st.notes.run_lines())
             if lc.build != st.build:
                 if lc.build != "flexible" and st.floor >= 4:
                     st.build_floor = st.floor  # committed (or a commitment with no pieces changed): it sticks
@@ -1362,6 +1377,9 @@ class Bot:
         if not self.play:
             return False
         self.guard()
+        self.state.notes.pick(self.state.floor, None if ch.pick is None else offers[ch.pick].name,
+                              [o.name for o in offers], lc.reason if self.use_llm and lc.source == "llm" else "")
+        self.state.save()
         if ch.pick is None:
             inputs.click(self.win, *CHOICE_SKIP)
             self.card_skipped = True  # the loot screen keeps the card row: do not open it again
@@ -1659,7 +1677,7 @@ class Bot:
         pick, reason, source = 0, "the only relic" if len(relics) == 1 else "the first relic", "rules"
         if self.use_llm:
             ch = decide_relic(relics, st.deck, st.floor, st.build, st.build_floor, st.hp or 1, st.max_hp or 1,
-                              self.relics, place)
+                              self.relics, place, st.notes.run_lines())
             pick, reason, source = ch.pick, ch.reason, ch.source
             if ch.build != st.build:
                 if ch.build != "flexible" and not st.build_floor:
@@ -1670,6 +1688,9 @@ class Bot:
         self.say(f"  {source}: take {relics[pick][0]} ({reason}) [{llm.last['seconds']:.1f}s]")
         self.log(**log, relics=[n for n, _ in relics], pick=relics[pick][0], reason=reason, source=source,
                  build=st.build)
+        if self.play:
+            st.notes.choice(st.floor, f"took the relic {relics[pick][0]}")
+            st.save()
         return pick
 
     def ancient_step(self, offers) -> None:
@@ -1771,7 +1792,7 @@ class Bot:
         elif self.to_shop and shop is not None:
             pick = pp.RoutePick(shop, f"the nearest shop, in {shop.shops[0] + 1} room(s), as asked", "rules")
         elif self.use_llm:
-            pick = pp.pick_route(routes, st, deck_builds(s.deck.cards).describe())
+            pick = pp.pick_route(routes, st, deck_builds(s.deck.cards).describe(), s.notes.run_lines())
         else:
             pick = pp.RoutePick(routes[0], "highest score by the guide's rules", "rules")
         r = pick.route
@@ -2026,7 +2047,7 @@ class Bot:
         if self.use_llm and len(opts) > 1:
             st = self.state
             ch = decide_event(title, story, [(o.title, o.text) for o in opts], st.deck, st.floor, st.build,
-                              st.hp or 1, st.max_hp or 1, st.gold, i if i is not None else 0)
+                              st.hp or 1, st.max_hp or 1, st.gold, i if i is not None else 0, st.notes.run_lines())
             i, source, reason = ch.option, ch.source, ch.reason
         if i is None:
             i = 0
@@ -2036,6 +2057,8 @@ class Bot:
         if not self.play:
             return False
         self.track_event_card(title, opts[i])
+        self.state.notes.choice(self.state.floor, f"at {title} chose {opts[i].title}")
+        self.state.save()
         self.guard()
         inputs.click(self.win, opts[i].x, opts[i].y)
         self.remember_pointer()
@@ -2265,7 +2288,7 @@ class Bot:
             c.cost = c.cost if isinstance(c.cost, int) else None  # X or unplayable
         self.say(f"shop: {gold} gold; " + ", ".join(f"{w.name or 'removal'} {w.price}" for ws in offered.values() for w in ws))
         if self.use_llm:
-            ch = decide_shop(shop, run)
+            ch = decide_shop(shop, run, st.notes.run_lines())
             buys, why = ch.buys, f"{ch.source}: {ch.reason}"
         else:
             p = sh.plan(shop, run)
@@ -2345,6 +2368,7 @@ class Bot:
             st.gold = left
             self.say(f"  bought {w.name or 'the removal of ' + target} for {gold - left}; {left} gold left")
             self.log(kind="bought", ware=w.kind, name=w.name or target, paid=gold - left, gold=left)
+            st.notes.choice(st.floor, "bought " + (w.name or f"the removal of {target}"))
         st.save()
         return left is not None
 
@@ -2555,6 +2579,11 @@ class Bot:
         if kind != "treasure_open":
             self.chest_looks = 0
         if kind not in ("combat", "enemy_turn", "unknown"):
+            told = self.state.notes.end_fight(self.state.hp)
+            if told:
+                self.state.save()
+                self.say("notes: " + told)
+                self.log(kind="notes", fight=told, run=self.state.notes.run_lines())
             self.name_cache.clear()  # out of the fight: the next fight's enemies are read fresh
             self.fighting, self.belt = False, None  # and so is the belt
             self.intent_cache.clear()  # keyed by turn: the last fight's must not answer for this one

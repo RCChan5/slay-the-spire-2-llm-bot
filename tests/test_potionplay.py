@@ -257,6 +257,16 @@ c.hand.pop(0)
 got.append(turn(b, g, c))
 check("elite: potion, card, potion from one question", ([x[0][0] for x in got], got[0][0][1:], len(prompts)),
       (["throw", "drag", "drink"], ("Fire Potion", 0.85), 1))
+has = "This turn you already played: Fire Potion -> enemy 2, Strike -> enemy 1, Block Potion."
+check("the notes hold what the game took, and are saved", (has in "\n".join(b.state.notes.fight_lines()),
+                                                         Run.load().notes.to_json() == b.state.notes.to_json()), (True, True))
+answers[:] = [{"plan": [], "reason": "r"}] * 2
+turn(b, g, fight(energy=0))
+answers[:] = [{"plan": [{"card": "Strike", "target": 1}], "reason": "r"}]
+prompts.clear()
+turn(b, g, fight(hp=30, turn=2))
+check("the next turn's question tells of this one", ("- Turn 1: played Fire Potion" in prompts[0][1],
+                                                    "lost 10 HP in the enemy turn" in prompts[0][1]), (True, True))
 g = Game([FIRE])
 b = make_bot(g, use_llm=True)
 answers[:] = [{"plan": [{"card": "Strike", "target": 1}], "reason": "r"}]
