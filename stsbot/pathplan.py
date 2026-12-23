@@ -23,6 +23,7 @@ HEAL_BELOW = 0.75  # the user's rule (2026-11-13): below 75% HP, head for a camp
 EASY_POOL = {1: 3, 2: 2, 3: 2}  # normal fights per act that come from the easy pool
 ELITE_TARGET = {1: (3, 2), 2: (3, 2), 3: (2, 2)}  # (strong deck, weak deck)
 RICH = 280  # gold from which a shop is worth a detour
+MUST_SPEND = 500  # gold from which only routes with a shop are asked about, if the rules put one first
 MAX_ROUTES = 20000  # a safety cap on enumeration (real maps have a few hundred routes)
 
 
@@ -301,6 +302,10 @@ def pick_route(routes: list[Route], st: State, deck_note: str, notes: list[str] 
         return RoutePick(None, "no route found", "rules")
     if len(routes) == 1:
         return RoutePick(routes[0], "the only route", "rules")
+    if st.gold >= MUST_SPEND and routes[0].shops:  # run 13: 700 gold, and Qwen4 passed the shop by for a second elite
+        routes = [r for r in routes if r.shops]
+        if len(routes) == 1:
+            return RoutePick(routes[0], f"the only one of these routes with a shop for the {st.gold} gold", "rules")
     ans = llm.ask(ROUTE_SYSTEM, route_prompt(routes, st, deck_note, notes), kind=f"route, act {st.act}",
                   options={**llm.OPTIONS, "num_predict": 200}, careful="route" in llm.CAREFUL_FOR)
     if isinstance(ans, dict):

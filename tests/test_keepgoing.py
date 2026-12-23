@@ -100,6 +100,8 @@ check("a pause with nobody there is not", play(Keeper(0), 16, lambda m: Facts(st
 check("a locked screen is waited for", play(Keeper(0), 600, lambda m: Facts(state="paused", locked=True)), [])
 
 # the end
+check("the game crashed: on it goes once it is open again", play(Keeper(0), 60, lambda m: Facts(
+    running=m < 5, game=m < 5 or m > 40, crashed=5 <= m < 15)), [(46, "start"), (52, "start"), (58, "start")])
 check("the game was closed", play(Keeper(0), 60, lambda m: Facts(running=m < 5, game=m < 5)), [(16, "end")])
 check("a moment without the game's window is not that", play(Keeper(0), 30, lambda m: Facts(**{**busy(m).__dict__, "game": not 5 < m < 9})), [])
 check("the disk is full", play(Keeper(0), 10, lambda m: Facts(free_gb=9)), [(0, "end")])

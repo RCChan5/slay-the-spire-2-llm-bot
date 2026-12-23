@@ -18,6 +18,7 @@ gives up at most one an hour. It leaves the bot alone
 - while someone moves the mouse, and while the screen is locked,
 - during a --hold, or while "installing a fix" is on the dashboard (python -m stsbot.now --installing).
 
+After a crash of the game it waits up to 12 hours for someone to open it again, and then goes on.
 It ends by itself when the game has been closed, the disk is nearly full, macOS takes its permissions away, nothing has
 helped for a day, or after a week.
 Macs only stay awake for it (caffeinate); it changes no setting. Its log is logs/keepgoing.txt.
@@ -51,7 +52,8 @@ AWAY = 15 * MIN  # paused, and the mouse has not moved for this long: nobody is 
 NEXT = 60 * MIN  # between two tries once the first ones did not help
 TRIES = 24  # in a row without anything new, then it ends
 NOTE = 30 * MIN  # an "installing a fix" older than this was left behind
-GAME_GONE = 10 * MIN
+GAME_GONE = 10 * MIN  # someone closed it
+CRASHED = 12 * 60 * MIN  # it closed by itself (run 13): wait for it to be opened again
 WEEK = 7 * 24 * 60 * MIN
 DISK_GB = 15.0  # free
 MEMORY, TO_START = 50.0, 60.0  # percent free: below the first the bot is stopped, and it is started only above the second
@@ -73,6 +75,7 @@ class Facts:
     run: tuple = ()  # HP and gold: a change is progress
     pointer: tuple = (0, 0)
     game: bool = True
+    crashed: bool = False  # the game is gone, and macOS has written a report about it
     held: bool = False
     locked: bool = False
     allowed: bool = True  # macOS lets this process see the screen and use the mouse
@@ -92,6 +95,7 @@ class Keeper:
     def __init__(self, now: float):
         self.begun = self.news = self.moved = self.floor_since = self.progress = now
         self.stopped = self.gone = self.memory = None
+        self.crashed = False
         self.tries, self.last_try = 0, float("-inf")
         self.floor, self.pointer = None, None
         self.seen: deque = deque(maxlen=400)
@@ -124,6 +128,7 @@ class Keeper:
             self.pointer, self.moved = f.pointer, now
         self.stopped = None if f.running else self.stopped or now
         self.gone = None if f.game else self.gone or now
+        self.crashed = not f.game and (self.crashed or f.crashed)
 
         if now - self.begun > WEEK:
             return "end", "a week is over"
@@ -137,7 +142,11 @@ class Keeper:
             self.stopped = None if f.running else now
             return "", ""
         if self.gone:
-            return ("end", "the game is closed") if now - self.gone > GAME_GONE else ("", "")
+            self.news = self.floor_since = self.progress = now
+            self.stopped = None if f.running else now
+            if now - self.gone > (CRASHED if self.crashed else GAME_GONE):
+                return "end", "the game is closed"
+            return "", ""
         if f.free_memory < MEMORY and (self.memory is None or now - self.memory > MEMORY_AGAIN):
             self.memory = self.progress = now
             return "memory", f"only {f.free_memory:.0f}% of memory free"
@@ -214,10 +223,21 @@ def facts(now: float) -> Facts:
     if not game and sys.platform == "darwin":  # on another desktop its window is not in the list
         from stsbot.window_mac import is_game_name
         game = any(is_game_name(p.info["name"]) for p in psutil.process_iter(["name"]))
+    crashed = not game and sys.platform == "darwin" and crash_report(now)
     locked, allowed = mac_session() if sys.platform == "darwin" else (False, True)
     return Facts(running, state.get("state", ""), state.get("why", ""), (read_says(running) or {}).get("lines", []),
-                 run.get("floor") or 0, (run.get("hp"), run.get("gold")), pointer, game, held(now), locked, allowed,
+                 run.get("floor") or 0, (run.get("hp"), run.get("gold")), pointer, game, crashed, held(now), locked, allowed,
                  shutil.disk_usage(ROOT).free / 1e9, free_memory())
+
+
+def crash_report(now: float, folder: Path = Path.home() / "Library/Logs/DiagnosticReports") -> bool:
+    """macOS wrote a report about a crash of the game in the last 15 minutes."""
+    from stsbot.window_mac import is_game_name
+    try:
+        return any(is_game_name(re.split(r"[-_]\d{4}-", p.name)[0]) and now - p.stat().st_mtime < 15 * MIN
+                   for p in folder.glob("*.ips"))
+    except OSError:
+        return False
 
 
 def mac_session() -> tuple[bool, bool]:
