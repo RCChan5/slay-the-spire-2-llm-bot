@@ -2115,6 +2115,16 @@ class Bot:
                 # a campfire was still healing), so no room can be entered. Back to the room, and Proceed again.
                 n = self.room_unfinished[1] + 1 if self.room_unfinished[0] == s.floor else 1
                 self.room_unfinished = (s.floor, n)
+                boss = boss_point(img) if n == 4 else None
+                if boss is not None:  # before the run is given up for it: the boss may be next after all (run 23)
+                    self.say("map: the room lets nobody out; trying the boss once")
+                    self.log(kind="map", choice="boss, as a last try", play=self.play)
+                    self.guard()
+                    inputs.click(self.win, *boss)
+                    self.remember_pointer()
+                    self.move(*REST)
+                    pause(1.5)
+                    return True
                 if n > 3:
                     raise Stuck("the map opens, but the game does not let the bot leave this room")
                 self.say("map: the room is not finished yet; going back to it")

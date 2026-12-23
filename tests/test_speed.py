@@ -411,11 +411,11 @@ check("a damage number floats off, the intent shows again", after_popup([("4x2",
 check("a damage number hides the intent read before", after_popup([], (15, 1)), 15)
 
 
-def map_choice(rooms, tries=0):
+def map_choice(rooms, tries=0, unfinished=0):
     """What the bot clicks on a map with no room to enter, while the campfire's Proceed shows through."""
     b, clicks = Bot.__new__(Bot), []
     b.play, b.draw, b.mapping, b.use_route, b.win, b.last_room = True, False, "plan", False, None, ""
-    b.map_tries, b.room_unfinished = tries, (-1, 0)
+    b.map_tries, b.room_unfinished = tries, (16, unfinished)
     b.state = NS(floor=16, hp=80, max_hp=80, gold=278, ascension=0, deck=Deck.starter(), drawn_floors=[])
     b.say, b.log, b.move = lambda m: None, lambda **k: None, lambda *a: None
     b.frame = b.guard = b.remember_pointer = lambda: None
@@ -427,9 +427,11 @@ def map_choice(rooms, tries=0):
     botmod.pause = lambda s: None
     botmod.inputs = NS(click=lambda win, x, y: clicks.append((x, y)))
     botmod.mapfull = NS(MAX_STEPS=3, scroll_by=lambda *a, **k: None, same_view=lambda a, b: True)
-    b.map_step(None, [Line("Proceed", (1620, 780, 100, 40), 1.0)], 1867, 1050)
-    for n, v in saved.items():
-        setattr(botmod, n, v)
+    try:
+        b.map_step(None, [Line("Proceed", (1620, 780, 100, 40), 1.0)], 1867, 1050)
+    finally:
+        for n, v in saved.items():
+            setattr(botmod, n, v)
     return clicks
 
 
@@ -439,6 +441,15 @@ check("another campfire drawn a little higher is in the same row (run 23)",
       map_choice([Room("rest", 0.45, 0.678, 0.9), Room("rest", 0.6, 0.634, 0.9)]), [(0.492, 0.391)])
 check("the boss click did nothing: back to the campfire", map_choice([fire], tries=1), ["back"])
 check("rooms above that cannot be entered: back to the campfire", map_choice([fire, Room("elite", 0.5, 0.4, 0.9)]), ["back"])
+
+stuck_map = [fire, Room("elite", 0.5, 0.4, 0.9)]
+check("sent back to the room three times: the boss once", map_choice(stuck_map, unfinished=3), [(0.492, 0.391)])
+try:
+    after = map_choice(stuck_map, unfinished=4)
+except botmod.Stuck:
+    after = "stuck"
+check("and stuck after that", after, "stuck")
+
 
 def closed_room(failures, there=True):
     """The planned room cannot be entered: (what the map step gets, whether it plans again, whether it counts as closed)."""
