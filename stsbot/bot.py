@@ -240,6 +240,7 @@ SHIELD = re.compile(r"fensive|\bto\s*(?:gain\s*)?Block\b", re.I)
 WITH_SHIELD = 4  # smaller numbers beside a shield may count status cards
 ROW_ABOVE = 0.07  # a room this much higher on the map is in the next row: rows are 0.13 apart, rooms of one row up to 0.044 (run 23)
 COMMON = {"Strength", "Artifact", "Plating", "Thorns", "Intangible", "Weak", "Vulnerable"}  # any enemy may come by these
+TWO_ICONS, DIGIT = 0.018, 0.005  # a text of two digits is about 0.009 wide, the numbers of two icons are 0.022 apart
 BOSS_DX = 0.028  # the boss's picture is this far right of the floor number (measured on the Mac at 1867x1050)
 
 
@@ -700,6 +701,10 @@ class Bot:
     # ---------- combat details: small numbers, intents, statuses
     def crop_read(self, img, x0, x1, y0, y1, scale):
         """OCR a region (fractions) and return (text, fx, fy) in window fractions, health bars left out."""
+        return [(t, fx, fy) for t, fx, fy, _ in self.crop_boxes(img, x0, x1, y0, y1, scale)]
+
+    def crop_boxes(self, img, x0, x1, y0, y1, scale) -> list:
+        """crop_read, and how wide each text is."""
         H, W = img.shape[:2]
         out = []
         place = int(x0 * W), int(x1 * W), int(y0 * H), int(y1 * H)
@@ -709,7 +714,21 @@ class Bot:
         for l in lines:
             if FRAC.match(l.text.strip()):
                 continue
-            out.append((l.text.strip(), x0 + l.center[0] / W, y0 + l.center[1] / H))
+            out.append((l.text.strip(), x0 + l.center[0] / W, y0 + l.center[1] / H, l.box[2] / W))
+        return out
+
+    def first_icons(self, img, region) -> list:
+        """The numbers of a big enemy's first icons. Those with two digits are looked at again: of seven on saved pictures only
+        two were right, three were two icons read as one (8 and 1 as 81), two had a piece of the icon in front (71)."""
+        out = []
+        for t, fx, fy, width in self.crop_boxes(img, *region, 3.0):
+            if not re.fullmatch(r"\d\d", t):
+                out.append((t, fx, fy))
+            elif width > TWO_ICONS:
+                out += [(t[0], fx - width / 2 + DIGIT / 2, fy), (t[1], fx + width / 2 - DIGIT / 2, fy)]
+            else:
+                near = [n for n in self.crop_read(img, fx - 0.016, fx + 0.016, fy - 0.016, fy + 0.016, 5.0) if DIGITS.match(n[0])]
+                out += [min(near, key=lambda n: abs(n[1] - fx))] if near else [(t, fx, fy)]
         return out
 
     def read_strip(self, img, x: float, others=()) -> list:
@@ -729,7 +748,7 @@ class Bot:
         before = self.strips.get(key)
         if before and before[0].shape == now.shape and before[1] == region and int(cv2.absdiff(before[0], now).max()) < SAME_STRIP:
             return before[2]
-        read = self.crop_read(img, *region, 3.0)
+        read = self.first_icons(img, region) if isinstance(key, tuple) else self.crop_read(img, *region, 3.0)
         self.strips[key] = (now.copy(), region, read)
         return read
 
