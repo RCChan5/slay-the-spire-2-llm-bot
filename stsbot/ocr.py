@@ -37,6 +37,10 @@ class Line:
 
 OUT_OF = re.compile(r"^(\d{1,3})\s*%\s*(\d{1,3})$")
 WHOLE_SCREEN = 1200  # pixels; pictures at least this wide are the whole window, not a crop
+# The least width (at a height of 48) at which crops with a number are read. 96 took 0.8 s less per screen, but on the Mac
+# it read 6 as 26 and 10 as 0 and missed an 11 (2026-12-23). Try another with tools/speedcheck.py and tests/test_fights.py.
+NUMBER_WIDTH = 320
+KNOWN_CROPS = 600  # a look at a fight asks for up to about 200
 
 
 def default_device() -> str:
@@ -67,6 +71,7 @@ class Ocr:
         self.models = models
         self._ocr = None
         self._rec = None
+        self._known: dict[tuple, tuple[str, float]] = {}  # (shape, pixels) of a number's crop -> what it says
 
     def _load_onnx(self):
         from rapidocr import RapidOCR
@@ -108,10 +113,30 @@ class Ocr:
                 for found in zip(res["rec_texts"], res["rec_scores"], res["rec_polys"])]
 
     def _recognize(self, crops: list[np.ndarray]) -> list[tuple[str, float]]:
-        """(text, confidence) of crops that hold one text each (ONNX only)."""
+        """(text, confidence) of crops that hold one text each (ONNX only). A crop with exactly the same pixels as in
+        the last few looks is not read again."""
+        keys = [(c.shape, c.tobytes()) for c in crops]
+        new = {k: c for k, c in zip(keys, crops) if k not in self._known}
+        if new:
+            self._known.update(zip(new, self._recognize_new(list(new.values()))))
+        out = [self._known[k] for k in keys]
+        for k in keys:
+            self._known[k] = self._known.pop(k)  # the oldest ones come first
+        while len(self._known) > KNOWN_CROPS:
+            del self._known[next(iter(self._known))]
+        return out
+
+    def _recognize_new(self, crops: list[np.ndarray]) -> list[tuple[str, float]]:
+        """The recognizer fills every crop up to NUMBER_WIDTH with empty space and reads that too."""
         from rapidocr.ch_ppocr_rec.typings import TextRecInput
 
-        r = self._ocr._load_rec_model()(TextRecInput(img=crops, return_word_box=False))
+        rec = self._ocr._load_rec_model()
+        shape = rec.rec_image_shape
+        rec.rec_image_shape = [shape[0], shape[1], NUMBER_WIDTH]
+        try:
+            r = rec(TextRecInput(img=crops, return_word_box=False))
+        finally:
+            rec.rec_image_shape = shape
         return list(zip(r.txts, r.scores))
 
     def read(self, image: np.ndarray, scale: float = 1.0) -> list[Line]:
