@@ -5,6 +5,7 @@ import sys
 
 from stsbot import brain, lookahead as la
 from stsbot.cards import effects_for
+from stsbot.draft import DeckCard
 from stsbot.planner import plan_turn
 from stsbot.relicrules import rules
 from stsbot.screen import Card, Combat, Enemy
@@ -216,6 +217,26 @@ check("Stable Serum counts down by itself", got, [2, 1, None])
 c = Combat(50, 80, 0, 3, 3, 3, [card("Strike"), card("Wall")], [foe(200)], statuses={"Retain Hand": 2})
 told = ["RETAIN:" in brain.fight_prompt(c, [], ["x"], []) for c.statuses in ({"Retain Hand": 2}, {})]
 check("Qwen4 is told that the hand stays", told, [True, False])
+
+# ---------- the numbers on the cards (from the runs' logs, 2026-12-23)
+c = Combat(50, 80, 0, 3, 3, 3, [Card("Strike", 1, 0, 0, effects_for("Strike", "Deal 14 damage.", "Attack")) for _ in range(2)],
+           [foe(200)], statuses={"Vigor": 8})
+check("Vigor: only the first Attack has it", plan_turn(c).why.split(",")[0], "deal 20")
+DECK = [DeckCard("Strike", "Attack", "Deal 6 damage.", None)] * 3
+f = la.from_screen(c, DECK, [set()], [""], random.Random(1))
+f.play(0, 0)
+f.play(0, 0)
+check("in the turns ahead too", 200 - f.foes[0].hp, 20)
+c = Combat(50, 80, 0, 3, 3, 3, [Card("Strike", 1, 0, 0, effects_for("Strike", "Deal 10 damage.", "Attack"))], [foe(200)],
+           statuses={"Strength": 2})
+f = la.from_screen(c, DECK, [set()], [""], random.Random(1))
+f.play(0, 0)
+check("an enchanted card does what it says", 200 - f.foes[0].hp, 10)
+PERFECT = "Deal 6 damage. Deals 2 additional damage for ALL your cards containing \u201cStrike\u201d."
+real, la.cx.card = la.cx.card, lambda n: {"type": "attack", "text": PERFECT, "cost": 2} if n == "Perfected Strike" else None
+f = la.from_screen(c, DECK + [DeckCard("Perfected Strike", "Attack", PERFECT, 2)], [set()], [""], random.Random(1))
+la.cx.card = real
+check("Perfected Strike counts the deck", f.rules["Perfected Strike"].effects.damage, 14)
 
 print(f"test_normals: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
