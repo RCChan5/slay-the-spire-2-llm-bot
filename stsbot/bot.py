@@ -231,6 +231,7 @@ def intents_region(enemies) -> tuple[float, float, float, float]:
 
 SHIELD = re.compile(r"fensive|\bto\s*(?:gain\s*)?Block\b", re.I)
 WITH_SHIELD = 4  # smaller numbers beside a shield may count status cards
+ROW_ABOVE = 0.07  # a room this much higher on the map is in the next row: rows are 0.13 apart, rooms of one row up to 0.044 (run 23)
 BOSS_DX = 0.028  # the boss's picture is this far right of the floor number (measured on the Mac at 1867x1050)
 
 
@@ -2107,7 +2108,7 @@ class Bot:
             # With no room above this one the boss is next, and it never reads as a room that can be entered: go for
             # it first (further down), and back to the room only if that click had no effect.
             boss_next = (m.current is not None and self.map_tries == 0
-                         and not any(r.y < m.rooms[m.current].y - 0.04 for r in m.rooms))
+                         and not any(r.y < m.rooms[m.current].y - ROW_ABOVE for r in m.rooms))
             if (none and not boss_next
                     and any(l.text.strip().lower() == "proceed" and l.center[0] / W > 0.8 for l in lines)):
                 # The room's own Proceed shows through: the map was opened before the room was finished (while
@@ -2195,7 +2196,7 @@ class Bot:
         self.say("  route: " + ch.why)
         self.log(kind="map", reachable=reach, choice=None if ch.room is None else m.rooms[ch.room].kind,
                  why=ch.why, score=round(ch.score, 2), play=self.play)
-        rooms_above = m.current is not None and any(r.y < m.rooms[m.current].y - 0.04 for r in m.rooms)
+        rooms_above = m.current is not None and any(r.y < m.rooms[m.current].y - ROW_ABOVE for r in m.rooms)
         if ch.room is None and self.play and rooms_above and not at_top:
             self.say("  rooms are drawn above but none reads as enterable; looking again")
             return False

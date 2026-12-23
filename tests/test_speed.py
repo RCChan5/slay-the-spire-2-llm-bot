@@ -435,6 +435,8 @@ def map_choice(rooms, tries=0):
 
 fire = Room("rest", 0.651, 0.633, 0.9, visited=True)
 check("the last campfire: on to the boss", map_choice([fire, Room("rest", 0.4, 0.647, 0.9)]), [(0.492, 0.391)])
+check("another campfire drawn a little higher is in the same row (run 23)",
+      map_choice([Room("rest", 0.45, 0.678, 0.9), Room("rest", 0.6, 0.634, 0.9)]), [(0.492, 0.391)])
 check("the boss click did nothing: back to the campfire", map_choice([fire], tries=1), ["back"])
 check("rooms above that cannot be entered: back to the campfire", map_choice([fire, Room("elite", 0.5, 0.4, 0.9)]), ["back"])
 
