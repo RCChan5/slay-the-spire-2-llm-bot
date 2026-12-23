@@ -77,13 +77,14 @@ class Step:
     names: list = field(default_factory=list)
     relics: list = field(default_factory=list)
     floor: int = 0
+    ascension: int = 0
     bare: bool = False  # the log has no statuses for this screen (turn_over)
     ready: tuple = (None, [])  # the Combat as the bot had it, and the names of the enemies
 
 
 def steps(paths: list[Path]) -> list[Step]:
     out: list[Step] = []
-    relics, floor, names = [], 0, []
+    relics, floor, names, ascension = [], 0, [], 0
     for path in paths:
         for line in path.open(encoding="utf-8"):
             try:
@@ -99,7 +100,9 @@ def steps(paths: list[Path]) -> list[Step]:
                 c = read(r["state"])
                 if c is not None:
                     out.append(Step(c, r["t"], r.get("cards") or {}, r.get("plan", ""), "end turn" if kind == "turn_over" else "",
-                                    names=names, relics=relics, floor=floor, bare=kind == "turn_over"))
+                                    names=names, relics=relics, floor=floor, ascension=ascension, bare=kind == "turn_over"))
+            elif kind == "new_run" and last is None:
+                ascension = r.get("ascension") or 0
             elif kind == "relics":
                 relics = r["relics"]
             elif last is None:
@@ -116,6 +119,7 @@ def steps(paths: list[Path]) -> list[Step]:
             elif kind in CHOOSES:
                 last.spoiled = last.spoiled or "cards were chosen"
             elif kind in ("new_run", "game_over"):
+                ascension = r.get("ascension", ascension) or 0
                 last.spoiled = "the run ended"
     return out
 
@@ -142,7 +146,7 @@ def ready(s: Step, watch: TurnWatch) -> tuple[Combat, list[str]]:
     c.turn = s.c.turn
     watch.turn = c.turn
     c.double_in, c.double_every = watch.doubles_in(s.relics)
-    watch.traits(c, monsters)
+    watch.traits(c, monsters, s.ascension)
     watch.skittish(c, monsters)
     bases = []
     for h in c.hand:
@@ -167,13 +171,13 @@ def this_turn(c: Combat, name: str, target: int | None) -> int | None:
     h = next((h for h in c.hand if h.name == name), None)
     if h is None or h.effects is None or h.effects.exhausts_hand or h.effects.attack_energy:
         return None
-    if not h.effects.damage and not h.effects.slam:
-        return 0
     options: list = []
     plan_turn(replace(c, hand=[h], reflect=0), options)
+    # what comes at the end of the turn anyway (relics) is in both numbers
+    idle = next((int(m.group(1)) for p in options if not p.actions and (m := re.match(r"deal (-?\d+)", p.why))), 0)
     for p in options:
         if len(p.actions) == 1 and p.actions[0].target == target and (m := re.match(r"deal (-?\d+)", p.why)):
-            n = int(m.group(1))
+            n = int(m.group(1)) - idle
             if ", kill 0," in p.why:
                 return n
             return None if target is None else min(n, c.enemies[target].hp)  # more than the enemy had left does not show
@@ -186,7 +190,7 @@ def misread_hp(told: list[int], a: Combat, b: Combat, after: Combat | None) -> s
     seen = [e.max_hp for e in b.enemies]
     for hp, top in alive:
         if top not in seen:
-            return "an enemy was not read" if after is not None and top in [e.max_hp for e in after.enemies] else ""
+            return "an enemy was not read" if hp >= 10 or after is not None and top in [e.max_hp for e in after.enemies] else ""
         now = [e.hp for e in b.enemies if e.max_hp == top]
         for n in now:
             for x, y in ((str(n), str(hp)), (str(hp), str(n))):
@@ -196,6 +200,22 @@ def misread_hp(told: list[int], a: Combat, b: Combat, after: Combat | None) -> s
         return "the HP went up again"
     if any(x.hp > y.hp + 9 for x, y in zip(b.enemies, a.enemies) if x.max_hp == y.max_hp and len(b.enemies) == len(a.enemies)):
         return "the HP went up again"
+    return ""
+
+
+def unread_vulnerable(c: Combat, names: list[str], did: str, target: int | None, real: int) -> str:
+    """Would the damage fit if the enemies hit were Vulnerable, or were not?"""
+    was = [e.statuses.get("Vulnerable", 0) for e in c.enemies]
+    try:
+        for n in (0, 1):
+            for e in c.enemies:
+                e.statuses["Vulnerable"] = n
+            told = play(c, names, [(did, target)], False)
+            if [bool(x) for x in was] != [bool(n)] * len(was) and told and any(foes_hp(c) - sum(x[0]) == real for x in told):
+                return "Vulnerable on an enemy was not read" if n else "Vulnerable was read and not there"
+    finally:
+        for e, n in zip(c.enemies, was):
+            e.statuses["Vulnerable"] = n
     return ""
 
 
@@ -232,7 +252,9 @@ def read_again(c: Combat) -> Combat:
 def play(c: Combat, names: list[str], plays: list[tuple[str, int | None]], end: bool) -> list[tuple[list[int], int, int]] | None:
     """(the HP of each enemy, own HP, own block) after these cards, for some seeds; own HP after the enemies' turn if end.
     None: it cannot be simulated."""
-    deck = [SimpleNamespace(name=n, kind="", text="") for n in dict.fromkeys([h.name for h in c.hand] + [n for n, _ in plays])]
+    added = {h.name for h in c.hand if h.effects and h.effects.kind == "Status"}  # not in the deck: their texts count
+    deck = [SimpleNamespace(name=n, kind="", text="") for n in dict.fromkeys([h.name for h in c.hand] + [n for n, _ in plays])
+            if n not in added]
     if any(la.card_rule(d.name) is None for d in deck):
         return None
     out = []
@@ -386,7 +408,8 @@ def run(all_steps: list[Step]) -> dict:
                 left["not simulated"] += 1
                 continue
             hp = min((x[0] for x in told), key=lambda x: abs(start - sum(x) - real))
-            err = card.add([start - sum(x[0]) for x in told], real, s.did, rnd, why, lambda: misread_hp(hp, s.c, b.c, later))
+            err = card.add([start - sum(x[0]) for x in told], real, s.did, rnd, why, lambda: misread_hp(hp, s.c, b.c, later)
+                           or unread_vulnerable(c, names, s.did, s.target, real))
             by_card[s.did].append(err)
             if err and card.off[-1]["cause"] != "open":
                 bad = bad or card.off[-1]["cause"]
@@ -399,7 +422,7 @@ def run(all_steps: list[Step]) -> dict:
             if n is not None and not rnd:
                 err = now.add([n], real, s.did, False, why, lambda: misread_hp(
                     hp if start - sum(hp) == n else [e.hp - (n if j == (s.target or 0) else 0) for j, e in enumerate(s.c.enemies)],
-                    s.c, b.c, later))
+                    s.c, b.c, later) or unread_vulnerable(c, names, s.did, s.target, real))
                 by_now[s.did].append(err)
         tops = [e.max_hp for e in ts[0].c.enemies]
         if len(set(tops)) < len(tops) and len(ts[-1].c.enemies) < len(tops):

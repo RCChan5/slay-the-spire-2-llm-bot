@@ -1877,7 +1877,8 @@ class Bot:
             a = first
             card = c.hand[a.card]
             e = card.effects
-            turns = a.target is not None and any("Back Attack" in x.statuses for x in c.enemies)
+            turns = a.target is not None and any("Back Attack" in x.statuses for x in c.enemies) or (
+                e is not None and e.kind == "Skill" and any("Vital Spark" in x.statuses for x in c.enemies))  # Tainted
             if e is None or not e.known or e.vulnerable or e.weak or e.enemy_strength or e.saps or turns:
                 self.intent_read = None  # it may debuff the enemies: read their numbers again
                 self.slot_cache.clear()
