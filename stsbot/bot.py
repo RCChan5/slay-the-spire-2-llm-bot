@@ -68,7 +68,7 @@ from .ocr import Line
 from .route import RunInfo, choose_room
 from .run import Run, read_top_bar
 from .screen import (DIGITS, FRAC, Card, Combat, Enemy, assign_intents, join_text, parse_intent_tooltip,
-                     read_card_choice, read_combat, screen_kind, settle_slots)
+                     last_row, read_card_choice, read_combat, screen_kind, settle_slots)
 from .status import StatusBook, icon_center, name_from_tooltip, red_icon
 from .window import GameWindow, bring_to_front, find_game, find_settled, grab, is_foreground
 
@@ -950,7 +950,7 @@ class Bot:
 
         light = [lit(o) for o in offers]
         top = max(light)
-        offers = [o for o, v in zip(offers, light) if v > 0.6 * top]
+        offers = [o for o, v in zip(offers, light) if v > 0.6 * top] + last_row(lines, offers, W, H)
         names = [clean_name(o.name) if clean_name(o.name) != "Unknown card" else o.name for o in offers]
         if cx.available():
             names = [cx.proper_name(n) for n in names]
@@ -969,7 +969,7 @@ class Bot:
             return False
         o = offers[pick]
         self.guard()
-        inputs.click(self.win, o.x, o.y + 0.12)
+        inputs.click(self.win, o.x, min(o.y + 0.12, 0.92))  # above the prompt, on a card cut off at the bottom
         self.remember_pointer()
         self.move(*REST)
         pause(1.0)

@@ -236,6 +236,20 @@ check("run 13: an event with its boxes at the bottom left", (botmod.low_event(ke
     key, 1867, 1050, botmod.LOW_EVENT)]), ("You come upon a faint", ["Return the Key", "Keep the Key"]))
 check("not in a fight, nor without a story", [botmod.low_event(boxes(*t), 1867, 1050) for t in (KEY + [("50/80", 0.25, 0.7)], KEY[2:])], ["", ""])
 check("its way on", [botmod.low_proceed(boxes(("Proceed", x, 0.86)), 1867, 1050) for x in (0.1, 0.89)], [True, False])
+
+from stsbot.screen import last_row, read_card_choice
+grid = [("Choose acard to put on top ofyour Draw Pile.", 0.5, 0.96)]
+for y, row in ((0.172, ("Bash", "Anger")), (0.521, ("Defend", "Strike")), (0.87, ("Twin Strike", "Defend"))):
+    for x, n in zip((0.195, 0.341), row):
+        grid.append((n, x, y))
+        if y < 0.8:
+            grid += [("Attack", x, y + 0.146), ("Deal 8", x, y + 0.2), ("damage.", x, y + 0.305)]
+pile = read_card_choice(boxes(*grid), 1867, 1050)
+check("run 13: a prompt without its spaces, and no scraps for names", sorted(o.name for o in pile), ["Anger", "Bash", "Defend", "Strike"])
+check("and the row cut off at the bottom", [o.name for o in last_row(boxes(*grid), pile, 1867, 1050)], ["Twin Strike", "Defend"])
+check("no such row under a card reward", last_row(boxes(("Bash", 0.3, 0.87)), pile[:1], 1867, 1050), [])
+check("the prompt without its spaces is no card reward", screen_kind(boxes(grid[0]), 1867, 1050), "unknown")
+
 # An intent tooltip that was not read must not turn an attack into "nothing is attacking".
 from stsbot.screen import Combat as _C, Enemy as _E, parse_intent_tooltip
 check("intent tooltips: attack, other, unread", [parse_intent_tooltip(t)[0] for t in (
