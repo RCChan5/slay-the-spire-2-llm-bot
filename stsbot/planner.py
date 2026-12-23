@@ -56,6 +56,7 @@ class _Foe:
     spark: int = 0  # Vital Spark: every Skill played makes each enemy hit this turn deal so much more
     hits: int = 1  # of its attack
     asleep: int = 0  # Asleep: turns until it wakes by itself
+    skittish: int = 0  # Skittish: block it gains after the first hit of the turn (0: none, or it has it already)
     back: int = 0  # Reattach: killed, it comes back with this HP while another part lives
 
     def take(self, hit: int, boot: int = 0) -> None:
@@ -128,7 +129,8 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
     start = [_Foe(e.hp, e.incoming, e.statuses.get("Vulnerable", 0), 0, e.block, e.statuses.get("Slippery", 0),
                   0 if ERUPTING in e.statuses else e.statuses.get("Hardened Shell"), "Intangible" in e.statuses,
                   e.statuses.get("Hard to Kill", 0), e.statuses.get("Thorns", 0), e.statuses.get("Vital Spark", 0),
-                  e.intent_hits, e.statuses.get("Asleep", 0), e.statuses.get("Reattach", 0))
+                  e.intent_hits, e.statuses.get("Asleep", 0), e.statuses.get("Skittish", 0),
+                  e.statuses.get("Reattach", 0))
              for e in c.enemies]
     from .handpick import BAD_CARDS
     bad = [card.name.rstrip("+") in BAD_CARDS or bool(card.effects and card.effects.unplayable) for card in c.hand]
@@ -179,7 +181,7 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
         given: a card of this plan gave block."""
         nonlocal best
         key = (tuple(sorted(hand[i].name for i in used)), tuple(sorted(hand[i].name for i in out)), energy,
-               tuple((f.hp, f.vuln, f.weak, f.block, f.slippery) for f in foes),
+               tuple((f.hp, f.vuln, f.weak, f.block, f.slippery, f.skittish) for f in foes),
                block, strength, taint, stung, given)
         if key in seen:
             return
@@ -202,6 +204,7 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
         if all(f.hp <= 0 for f in foes):
             return
         only_potions = sum(1 for e in played if e.kind != "Potion") >= c.plays_left
+        no_skills = sum(e.kind == "Skill" for e in played) >= c.skills_left
         tried: set = set()
         for i, card in enumerate(hand):
             e = card.effects
@@ -209,6 +212,8 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
             if i in used or i in out or e is None or (e.unplayable and not removes_pain) or not (e.known or removes_pain):
                 continue
             if only_potions and e.kind != "Potion":
+                continue
+            if no_skills and e.kind == "Skill":
                 continue
             if e.condition and re.search(r"every card in your Hand is an Attack", e.condition, re.I):
                 others = [hand[j] for j in range(len(hand)) if j != i and j not in used and j not in out]
@@ -261,7 +266,7 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
                     continue  # two copies of a card at one target lead to the same states
                 tried.add(sig)
                 nf = [_Foe(f.hp, f.incoming, f.vuln, f.weak, f.block, f.slippery, f.shell, f.ghost,
-                           f.cap, f.thorns, f.spark, f.hits, f.asleep, f.back) for f in foes]
+                           f.cap, f.thorns, f.spark, f.hits, f.asleep, f.skittish, f.back) for f in foes]
                 hit_targets = [j for j, f in enumerate(nf) if f.hp > 0] if e.all_enemies else ([t] if t is not None else [])
                 left, sting = block, stung
                 for j in hit_targets * e.plays:
@@ -275,6 +280,8 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
                                 soak = min(left, nf[j].thorns)
                                 left, sting = left - soak, sting + nf[j].thorns - soak
                             nf[j].take(per, 0 if potion else relics.boot)
+                            if nf[j].skittish:
+                                nf[j].block, nf[j].skittish = nf[j].block + nf[j].skittish, 0
                     nf[j].vuln += e.vulnerable
                     nf[j].weak += e.weak
                 if sting > stung and sting + sum(hand[j].effects.self_loss for j in used | {i} if hand[j].effects) >= c.hp:

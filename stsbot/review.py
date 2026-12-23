@@ -377,6 +377,9 @@ def review(story: str, won: bool, floor: int | None, build: str | None) -> dict 
     if rules:
         user += "\n\nRules it already had from earlier runs:\n" + "\n".join(f"- {r}" for r in rules)
     ans = llm.ask(REVIEW_SYSTEM, user, kind="run review", options=REVIEW_OPTIONS)
+    if not isinstance(ans, dict):  # empty (run 15), most likely as thinking used up the room: once more, with more of it
+        ans = llm.ask(REVIEW_SYSTEM, user, kind="run review, again",
+                      options={**REVIEW_OPTIONS, "num_predict": 4000})
     if not isinstance(ans, dict):
         return None
     out = {k: _strs(ans.get(k)) for k in ("mistakes", "what_worked", "lessons")}

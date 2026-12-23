@@ -25,7 +25,7 @@ from .foresee import _enter, _move, _order, _states, comes_back, is_attack
 from .planner import HP_LOSS_WEIGHT, Plan, plan_turn
 from .relicrules import NONE, Gain, after_card, at_end
 from .screen import Card, Combat, Enemy
-from .turnwatch import BACK_IN
+from .turnwatch import BACK_IN, starts_with
 
 SAMPLES = 6  # how often each turn is played out
 TURNS = 3  # how many turns on
@@ -59,7 +59,7 @@ POWERS = {"strength": (r"start of your turn, gain (\d+) Strength", "Demon Form")
 
 
 # What monsters put on the player for the rest of the fight
-CURSES = ("Mind Rot", "Sloth", "Disintegration", "No Block")
+CURSES = ("Mind Rot", "Sloth", "Disintegration", "No Block", "Smoggy")
 
 
 def powers_of(text: str) -> tuple:
@@ -90,7 +90,7 @@ def card_rule(name: str, saved: tuple[str, str] | None = None) -> CardRule | Non
 class Foe:
     __slots__ = ("m", "hp", "max_hp", "block", "strength", "vuln", "weak", "state", "shown", "steam", "fuse", "ghost",
                  "thorns", "spark", "asleep", "hive", "dazed", "plating",
-                 "back", "gone")
+                 "skittish", "calm", "back", "gone")
 
     def __init__(self, m: dict | None, hp: int, max_hp: int, state: str | None = None):
         self.m, self.hp, self.max_hp, self.state = m, hp, max_hp, state
@@ -103,6 +103,8 @@ class Foe:
         self.hive = 0  # Personal Hive (Entomancer): Dazed that each hit of an Attack puts into the draw pile
         self.dazed = False  # woken this turn: it does nothing until the next one
         self.plating = 0  # block at the end of its turn, one less each time
+        self.skittish = 0  # block it gains after the first hit of each turn
+        self.calm = 0  # as much of it as is still to come this turn
         self.back = comes_back(m)  # Reattach: the HP it comes back with after it was killed
         self.gone = 0  # killed: the enemy turns until then
         self.fuse = 0  # fallen: the player's turns until it explodes
@@ -300,7 +302,7 @@ class Fight:
             foes.append(Enemy(max(0, f.hp), f.max_hp, 0.0, 0.0, damage, hits, block=f.block,
                               statuses={k: n for k, n in (("Vulnerable", f.vuln), ("Intangible", f.ghost),
                                                         ("Thorns", f.thorns), ("Vital Spark", f.spark), ("Asleep", f.asleep),
-                                                        ("Personal Hive", f.hive), ("Reattach", f.back)) if n}))
+                                                        ("Personal Hive", f.hive), ("Skittish", f.calm), ("Reattach", f.back)) if n}))
         return Combat(self.hp, self.max_hp, self.block, self.energy, self.max_energy, self.turn, hand, foes,
                       statuses=dict(self.curses), tender=self.tender, double_in=self.double_in,
                       unmovable=bool(self.powers.get("double")), guarded=self.doubled,
@@ -339,6 +341,7 @@ class Fight:
                 if f.hp > 0:
                     d = int(e.damage * (1.5 + self.relics.vulnerable)) if f.vuln else e.damage
                     self.hurt(f, max(d, f.block + self.relics.boot) if d > f.block else d)
+                    f.block, f.calm = f.block + f.calm, 0
                     if f.hive and e.kind == "Attack":
                         self.daze(f.hive)
                     if f.thorns and e.kind != "Potion":
@@ -413,6 +416,8 @@ class Fight:
                 self.block, f.steam = max(0, self.block - f.steam), 0
         for f, _, _ in attacks:
             f.block = 0
+        for f in self.foes:
+            f.calm = f.skittish
         for f, damage, hits in attacks:
             for _ in range(hits if damage else 0):
                 soak = min(self.block, damage)
@@ -532,6 +537,8 @@ def from_screen(c: Combat, deck, states: list[set], names: list[str], rng: rando
         f.ghost = e.statuses.get("Intangible", 0)
         f.thorns, f.spark = e.statuses.get("Thorns", 0), e.statuses.get("Vital Spark", 0)
         f.hive = e.statuses.get("Personal Hive", 0)
+        f.calm = e.statuses.get("Skittish", 0)
+        f.skittish = starts_with(f.m, "Skittish") or f.calm
         f.asleep, f.plating = e.statuses.get("Asleep", 0), e.statuses.get("Plating", 0)
         if f.asleep:
             f.state = None  # what it does once awake: the average of its moves

@@ -17,6 +17,7 @@ from .foresee import comes_back
 from .screen import SLOTH, Combat
 
 TENDER = "Tender"
+SMOGGY = "Smoggy"
 BACK_IN = 2  # Reattach: a part killed on turn 1 stands there again on turn 3 (seen in runs 6, 11 and 13)
 DOUBLERS = {"Pael's Legion": 2, "Vambrace": 0}  # relic -> turns until it doubles again (0: not in this fight)
 
@@ -42,6 +43,8 @@ class TurnWatch:
         self.parts = (0, 0)  # (how many parts with Reattach there are, the turn of the last look)
         self.fallen: list[int] = []  # the turns in which those that are dead now were killed
         self.sloth = False
+        self.smoggy = False
+        self.first: dict[tuple, tuple] = {}  # (x, max HP) of an enemy -> (turn, HP, block) at the first look of that turn
         self.unmovable = False  # the Power Unmovable is in play
         self.guarded = False  # a card has given block this turn
         self.asleep_until = 0  # the first turn on which a block card is doubled again
@@ -174,10 +177,29 @@ class TurnWatch:
         self.parts = most, c.turn
         c.down = [max(1, t + BACK_IN - c.turn) for t in self.fallen]
 
+    def skittish(self, c: Combat, monsters: list[dict | None]) -> None:
+        """Skittish: after the first hit of each turn the enemy gains block. The status is the block still to come this
+        turn, 0 once it was hit (run 15: Phantasmal Gardeners, second and third hits counted in full)."""
+        for e, m in zip(c.enemies, monsters):
+            n = starts_with(m, "Skittish") or e.statuses.get("Skittish", 0)
+            if not n or e.hp <= 0:
+                continue
+            k = next((k for k in self.first if k[1] == e.max_hp and abs(k[0] - e.x) < 0.04), (e.x, e.max_hp))
+            if self.first.get(k, (0,))[0] != c.turn:
+                self.first[k] = c.turn, e.hp, e.block
+            _, hp, block = self.first[k]
+            e.statuses["Skittish"] = 0 if e.hp < hp or e.block > block else n
+
+    def remember_smoggy(self, c: Combat, monsters: list[dict | None]) -> None:
+        """Smoggy (Living Fog): one Skill a turn. It has no number, so it is known from the monster's first move."""
+        self.smoggy |= SMOGGY in c.statuses or c.turn > 1 and any(_gives(m, SMOGGY) for m in monsters if m)
+        if self.smoggy:
+            c.statuses[SMOGGY] = 1
+
     def mark(self, c: Combat, monsters: list[dict | None], bases: list[int]) -> None:
         """Fill in Tender and the doubled block. monsters: the enemies' data; bases: each card's block without statuses
         (0: not known). Block that shows doubled is put back to what the card itself gives."""
-        self.tender |= TENDER in c.statuses or c.turn > 1 and any(_gives_tender(m) for m in monsters if m)
+        self.tender |= TENDER in c.statuses or c.turn > 1 and any(_gives(m, TENDER) for m in monsters if m)
         if self.tender:
             c.tender = True
             c.statuses[TENDER] = self.cards
@@ -217,8 +239,14 @@ def _times_shown(shown: int, base: int, statuses: dict[str, int], lowered: int =
     return min((abs(shown - k * x), k) for x in own for k in (1, 2, 4))[1]
 
 
-def _gives_tender(m: dict) -> bool:
-    """Is this the first thing the monster does?"""
+def starts_with(m: dict | None, power: str) -> int:
+    """The amount of a power the monster has from the start (0: it has none)."""
+    return next((p.get("amount") or 0 for p in (m or {}).get("starting_powers") or []
+                 if isinstance(p, dict) and p.get("power") == power), 0)
+
+
+def _gives(m: dict, power: str) -> bool:
+    """Does the monster's first move put this power on the player?"""
     first = (m.get("state_machine") or {}).get("initial")
-    return any(q.get("power") == TENDER and q.get("target") == "player" for x in m.get("moves") or []
+    return any(q.get("power") == power and q.get("target") == "player" for x in m.get("moves") or []
                if x.get("id") == first for q in x.get("effects") or [])

@@ -70,6 +70,7 @@ class Enemy:
         return self.intent_damage * self.intent_hits
 
 
+SMOGGY = 1  # Skills a turn with Smoggy (Living Fog)
 SLOTH = 3  # cards a turn with Sloth. The number on its icon is how many were played, and there is no icon at 0.
 
 
@@ -106,6 +107,11 @@ class Combat:
         """How many more cards the game lets the player play this turn (99: any number)."""
         most = [n for n in (self.relics.most_cards, SLOTH if self.statuses.get("Sloth") else 0) if n]
         return max(0, min(most) - self.played) if most else 99
+
+    @property
+    def skills_left(self) -> int:
+        """How many more Skills can be played this turn (99: any number)."""
+        return max(0, SMOGGY - self.skills) if self.statuses.get("Smoggy") else 99
 
     def summary(self) -> str:
         hand = ", ".join(f"{c.name}({c.cost})" for c in self.hand)

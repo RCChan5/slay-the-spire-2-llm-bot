@@ -259,6 +259,11 @@ def _enemy_lines(c: Combat, names: list[str]) -> list[str]:
         if spark:
             out.append(f"   VITAL SPARK {spark}: every Skill you play makes each enemy hit this turn deal {spark} more. "
                        "Against a multi-hit attack a small block card can cost more than it blocks.")
+        if "Skittish" in e.statuses and e.hp > 0:
+            calm = e.statuses["Skittish"]
+            out.append(f"   SKITTISH: after the first hit it takes this turn it gains {calm} block. One big hit is better than several "
+                       "small ones; spread small hits over different enemies." if calm else
+                       "   SKITTISH: it was hit this turn and has gained its block already.")
         parts = sum(o.hp > 0 for o in c.enemies)
         if e.hp > 0 and parts > 1 and ("Reattach" in e.statuses or "decimillipede" in name.lower()):
             out.append("   REATTACH: once killed, it comes back after 2 turns with 25 HP if another part is still alive. Killing "
@@ -317,6 +322,9 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
                         "with the most block first.")
     if c.plays_left < 99:
         lines.insert(2, f"You can play only {c.plays_left} more card(s) this turn: choose the ones that matter most.")
+    if c.skills_left < 99:
+        lines.insert(2, "SMOGGY: you can play only ONE Skill each turn" + (
+            ": choose the one that matters most." if c.skills_left else ", and it was played: only Attacks and Powers now."))
     if c.tender:
         lines.insert(2, "TENDER: each card you play lowers your Strength and Dexterity by 1 until the end of the turn. The first "
                         "card counts in full, the second gives 1 less damage per hit and 1 less block, the third 2 less. Play "
@@ -390,6 +398,8 @@ def _match_card(name: str, c: Combat, energy: int) -> int | None:
         i = names.index(m[0])
     card = c.hand[i]
     e = card.effects or parse("", "")
+    if e.kind == "Skill" and not c.skills_left:
+        return None
     if card.x_cost:
         return None if e.unplayable or energy < 1 else i
     removes_pain = (e.end_loss or e.end_hurt or e.loss_per_card) and card.cost is not None
@@ -965,6 +975,19 @@ def decide_shop(shop: sh.Shop, run: sh.ShopRun, notes: list[str] = ()) -> ShopCh
             return ShopChoice(buys, str(ans.get("reason", ""))[:200], "llm")
         user += "\n\nYour last answer cannot be bought: " + "; ".join(wrong) + ". Choose again within the gold."
     return ShopChoice(rules.buys, f"rules (the LLM gave no usable answer): {rules.why}", "rules")
+
+
+def moved_target(step: tuple, foes: list[tuple[float, int]], c: Combat) -> tuple | None:
+    """The planned play with its target's number as it is now. foes: (x, max HP) of the enemies the plan was made with.
+    The numbers shift when an enemy falls or is not read (run 15 hit two others). None: the target is not there."""
+    name, t = step
+    if t is None or not 0 <= t < len(foes):
+        return step
+    x, most = foes[t]
+    near = [j for j, e in enumerate(c.enemies) if e.max_hp == most and abs(e.x - x) < 0.04]
+    if not near:
+        return None
+    return PotionStep(name, near[0]) if isinstance(step, PotionStep) else (name, near[0])
 
 
 def next_queued(c: Combat, queued: tuple) -> Action | None:

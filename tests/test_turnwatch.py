@@ -2,7 +2,7 @@
 
 import random
 
-from stsbot import context as cx, lookahead as la
+from stsbot import brain, context as cx, lookahead as la
 from stsbot.brain import fight_prompt
 from stsbot.cards import effects_for, parse
 from stsbot.draft import DeckCard
@@ -116,6 +116,59 @@ c = fight(1)
 c.enemies = [Enemy(40, 140, 0.6, 0.7, statuses={"Reattach": 4})]
 TurnWatch().reattach(c, [{"starting_powers": []}])
 check("run 14: an icon misread as Reattach on another enemy", c.enemies[0].statuses, {})
+
+
+# ---------- Skittish and Smoggy (run 15)
+GARDENER = {"starting_powers": [{"power": "Skittish", "amount": 6}]}
+FOG = {"state_machine": {"initial": "GAS"}, "moves": [{"id": "GAS", "effects": [
+    {"type": "apply_power", "power": "Smoggy", "amount": 1, "target": "player"}]}]}
+w, seen = TurnWatch(), []
+for turn, hp, block in ((1, 31, 0), (1, 25, 6), (1, 25, 0), (2, 25, 0), (2, 25, 6), (3, 25, 0)):
+    c = fight(turn, foe=hp)
+    c.enemies[0].block = block
+    w.skittish(c, [GARDENER])
+    seen.append(c.enemies[0].statuses["Skittish"])
+check("the block still to come: gone after the first hit, back next turn", seen, [6, 0, 0, 6, 0, 6])
+
+
+def gardeners(n, *cards, energy=3):
+    c = fight(2, cards, energy=energy)
+    c.enemies = [Enemy(31, 31, 0.5 + 0.1 * i, 0.7, statuses={"Skittish": 6}) for i in range(n)]
+    return c
+
+
+p = plan_turn(gardeners(1, strike(), strike(), strike()))
+check("three Strikes on one: 6, 0, 6", p.why.split(",")[0], "deal 12")
+p = plan_turn(gardeners(3, strike(), strike(), strike()))
+check("spread over three", (p.why.split(",")[0], len({a.target for a in p.actions})), ("deal 18", 3))
+twin = card("Twin Strike", 1, "Deal 5 damage twice.", "Attack")
+check("the second hit of one card meets the block", plan_turn(gardeners(1, twin)).why.split(",")[0], "deal 5")
+check("told to Qwen4", "SKITTISH: after the first hit" in fight_prompt(gardeners(1, strike()), [], ["Phantasmal Gardener"], []), True)
+sim = la.Fight({"Strike": la.CardRule(strike().effects, 1)}, [la.Foe(None, 31, 31)], random.Random(1), 60, 80, [])
+sim.foes[0].skittish = sim.foes[0].calm = 6
+sim.hand = ["Strike"] * 3
+sim.play(0, 0), sim.play(0, 0)
+first_turn = sim.foes[0].hp, sim.foes[0].block, sim.view().enemies[0].statuses.get("Skittish", 0)
+sim.end_turn()
+check("played on: 31 to 25, then only block; ready again next turn", (first_turn, sim.foes[0].block, sim.foes[0].calm), ((25, 0, 0), 0, 6))
+
+w = TurnWatch()
+c = fight(1, [defend(), defend(), strike()], damage=20)
+w.remember_smoggy(c, [FOG])
+check("not before its first move", c.skills_left, 99)
+c = fight(2, [defend(), defend(), strike()], damage=20)
+w.remember_smoggy(c, [FOG])
+check("one Skill a turn", (c.skills_left, sorted(names(c, plan_turn(c)))), (1, ["Defend", "Strike"]))
+c.skills = 1
+check("and none after it", (names(c, plan_turn(c)), brain._match_card("Defend", c, 3), brain._match_card("Strike", c, 3)), (["Strike"], None, 2))
+
+# the plan's targets when an enemy is not read or has fallen
+row = [(0.5, 30), (0.6, 28), (0.7, 31)]
+c = fight(2)
+c.enemies = [Enemy(28, 28, 0.6, 0.7), Enemy(20, 31, 0.71, 0.7)]
+check("run 15: the same enemy, under its new number", [brain.moved_target(s, row, c) for s in (
+    ("Anger", 1), ("Anger", 2), ("Anger", 0), ("Defend", None), brain.PotionStep("Fire Potion", 2))],
+      [("Anger", 0), ("Anger", 1), None, ("Defend", None), brain.PotionStep("Fire Potion", 1)])
 
 
 # ---------- the turn number

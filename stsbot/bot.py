@@ -56,7 +56,7 @@ from . import shopread
 from .cards import is_minus, parse
 from . import mapfull, pathplan as pp
 from .route import deck_power
-from .brain import (FightChoice, PotionStep, decide_fight, decide_pick, decide_swap, match_potion, next_queued,
+from .brain import (FightChoice, PotionStep, decide_fight, decide_pick, decide_swap, match_potion, moved_target, next_queued,
                     potion_target)
 from .builds import deck_builds
 from .handpick import discard_pick, read_prompt, top_pick, upgrade_pick
@@ -1421,7 +1421,10 @@ class Bot:
         self.check_patterns(img, c, names)
         for i in self.watch.sleepers(c):
             self.say(f"  enemy {i + 1} is still asleep, by counting: {c.enemies[i].statuses['Asleep']} turn(s)")
-        self.watch.reattach(c, [cx.monster(n) if n and cx.available() else None for n in names])
+        monsters = [cx.monster(n) if n and cx.available() else None for n in names]
+        self.watch.reattach(c, monsters)
+        self.watch.skittish(c, monsters)
+        self.watch.remember_smoggy(c, monsters)
         saved = {d.name: (d.kind, d.text) for d in self.state.deck.cards}
         costs = {d.name: d.cost for d in self.state.deck.cards if d.cost is not None}
         self.recheck_texts(c)
@@ -1497,11 +1500,11 @@ class Bot:
             if q and q["turn"] == c.turn:
                 new_cards = sorted((hand_now - q["expect"]).elements())
                 if not new_cards and q["rest"]:
-                    step = q["rest"][0]
+                    step = moved_target(q["rest"][0], q["foes"], c)  # None: its enemy was not read, or fell
                     if isinstance(step, PotionStep):
                         p = match_potion(step.name, potions)
                         queued = PotionStep(p.name, potion_target(p, c, step.target)) if p else None
-                    else:
+                    elif step is not None:
                         queued = next_queued(c, step)
                     incoming = sum(e.incoming for e in c.enemies if e.hp > 0)
                     e = c.hand[queued.card].effects if isinstance(queued, Action) else None
@@ -1538,9 +1541,10 @@ class Bot:
                     or (spend == "emergency" and not any(isinstance(s, PotionStep) for s in ch.rest))):
                 # No answer from the LLM, or it would die holding a potion that helps.
                 ch = FightChoice(None, rule.why, "rules", [], PotionStep(rule.potion.name, rule.target))
+            foes = q["foes"] if queued is not None else [(e.x, e.max_hp) for e in c.enemies]
             if ch.potion is not None:
                 p = match_potion(ch.potion.name, potions)
-                self.fight_queue = {"turn": c.turn, "expect": +hand_now, "rest": ch.rest, "potions": True,
+                self.fight_queue = {"turn": c.turn, "expect": +hand_now, "rest": ch.rest, "potions": True, "foes": foes,
                                     "reason": ch.reason if queued is None else q["reason"]}
                 if not self.use_potion(c, p, ch.potion.target, ch.reason, ch.source):
                     self.fight_queue = None
@@ -1550,7 +1554,7 @@ class Bot:
                 after = hand_now.copy()
                 after[c.hand[first.card].name.rstrip("+")] -= 1
                 self.fight_queue = {"turn": c.turn, "expect": +after, "rest": ch.rest,
-                                    "potions": bool(potions) or (queued is not None and q["potions"]),
+                                    "foes": foes, "potions": bool(potions) or (queued is not None and q["potions"]),
                                     "reason": ch.reason if queued is None else q["reason"]}
             else:
                 self.fight_queue = None
