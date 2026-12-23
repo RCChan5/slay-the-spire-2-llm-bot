@@ -23,7 +23,7 @@ from .review import learned_rules
 from . import giant, ideas, llm
 from .cards import parse
 from .events import curses_in, hidden
-from .lookahead import power_first
+from .lookahead import hand_stays, power_first
 from .planner import BEHIND, WITHER_EVERY, Action, Plan, describe, plan_with
 from .screen import Combat
 from . import shop as sh
@@ -229,7 +229,7 @@ EXPLAINED = {"Slippery", "Intangible", "Asleep", "Thorns", "Vital Spark", "Skitt
              "Minion", "Slow", "Crab Rage", "Infested", "Back Attack", "Plow", "Shriek", "Ringing", "Sandpit",
              "Artifact", "Enrage", "Adaptable", "Painful Stabs", "Nemesis", "Hex", "Dampen", "Chains of Binding", "Withering Presence",
              "Constrict", "Constricts", "Illusion", "Curl Up", "Flutter", "Soar", "Escape Artist", "Burrowed", "Imbalanced",
-             "Ravenous", "Galvanic", "Surprise", "Stock"}
+             "Ravenous", "Galvanic", "Surprise", "Stock", "Retain Hand"}
 
 
 def _example(text: str) -> str:
@@ -455,6 +455,9 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
         left = WITHER_EVERY - c.withered
         lines.insert(2, f"WITHERING PRESENCE: every 6 cards played, over turns too, put a Wither in your hand ({c.wither} damage at the end of "
                         f"the turn). {left} more card(s) bring the next one: stop before that unless the card is worth it.")
+    if hand_stays(c):
+        lines.insert(2, "RETAIN: the cards left in your hand stay there for the next turn. Do not play block you do not need now: keep it for "
+                        "the next attack. With 10 cards in hand you draw nothing.")
     if c.statuses.get("Ringing"):
         lines.insert(2, "RINGING: you can play only ONE card this turn. Choose the single best one, whatever it costs.")
     if c.tender:

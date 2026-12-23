@@ -27,6 +27,8 @@ LASTING = [shown for _, shown in POWERS.values() if shown != "Plating"] + ["Barr
 FOR_GOOD = 80  # a debuff this high lasts the whole fight (the Queen and the Terror Eel give 99); lower ones can be misreads
 STOCK_HP = 10  # how much more HP an Axebot has than the one whose place it takes
 DOUBLERS = {"Pael's Legion": 2, "Vambrace": 0}  # relic -> turns until it doubles again (0: not in this fight)
+KEEPS_HAND = "Retain Hand"
+SERUM_TURNS = 2  # Stable Serum
 
 
 def _hand(c: Combat) -> list[str]:
@@ -67,6 +69,7 @@ class TurnWatch:
         self.first: dict[tuple, tuple] = {}  # (x, max HP) of an enemy -> (turn, HP, block) at the first look of that turn
         self.unmovable = False  # the Power Unmovable is in play
         self.guarded = False  # a card has given block this turn
+        self.keep_until = 0  # the last turn after which the hand stays (Stable Serum)
         self.asleep_until = 0  # the first turn on which a block card is doubled again
         self.spent = False  # Vambrace has done its work
         self.both = False  # Pael's Legion and Vambrace double the same card
@@ -295,6 +298,15 @@ class TurnWatch:
         self.smoggy |= SMOGGY in c.statuses or c.turn > 1 and any(_gives(m, SMOGGY) for m in monsters if m)
         if self.smoggy:
             c.statuses[SMOGGY] = 1
+
+    def drunk(self, name: str) -> None:
+        if name == "Stable Serum":
+            self.keep_until = max(self.keep_until, (self.turn or 1) + SERUM_TURNS - 1)
+
+    def retains(self, c: Combat) -> None:
+        """How many more turns the hand stays, by counting where the icon was not read."""
+        if (n := self.keep_until - (self.turn or 1) + 1) > 0:
+            c.statuses.setdefault(KEEPS_HAND, n)
 
     def aimed(self, c: Combat, target: int | None, effects=None, x_cost: bool = False) -> None:
         """A card or potion was aimed at this enemy: the player looks at it now (Back Attack)."""
