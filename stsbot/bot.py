@@ -60,7 +60,7 @@ from .brain import (FightChoice, PotionStep, decide_fight, decide_pick, decide_s
                     potion_target)
 from .builds import deck_builds
 from .handpick import discard_pick, free_pick, read_prompt, top_pick, upgrade_pick
-from .deckview import DECK_ICON, clean_name, merge_pages, page_names, preview_names, same_card
+from .deckview import DECK_ICON, clean_name, merge_pages, misread, page_names, preview_names, same_card, settle_name
 from .campfire import (CONFIRM, SMITH_FIRST, best_removal, best_upgrade, campfire_options, read_grid,
                        should_rest, upgrade_order)
 from .events import CURSE_GIVEN, best_option, option_hp_cost, read_options
@@ -2022,7 +2022,8 @@ class Bot:
             if not known:  # not in the list: the LLM gets its description as it was read
                 self.say(f"  relic not recognized: {text[:160]}")
                 self.log(kind="relic_unread", text=text[:300])
-            names.append(known["name"] if known else text[:200])
+            if not (same and known and known["name"] in names):
+                names.append(known["name"] if known else text[:200])
             end, gap = k + 1, 0
         self.relic_end = end
         if same and names == self.relics:
@@ -2550,11 +2551,21 @@ class Bot:
     def sync_deck(self, screen_count: int) -> bool:
         """Open the deck view, read every card, and replace the tracked deck if the count matches."""
         self.say(f"deck: tracked {len(self.state.deck.cards)} cards, screen says {screen_count}; reading the deck view")
+        for name in misread([c.name for c in self.state.deck.cards])[:max(0, len(self.state.deck.cards) - screen_count)]:
+            self.state.deck.cards.remove(next(c for c in self.state.deck.cards if c.name == name))
+            self.say(f"  deck: {name} was a misread name of a card already there; taken out")
+        self.state.save()
+        if len(self.state.deck.cards) == screen_count:
+            return True
         self.guard()
         inputs.click(self.win, *DECK_ICON)
         self.remember_pointer()
         pause(1.2)
-        cards = merge_pages(self.read_grid_pages(min_name_y=0.21), screen_count)  # names below the sort bar
+        pages = self.read_grid_pages(min_name_y=0.21)  # names below the sort bar
+        known = {c.name for c in self.state.deck.cards}
+        for c in [c for page in pages for c in page]:
+            c.name = settle_name(c.name, known)
+        cards = merge_pages(pages, screen_count)
         inputs.key(self.win, "esc")
         pause(0.8)
         self.move(*REST)
@@ -2623,7 +2634,7 @@ class Bot:
         seen = {}
         for cards, _ in pages:
             for c in cards:
-                c.name = clean_name(c.name)  # "+" read as "t", card text read as a name
+                c.name = settle_name(c.name, known)  # "+" read as "t", a letter misread, card text read as a name
                 seen[c.name] = c
         for name, c in seen.items():
             if name == "Unknown card":
@@ -2823,6 +2834,7 @@ class Bot:
                 st.add(w.name, w.card_kind, w.text, (cx.card(w.name) or {}).get("cost"))
             elif left is not None and w.kind == "relic":
                 self.relics.append(w.name)
+                self.relic_end += 1  # its place in the bar is known: not read again as one more (run 16)
         if left is not None:
             st.gold = left
             self.say(f"  bought {w.name or 'the removal of ' + target} for {gold - left}; {left} gold left")
