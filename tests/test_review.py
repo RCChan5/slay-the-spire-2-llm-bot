@@ -53,6 +53,10 @@ check("two fights found", len(fights), 2)
 check("enemy names come from the LLM records", fights[0].names, ["Shrinker Beetle"])
 
 story = review.run_story(run, ["Strike", "Body Slam"], "")
+bath = {"kind": "event", "title": "Abyssal Baths", "pick": "Linger", "options": ["Linger: Gain 2 Max HP. Take 14 damage."]}
+wet = review.run_story([*run[:-2], bath, {"kind": "game_over", "floor": 6, "hp": 0, "won": False}], ["Strike"], "")
+check("run 12: the event killed, not the fight before", ("DIED here, in this event" in wet, wet.count("DIED here")), (True, 1))
+check("an event long before the end did not", review.event_death([bath, *run]), None)
 check("the story says how it ended", story.startswith("Result: DIED on floor 6, ascension 1"), True)
 check("the story names the committed build", "Barricade (committed on floor 5)" in story, True)
 check("HP lost per enemy turn is listed", "HP lost each enemy turn: 2, 18, 20" in story, True)
