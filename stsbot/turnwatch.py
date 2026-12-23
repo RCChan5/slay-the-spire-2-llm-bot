@@ -57,6 +57,7 @@ class TurnWatch:
         self.guarded = False  # a card has given block this turn
         self.asleep_until = 0  # the first turn on which a block card is doubled again
         self.spent = False  # Vambrace has done its work
+        self.both = False  # Pael's Legion and Vambrace double the same card
         self.block: int | None = None  # the least block the player has now, by counting; None: not known
         self.paid: int | None = None  # the energy before the last card, if it cost some: it has to fall
         self.unchecked = False  # a card was played since the last look at the energy
@@ -95,10 +96,12 @@ class TurnWatch:
 
     def own_block(self, c: Combat) -> str:
         """The shield's number is missed at times, or loses a digit (run 10: 0 read, 8 on screen). Nothing takes block
-        away during the player's turn but Thorns, so it cannot be less than before plus the card just played.
+        away during the player's turn but Thorns, so it cannot be less than before plus the card just played. A number that
+        is only a little lower stands: then the count is as likely to be wrong.
         Returns "again" to look once more, "counted" if c.block was put right, else ""."""
         n, least = c.block, self.block
-        missing = least is not None and n < least and (n == 0 or len(str(n)) < len(str(least)) and str(n) in str(least))
+        missing = least is not None and n < least and (
+            2 * n <= least or len(str(n)) < len(str(least)) and str(n) in str(least))
         if missing and not self.block_doubted:
             self.block_doubted = True
             return "again"
@@ -121,6 +124,7 @@ class TurnWatch:
 
     def doubles_in(self, relics: list[str]) -> tuple[int | None, int]:
         """(turns until a block card is doubled: 0 is now, None never; turns it then sleeps)"""
+        self.both = "Pael's Legion" in relics and "Vambrace" in relics and not self.spent
         if "Pael's Legion" in relics:
             return max(0, self.asleep_until - (self.turn or 1)), DOUBLERS["Pael's Legion"]
         return (0, 0) if "Vambrace" in relics and not self.spent else (None, 0)
@@ -151,7 +155,8 @@ class TurnWatch:
                 re.search(r"\b(?:lose|remove)\b[^.]*\bBlock\b", e.text, re.I)):
             self.block = None
         elif self.block is not None and gives and not c.statuses.get("No Block") and not re.search(r"\b(?:if|next turn)\b", e.text, re.I):
-            self.block += e.block
+            times = (c.double_by if c.double_in == 0 else 1) * (2 if c.unmovable and not c.guarded else 1)
+            self.block += e.block * times  # the block of the card was put back to what it gives alone (mark)
         self.unmovable |= c.hand[i].name.startswith("Unmovable")
         if gives and c.double_in == 0:
             self.asleep_until, self.spent = c.turn + DOUBLERS["Pael's Legion"], True
@@ -300,6 +305,7 @@ class TurnWatch:
         block = [(card.effects, _times_shown(card.effects.block, base, c.statuses, lowered))
                  for card, base in zip(c.hand, bases)
                  if card.effects and card.effects.block and not card.effects.notes]
+        c.double_by = 4 if self.both and c.double_in == 0 else 2
         if c.double_in is not None and not self.unmovable:  # the cards tell whether the relic is awake
             plain = "Dexterity" not in c.statuses and "Frail" not in c.statuses and not lowered
             seen = [n for _, n in block if n and plain]
@@ -310,8 +316,9 @@ class TurnWatch:
                 self.asleep_until, self.spent = c.turn + 1, True
             if c.double_in != 0:
                 return
+            c.double_by = 4 if 4 in seen else 2 if 2 in seen else c.double_by
         for e, n in block:
-            n = n or (2 if c.double_in == 0 or self.unmovable and not self.guarded else 1)
+            n = n or (c.double_by if c.double_in == 0 else 2 if self.unmovable and not self.guarded else 1)
             e.block //= n
             e.spent_block //= n
 

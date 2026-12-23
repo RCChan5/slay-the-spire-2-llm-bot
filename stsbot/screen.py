@@ -94,6 +94,7 @@ class Combat:
     double_in: int | None = None  # turns until the next block card is doubled (0: now, None: never; turnwatch.py)
     unmovable: bool = False  # Unmovable is in play: the first block card of each turn is doubled
     guarded: bool = False  # a card has given block this turn
+    double_by: int = 2  # what that card's block is multiplied by (4: Pael's Legion and Vambrace together)
     double_every: int = 0  # turns that doubling then sleeps (0: it does not come back)
     relics: Rules = NONE  # what the relics do in a fight (relicrules.py)
     attacks: int = 0  # Attacks, Skills and all cards played this turn, and Powers this fight
