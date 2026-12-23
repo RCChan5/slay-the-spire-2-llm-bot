@@ -199,6 +199,14 @@ def strip_region(x: float) -> tuple[float, float, float, float]:
     return max(0, x - 0.1), min(1, x + 0.1), 0.71 if x > 0.21 else 0.69, 0.77
 
 
+def offered_name(name: str) -> str:
+    """The card's name on a reward as the deck is to keep it: "Pommel Striket" is Pommel Strike+ (run 17)."""
+    clean = clean_name(name)
+    if clean == "Unknown card":
+        return name
+    return cx.proper_name(clean) if cx.available() else clean
+
+
 def intents_region(enemies) -> tuple[float, float, float, float]:
     """The part of the screen where the enemies' intent numbers can be. A tighter one was faster, but the reader then lost
     numbers it had read before (14, 23, 6x3): it scales a small picture differently."""
@@ -1256,7 +1264,7 @@ class Bot:
             used = True  # its cards are up and cover the belt
         self.intent_read = None  # Weak, Strength or damage: read the numbers again
         if used:
-            self.watch.aimed(c, target)
+            self.watch.aimed(c, target, p.effects)
         self.slot_cache.clear()
         if not used:
             if self.potion_menu():  # only then: with no menu open, Esc would pause the game
@@ -1520,6 +1528,11 @@ class Bot:
             pause(0.6)
             return True
         before = self.last_fight
+        up = [e for e in before.enemies if e.statuses.get("Adaptable")] if before is not None and self.fighting else []
+        if up and before.turn == c.turn:  # the Test Subject between two lives: it stands up after this turn
+            c.enemies = c.enemies or [Enemy(0, e.max_hp, e.x, e.y) for e in up]
+            self.say("  it is down and will come back stronger: the rest of the turn is free for Powers")
+            return False
         if not c.enemies and before is not None and self.fighting and before.turn in (c.turn, c.turn - 1):
             c.enemies = [Enemy(e.hp, e.max_hp, e.x, e.y) for e in before.enemies if e.hp > 0]
             self.say(f"  no enemy was read; counting on {len(c.enemies)} from the last look")
@@ -1618,6 +1631,7 @@ class Bot:
                                str(d.get("type", "")).title()).block
                          if cx.available() and (d := cx.card(x.name)) else 0 for x in c.hand])
         self.watch.remember_sloth(c)
+        self.watch.chains(c)
         self.fix_signs(c)
         if ideas.on("relics"):
             c.relics = relic_rules(self.relics)
@@ -1762,7 +1776,7 @@ class Bot:
                     self.watch.played(c, a.card)
                     cost = c.energy if card.x_cost else card.cost
                     self.left = c.turn, None if cost is None else max(0, c.energy - cost) + (e.energy if e else 0), len(c.hand) - 1
-                    self.watch.aimed(c, a.target)
+                    self.watch.aimed(c, a.target, card.effects)
                     self.state.save()
                     break
                 self.say(f"  {card.name} did not play (drop {i + 1} of {len(drops)} missed)")
@@ -1870,6 +1884,7 @@ class Bot:
             return False
         # Card text is small: read each card's text again at 2x so small numbers are not lost.
         for o in offers:
+            o.name = offered_name(o.name)
             x0, x1 = int((o.x - 0.075) * W), int((o.x + 0.075) * W)
             y0, y1 = int((o.y + 0.15) * H), int((o.y + 0.3) * H)
             y0, y1 = int((o.y + 0.14) * H), int((o.y + 0.27) * H)

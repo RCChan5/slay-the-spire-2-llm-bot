@@ -730,10 +730,9 @@ b8.move(0.5, 0.9)
 botmod.inputs = real_inputs
 check("the pointer moves only when it has to", moves, [(0.5, 0.9)])
 
-# ---------- numbers: narrow crops, and none read twice
+# ---------- numbers: none read twice
 from stsbot import ocr as ocrmod
 from stsbot.ocr import Ocr
-real_width, ocrmod.NUMBER_WIDTH = ocrmod.NUMBER_WIDTH, 96
 o, asked = Ocr("onnx"), []
 
 
@@ -751,15 +750,36 @@ real_mod = sys.modules.get("rapidocr.ch_ppocr_rec.typings")
 sys.modules["rapidocr.ch_ppocr_rec.typings"] = NS(TextRecInput=lambda img, return_word_box: NS(img=img))
 crops = [np.full((28, 22, 3), n, np.uint8) for n in (1, 2, 1)]
 first, second = o._recognize(crops), o._recognize(crops + [np.full((28, 22, 3), 7, np.uint8)])
+check("each crop's own answer", ([t for t, _ in first], [t for t, _ in second]), (["1", "2", "1"], ["1", "2", "1", "7"]))
+check("the same pixels are not read twice, and the model's width stays", asked, [(2, 320), (1, 320)])
+
+many, wrong, real_known = [np.full((8, 8, 3), n, np.uint8) for n in range(60)], [], ocrmod.KNOWN_CROPS
+ocrmod.KNOWN_CROPS = 20  # so that each call also throws old ones away
+
+
+def hammer(first):
+    try:
+        for i in range(300):
+            part = [many[(first + i + k) % 60] for k in range(15)]
+            if [t for t, _ in o._recognize(part)] != [str(int(c[0, 0, 0])) for c in part]:
+                wrong.append("mixed up")
+    except Exception as e:  # noqa: BLE001
+        wrong.append(repr(e))
+
+
+every, _ = sys.getswitchinterval(), sys.setswitchinterval(1e-6)
+crowd = [threading.Thread(target=hammer, args=(n,)) for n in (0, 20, 40)]
+for t in crowd:
+    t.start()
+for t in crowd:
+    t.join()
+sys.setswitchinterval(every)
+check("several threads at once: every crop gets its own answer", (wrong, len(o._known)), ([], 20))
+ocrmod.KNOWN_CROPS = real_known
 if real_mod is None:
     del sys.modules["rapidocr.ch_ppocr_rec.typings"]
 else:
     sys.modules["rapidocr.ch_ppocr_rec.typings"] = real_mod
-ocrmod.NUMBER_WIDTH = real_width
-check("numbers are read at the width that was measured", real_width, 320)
-check("each crop's own answer", ([t for t, _ in first], [t for t, _ in second]), (["1", "2", "1"], ["1", "2", "1", "7"]))
-check("the same pixels are not read twice, and lines of text keep their width",
-      (asked, rec.rec_image_shape[2]), ([(2, 96), (1, 96)], 320))
 
 print(f"test_speed: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

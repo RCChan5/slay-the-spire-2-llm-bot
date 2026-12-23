@@ -1,7 +1,7 @@
-"""How long reading a fight takes, and whether the faster ways read the same. Uses the saved pictures in shots/ that
+"""How long reading a fight takes, and whether two reads at once say the same. Uses the saved pictures in shots/ that
 tests/fights.json names; needs neither the game nor the LLM. Do not run it beside the bot.
 
-    python -m tools.speedcheck [--widths 240 160] [--ahead]
+    python -m tools.speedcheck [--ahead]
 """
 
 import argparse
@@ -14,7 +14,6 @@ from pathlib import Path
 
 import cv2
 
-from stsbot import ocr as ocrmod
 from stsbot.ahead import Ahead
 from stsbot.bot import intents_region, strip_region
 from stsbot.ocr import Ocr
@@ -84,7 +83,6 @@ def compare_ahead(shots, note):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--widths", type=int, nargs="*", default=[], help="try the numbers at these widths too")
     ap.add_argument("--ahead", action="store_true", help="only this: the enemies read during the full read, or after it")
     args = ap.parse_args()
     shots = [(n, cv2.imread(str(p))) for n in json.loads((ROOT / "tests" / "fights.json").read_text(encoding="utf-8"))
@@ -112,28 +110,15 @@ def main():
             print(f"{what:45} median {statistics.median(secs):.2f} s, longest {max(secs):.2f} s ({len(secs)})")
         return
     ocr = Ocr()
-    now = ocrmod.NUMBER_WIDTH
-    old = full_reads(f"full read, numbers at width {now}", ocr)
-    for width in args.widths:
-        ocrmod.NUMBER_WIDTH = width
-        new = full_reads(f"full read, numbers at width {width}", ocr)
-        for n in old:
-            if old[n] != new[n]:
-                print(f"  {n}, width {width}: only at {now} {[x for x in old[n] if x not in new[n]]}, "
-                      f"only now {[x for x in new[n] if x not in old[n]]}")
-    ocrmod.NUMBER_WIDTH = now
+    full_reads("full read", ocr)
     for n, img in shots:
         secs, _ = timed(ocr.read, img)
         note("the same picture again", secs)
         c = read_combat(ocr.read(img), img.shape[1], img.shape[0])
         if c is None or not c.enemies:
             continue
-        a, wide = timed(intents, ocr, img, c, (max(0, min(0.45, *(e.x - 0.12 for e in c.enemies))), 1.0, 0.12, 0.665))
-        b, narrow = timed(intents, ocr, img, c, intents_region(c.enemies))
-        note("intents, as before", a)
-        note("intents, only around the enemies", b)
-        if wide != narrow:
-            print(f"  {n} intents: before {wide}, now {narrow}")
+        secs, _ = timed(intents, ocr, img, c, intents_region(c.enemies))
+        note("the enemies' part", secs)
     for what, secs in times.items():
         print(f"{what:45} median {statistics.median(secs):.2f} s, longest {max(secs):.2f} s ({len(secs)})")
 
