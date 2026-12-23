@@ -13,6 +13,7 @@ attack that did not come (a stun, a new phase).
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass, field
 
 from .newer import life
@@ -131,6 +132,15 @@ def _fits(m: dict, i: str, s: Seen) -> bool:
     return same and low <= s.damage and (bool(x.get("damage_growth")) or s.damage <= int((high + 2) * 1.5))
 
 
+def _exactly(m: dict, i: str, damage: int, hits: int) -> bool:
+    """Whether a number is just what this move shows, plain or changed by Vulnerable and Weak. Strength is not looked at:
+    with it the number differs, and a tooltip tells."""
+    x = _move(m, i)
+    if not is_attack(x) or not x.get("damage") or x.get("grows") or x.get("damage_growth") or (x.get("hits") or 1) != hits:
+        return False
+    return any(damage == int(d * k) for d in (x["damage"], x.get("damage_asc") or x["damage"]) for k in (1, 1.5, 0.75, 1.125))
+
+
 def _all_that_fit(m: dict, s: Seen) -> set:
     return {i for i in _states(m) if _states(m)[i].get("type") == "move" and _fits(m, i, s)}
 
@@ -244,6 +254,25 @@ class Foresight:
         read = sum(s.damage * s.hits for s in seen if s.hp > 0)
         self.last = (hp, block, read, read + sum(d.damage * d.hits for d in out.values()))
         return out
+
+    def peek(self, turn: int, seen: list[Seen], hp: int, block: int) -> "Foresight":
+        """What look() would make of this, in a copy: nothing is remembered."""
+        f = copy.copy(self)
+        f.tracks = copy.deepcopy(self.tracks)
+        f.look(turn, seen, hp, block)
+        return f
+
+    def shows(self, i: int, damage: int, hits: int) -> bool:
+        """Whether this enemy's order of moves, which has fitted so far, has an attack now that shows just this number."""
+        t = self.now.get(i)
+        m = self.monster(t.first.name) if t else None
+        return bool(m and t.sure and any(_exactly(m, k, damage, hits) for k in t.options))
+
+    def quiet(self, i: int) -> bool:
+        """Whether no move it may be making now is an attack, by an order of moves that has fitted so far."""
+        t = self.now.get(i)
+        m = self.monster(t.first.name) if t else None
+        return bool(m and t.sure and t.options and not any(is_attack(_move(m, k)) for k in t.options))
 
     def states(self, i: int) -> set:
         """The moves this enemy may be making now; empty if unknown."""

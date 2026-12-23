@@ -43,7 +43,7 @@ The state of a run is `Run` in `run.py`, saved in `data/run.json`. Switches: `id
 
 `python -m tests.all` runs everything that needs no pictures (a few seconds); `python -m tests.all planner brain` runs some.
 Without the private `context/` folder these fail and are no fault of a change: 2 checks in `brain`, 1 each in `builds`, `draft`,
-`pathplan`. `fights` and `screen` need the user's `shots/`: run them after any change to reading, one process at a time.
+`pathplan`. `readers` needs the package `rapidocr`. `fights` and `screen` need the user's `shots/`: run them after any change to reading, one process at a time.
 
 ## Known traps
 

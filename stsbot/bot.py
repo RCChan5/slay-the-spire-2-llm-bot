@@ -817,9 +817,22 @@ class Bot:
             self.move(*REST)
             pause(0.2)
 
+    def expect(self, c: Combat) -> Foresight | None:
+        """What the enemies' orders of moves say about this turn, before a card was played in it: after that, the numbers of
+        the bot's own hits float about."""
+        if not (self.play and ideas.on("patterns") and cx.available()) or self.watch.cards:
+            return None
+        seen = []
+        for e in c.enemies:
+            m = cx.monster(self.name_cache.get((round(e.x, 2), e.max_hp), ""))
+            known = m["name"] if m and m["name"] != giant.NAME else ""  # the Giant's explosion is not in its order
+            seen.append(Seen(known, e.max_hp, e.hp, e.intent_damage if e.intent_pos else 0, e.intent_hits, 0, False, e.x))
+        return self.foresight.peek(c.turn, seen, c.hp, c.block)
+
     def intent_details(self, img, c: Combat) -> bool:
         """Each intent number's tooltip: attack or not, damage and hits. True if the mouse hovered."""
         hovered = False
+        expected = self.expect(c)
         for i, e in enumerate(c.enemies):
             if e.intent_pos is None:
                 continue
@@ -830,11 +843,24 @@ class Bot:
                 e.intent_attack, dmg, hits = self.intent_cache[key]
             elif self.play:
                 red = red_icon(img, nx, ny)
+                number = e.intent_damage, e.intent_hits
+                trusted = red and expected is not None and expected.shows(i, *number)
+                if trusted and ideas.on("intents"):
+                    e.intent_attack = True
+                    self.intent_cache[key] = (True, *number)
+                    self.clear_intents[who] = number
+                    self.intent_seen[who] = ((nx, ny), True, *number)
+                    self.log(kind="intents", what="attack", turn=c.turn, number=number, used=True)
+                    continue
+                t0 = time.time()
                 # At the left edge (Crusher) the tooltip stands right of the enemy.
                 text = self.tooltip(nx + 0.016, ny - 0.02, (nx - 0.3, nx + 0.08, ny - 0.1, ny + 0.14) if nx > 0.35
                                     else (nx, nx + 0.37, ny - 0.1, ny + 0.26))
                 hovered = True
                 attack, dmg, hits = parse_intent_tooltip(text)
+                if trusted:  # was the tooltip needed? For tools.intentreport.py
+                    self.log(kind="intents", what="attack", turn=c.turn, number=number, used=False, tooltip=(attack, dmg, hits),
+                             text=text[:80], seconds=round(time.time() - t0, 2))
                 if attack is False and not red and e.intent_damage >= WITH_SHIELD and SHIELD.search(text) and self.stays(e):
                     # A shield has no number: one that stays belongs to the sword beside it. Aeonglass attacked for 29 and
                     # blocked, the shield's tooltip was read, and the bot took the 29 with hardly any block (run 16).
@@ -933,6 +959,12 @@ class Bot:
         if not any(e.hp > 0 and e.intent_pos is None for e in c.enemies):
             return
         self.intent_retry = c.turn
+        expected = self.expect(c)
+        quiet = expected is not None and all(expected.quiet(i) for i, e in enumerate(c.enemies) if e.hp > 0 and e.intent_pos is None)
+        if quiet and ideas.on("intents"):
+            self.log(kind="intents", what="quiet", turn=c.turn, used=True)
+            return
+        without, t0 = [e for e in c.enemies if e.hp > 0 and e.intent_pos is None], time.time()
         pause(0.5)
         img = self.frame()
         self.intent_read = None
@@ -940,6 +972,9 @@ class Bot:
         if self.intent_details(img, c):
             self.move(*REST)
             pause(0.2)
+        if quiet:
+            self.log(kind="intents", what="quiet", turn=c.turn, used=False, seconds=round(time.time() - t0, 2),
+                     found=[e.incoming for e in without if e.incoming])
 
     def deck_select_step(self, img, lines, W, H, prompt: str) -> bool:
         """'Choose a card to Enchant.' and the like: a grid of the deck. Once a card is chosen the game shows it

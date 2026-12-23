@@ -486,13 +486,16 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
     lines += _my_power_lines(c)
     lines += ["", "Enemies:"] + _enemy_lines(c, names)
     lines += potion_info
+    same = []  # what stays the same for the whole fight
     if relics:
-        lines += ["", "Relics: " + "; ".join(cx.relic_line(r) or r for r in relics)]
+        same += ["", "Relics: " + "; ".join(cx.relic_line(r) or r for r in relics)]
     if build_plan:
-        lines += ["", "The deck's build, how to play it in fights:", build_plan]
+        same += ["", "The deck's build, how to play it in fights:", build_plan]
     rules = learned_rules(build, "fight", names)
     if rules:
-        lines += ["", "Rules learned from past runs (follow them):"] + [f"- {r}" for r in rules]
+        same += ["", "Rules learned from past runs (follow them):"] + [f"- {r}" for r in rules]
+    # Ollama keeps a question only as far as the next one begins with the same words.
+    lines = same[1:] + [""] * bool(same) + lines if ideas.on("order") else lines + same
     at = len(lines)
     for p in options if incoming else []:
         d = describe(c, p)
