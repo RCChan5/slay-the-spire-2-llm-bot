@@ -27,6 +27,7 @@ import numpy as np
 from . import inputs
 from . import now as doing
 from .ahead import Ahead
+from .shadow import Shadow
 from .cards import doubled_digit, effects_for, fill_from_known
 from .cardtext import derive
 from .ocr import Ocr
@@ -327,6 +328,8 @@ class Bot:
         # Speed: reads reused while nothing they depend on changed (see enrich and step).
         self.slot_cache: dict[tuple, list] = {}  # (turn, enemy x, hp, block) -> status stack numbers
         self.clear_intents: dict[tuple, tuple[int, int]] = {}  # (turn, enemy x) -> (damage, hits) last read for sure
+        self.shadow: Shadow | None = None  # the digit matcher reading along (switch "digits")
+        self.last_two: tuple | None = None  # the last two pictures of settled_frame, 0.15 s apart
         self.ahead: Ahead | None = None  # reads begun early (off unless the switch "ahead" is on)
         self.intent_seen: dict[tuple, tuple] = {}  # (turn, enemy x) -> (place, attack or not, damage, hits) of its intent
         self.strips: dict[float, tuple] = {}  # x -> (picture of the status icons there, what was read)
@@ -525,11 +528,13 @@ class Bot:
 
     def settled_frame(self, timeout: float = 4.0) -> np.ndarray:
         """Wait until the picture stops changing (cards dealt, animations done)."""
-        prev = cv2.resize(self.frame(), (320, 180))
+        prev_full = self.frame()
+        prev = cv2.resize(prev_full, (320, 180))
         t0 = time.time()
         while True:
             pause(0.15)
             cur_full = self.frame()
+            self.last_two = prev_full, cur_full
             cur = cv2.resize(cur_full, (320, 180))
             full = float(np.mean(cv2.absdiff(prev, cur)))
             # The bottom band (hand, energy, End Turn) decides: enemies' idle animations kept the whole
@@ -538,7 +543,7 @@ class Bot:
             band = float(np.mean(cv2.absdiff(prev[130:], cur[130:])))
             if (band < 1.2 and full < 4.0) or time.time() - t0 > timeout:
                 return cur_full
-            prev = cur
+            prev, prev_full = cur, cur_full
 
     def hover_wait(self, region, timeout: float = 0.6, min_wait: float = 0.12):
         """After a hover: wait until the region (x0, x1, y0, y1 fractions) has changed (card raised, tooltip
@@ -1654,6 +1659,9 @@ class Bot:
             self.move(*REST)
             pause(0.1)
         self.lap("details", time.time() - t0)
+        if ideas.on("digits") and self.play:
+            self.shadow = self.shadow or Shadow(self.log, self.save_shot)
+            self.shadow.look(img, self.last_two[0] if self.last_two and self.last_two[1] is img else None, c)
         options: list = []
         plan = plan_turn(c, options)
         self.say(c.summary())

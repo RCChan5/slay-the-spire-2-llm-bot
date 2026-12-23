@@ -5,14 +5,15 @@ card guide (tools/pickreplay.py shows how often). Two more are off, because they
 the best answer with it, 8.67 without) and the choice of the upgrade (4.81 against 4.71 for the fixed order).
 "ahead" (two reads of the same picture at once, ahead.py) is off until its speed and memory are measured on the Mac
 (python -m tools.speedcheck --ahead).
+"digits" (the digit matcher reads along and is compared, shadow.py) changes nothing the bot does; it is for measuring.
 The environment variables STSBOT_OFF and STSBOT_ON switch by name, for example STSBOT_OFF=lookahead STSBOT_ON=boss."""
 
 from __future__ import annotations
 
 import os
 
-NAMES = ("patterns", "lookahead", "boss", "rules", "campfire", "relics", "winrates", "ahead")
-DEFAULT_OFF = {"boss", "campfire", "winrates", "ahead"}
+NAMES = ("patterns", "lookahead", "boss", "rules", "campfire", "relics", "winrates", "ahead", "digits")
+DEFAULT_OFF = {"boss", "campfire", "winrates", "ahead", "digits"}
 
 
 def _named(var: str) -> set[str]:

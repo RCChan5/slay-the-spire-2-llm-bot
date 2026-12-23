@@ -1,4 +1,4 @@
-"""Read the small numbers of a fight by comparing shapes, without a reading model. Nothing uses this yet.
+"""Read the small numbers of a fight by comparing shapes, without a reading model. Only shadow.py uses it so far.
 
 The game draws every number in one font with a flat fill (cream, salmon or green) inside an outline whose colour
 belongs to the kind of number. So the pixels of a number are found by their colour, cut into single shapes, and each
