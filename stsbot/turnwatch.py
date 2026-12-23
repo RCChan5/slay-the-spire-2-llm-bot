@@ -15,6 +15,7 @@ import re
 
 from .foresee import comes_back
 from .newer import life
+from .lasting import POWERS
 from .planner import CRAB_RAGE, WITHER_EVERY, WITHER_STEP
 from .screen import SLOTH, Combat
 
@@ -22,6 +23,7 @@ TENDER = "Tender"
 SMOGGY = "Smoggy"
 STUNS = ("Plow", "Shriek")  # the first time its HP falls to this number the enemy is stunned
 BACK_IN = 2  # Reattach: a part killed on turn 1 stands there again on turn 3 (seen in runs 6, 11 and 13)
+LASTING = [shown for _, shown in POWERS.values() if shown != "Plating"] + ["Barricade"]  # Powers in play never go away
 FOR_GOOD = 80  # a debuff this high lasts the whole fight (the Queen and the Terror Eel give 99); lower ones can be misreads
 DOUBLERS = {"Pael's Legion": 2, "Vambrace": 0}  # relic -> turns until it doubles again (0: not in this fight)
 
@@ -72,6 +74,8 @@ class TurnWatch:
         self.unchecked = False  # a card was played since the last look at the energy
         self.unpaid = 0  # cards in a row that should have cost energy and did not
         self.block_doubted = False  # the number read was lower than that, and the screen is looked at once more
+        self.icons = 0  # the most status icons of the player read at one look
+        self.shown: dict[str, tuple] = {}  # status of the player -> (turn, number) as last read
         self.until: dict[str, int] = {}  # debuffs that last the whole fight -> the turn they would end on
 
     def see(self, c: Combat) -> int | None:
@@ -144,6 +148,16 @@ class TurnWatch:
                     self.until.setdefault(q, (self.turn or 1) + n)
                 return True
         return False
+
+    def keep_icons(self, c: Combat) -> None:
+        """Not every icon of a long row is read (run 20: 8 or so, 3 read). Powers in play stay as last read, Strength and
+        Dexterity for the rest of the turn, and debuffs that last the whole fight are counted down."""
+        for p, (turn, n) in self.shown.items():
+            if p not in c.statuses and (p in LASTING or turn == c.turn and p in ("Strength", "Dexterity")):
+                c.statuses[p] = n
+        self.shown.update({p: (c.turn, n) for p, n in c.statuses.items() if p in LASTING or p in ("Strength", "Dexterity")})
+        for p, t in self.until.items():
+            c.statuses[p] = max(1, t - c.turn)
 
     def end_turn(self, c: Combat) -> None:
         self.ended = _hand(c), c.energy
@@ -379,20 +393,19 @@ class TurnWatch:
             crabs[0].statuses["Strength"] = max(crabs[0].statuses.get("Strength", 0), CRAB_RAGE[0])
 
     def chains(self, c: Combat) -> None:
-        """Mark the Bound cards: the first 3 drawn each turn, which are the leftmost of a new hand. If the texts read say
-        which ones they are, that counts. And what a Wither in hand says it does: it grows."""
+        """Mark the Bound cards: the first 3 drawn each turn, which are the leftmost of a new hand (so it was all through
+        run 20). The texts that say "Bound" are kept from turn to turn and can be out of date: they count only if the bot
+        was started in the middle of a turn. And what a Wither in hand says it does: it grows."""
         c.wither = c.wither and next((h.effects.end_hurt for h in c.hand if h.name.startswith("Wither") and h.effects
                                       and h.effects.end_hurt), c.wither)
         n = c.statuses.get("Chains of Binding", 0)
         if not n:
             return
-        said = [h for h in c.hand if h.effects and re.search(r"\bBound\b", h.effects.text)]
         if self.bound is None:
-            self.bound = [h.name for h in c.hand[:n]] if not self.cards else []
-        if said:
-            self.bound = [h.name for h in said]
+            self.bound = [h.name for h in c.hand[:n]] if not self.cards else [
+                h.name for h in c.hand if h.effects and re.search(r"\bBound\b", h.effects.text)]
         left = list(self.bound)
-        for h in said or c.hand:
+        for h in c.hand:
             if h.name in left:
                 h.bound = True
                 left.remove(h.name)
@@ -409,8 +422,7 @@ class TurnWatch:
     def mark(self, c: Combat, monsters: list[dict | None], bases: list[int]) -> None:
         """Fill in Tender and the doubled block. monsters: the enemies' data; bases: each card's block without statuses
         (0: not known). Block that shows doubled is put back to what the card itself gives."""
-        for p, t in self.until.items():
-            c.statuses[p] = max(1, t - c.turn)
+        self.keep_icons(c)
         self.tender |= TENDER in c.statuses or c.turn > 1 and any(_gives(m, TENDER) for m in monsters if m)
         if self.tender:
             c.tender = True

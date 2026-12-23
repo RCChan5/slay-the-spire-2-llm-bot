@@ -200,6 +200,12 @@ def strip_region(x: float) -> tuple[float, float, float, float]:
     return max(0, x - 0.1), min(1, x + 0.1), 0.71 if x > 0.21 else 0.69, 0.77
 
 
+def long_row(x: float, bar_y: float, enemies=()) -> tuple[float, float, float, float]:
+    """Where the player's icons are once there are many: they start under the left end of the bar and go far past its
+    right end, or on in a second row, but not under an enemy's bar. That of the player can be lower than usual (the Queen: 0.733)."""
+    return max(0, x - 0.06), max(x + 0.1, min([x + 0.19, 1] + [e.x - 0.1 for e in enemies if e.x > x])), bar_y + 0.02, min(0.84, bar_y + 0.09)
+
+
 def offered_name(name: str) -> str:
     """The card's name on a reward as the deck is to keep it: "Pommel Striket" is Pommel Strike+ (run 17)."""
     clean = clean_name(name)
@@ -689,6 +695,25 @@ class Bot:
         self.strips[round(x, 2)] = (now.copy(), x, read)
         return read
 
+    def whole_row(self, img, c: Combat) -> None:
+        """Read the player's icons once more, on a wider crop, if some must be missing: there were more of them earlier in
+        the fight, or the row goes on to the edge of what is read otherwise (the Queen, run 20: 3 of about 8 read)."""
+        slots = c.status_slots
+        if len(slots) < self.watch.icons or any(fx > c.player_x + 0.045 for fx, _, _ in slots):
+            region = long_row(c.player_x, c.player_y, c.enemies)
+            H, W = img.shape[:2]
+            now = img[int(region[2] * H):int(region[3] * H), int(region[0] * W):int(region[1] * W)]
+            before = self.strips.get("row")
+            if before and before[0].shape == now.shape and before[1] == region and int(cv2.absdiff(before[0], now).max()) < SAME_STRIP:
+                read = before[2]
+            else:
+                read = self.crop_read(img, *region, 3.0)
+                self.strips["row"] = (now.copy(), region, read)
+            for t, fx, fy in read:
+                if DIGITS.match(t) and int(t) < 100 and all(abs(fx - x) > 0.012 or abs(fy - y) > 0.02 for x, y, _ in slots):
+                    slots.append((fx, fy, int(t)))
+        self.watch.icons = max(self.watch.icons, len(slots))
+
     def tooltip(self, fx, fy, region, min_wait: float = 0.15) -> str:
         """Hover a point and read the text in region (x0, x1, y0, y1 fractions)."""
         self.move(fx, fy)
@@ -726,6 +751,7 @@ class Bot:
                     who.status_slots.append((fx, fy, int(t)))
             if key is not None:
                 self.slot_cache[key] = list(who.status_slots)
+        self.whole_row(img, c)
         settle_slots(c.enemies)
         hovered = self.intent_details(img, c)
         for x, who in owners:

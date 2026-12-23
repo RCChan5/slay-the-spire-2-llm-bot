@@ -441,5 +441,21 @@ c = fight(5, [], 60, 28, energy=2)
 w.mark(c, [QUEEN], [])
 check("still there when no icon is read", c.statuses.get("Weak"), 97)
 
+# icons that were not read this time
+w = TurnWatch()
+c = fight(3, [], 60, 28)
+c.statuses.update({"Rupture": 1, "Crimson Mantle": 7, "Strength": 7, "Weak": 2})
+w.mark(c, [None], [])
+c = fight(3, [], 60, 28)
+w.mark(c, [None], [])
+check("the same turn: Powers and Strength are still there", c.statuses, {"Rupture": 1, "Crimson Mantle": 7, "Strength": 7})
+c = fight(4, [], 60, 28)
+c.statuses["Strength"] = 8
+w.mark(c, [None], [])
+check("the next turn: Powers stay, a new number counts", c.statuses, {"Rupture": 1, "Crimson Mantle": 7, "Strength": 8})
+c = fight(5, [], 60, 28)
+w.mark(c, [None], [])
+check("Strength is not carried into another turn", c.statuses, {"Rupture": 1, "Crimson Mantle": 7})
+
 print(f"{passed} passed, {failed} failed")
 raise SystemExit(1 if failed else 0)

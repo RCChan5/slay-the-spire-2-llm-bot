@@ -141,6 +141,10 @@ c = court(strike(), strike(), defend(), strike())
 check("once it is played no other can be", ([h.bound for h in c.hand], c.bound_used, all(not c.hand[a.card].bound for a in plan_turn(c).actions)),
       ([True, True, False, False], True, True))
 check("Qwen4's Strike is the free one, its Bash none", (brain._match_card("Strike", c, 3), brain._match_card("Bash", c, 3)), (3, None))
+tw = TurnWatch()
+old = defend()
+old.effects.text += " Bound."
+check("a text kept from an earlier turn does not count", [h.bound for h in court(strike(), strike(), bash(), old).hand], [True, True, True, False])
 text = brain.fight_prompt(c, [], ["Queen"], [])
 check("it reads which are Bound", ("CHAINS OF BINDING" in text, text.count("(BOUND)")), (True, 2))
 w = world(la.Foe(QUEEN, 400, 400, "STRINGS"))
