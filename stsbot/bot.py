@@ -193,6 +193,14 @@ def around_intent(nx: float, ny: float) -> tuple[float, float, float, float]:
     return (nx - 0.3, nx + 0.3, ny - 0.15, ny + 0.2) if nx > 0.35 else (nx - 0.3, nx + 0.37, ny - 0.15, ny + 0.26)
 
 
+def offered_name(name: str) -> str:
+    """The card's name on a reward as the deck is to keep it: "Pommel Striket" is Pommel Strike+ (run 17)."""
+    clean = clean_name(name)
+    if clean == "Unknown card":
+        return name
+    return cx.proper_name(clean) if cx.available() else clean
+
+
 def intents_region(enemies) -> tuple[float, float, float, float]:
     """The part of the screen where the enemies' intent numbers can be. A tighter one was faster, but the reader then lost
     numbers it had read before (14, 23, 6x3): it scales a small picture differently."""
@@ -1846,6 +1854,7 @@ class Bot:
             return False
         # Card text is small: read each card's text again at 2x so small numbers are not lost.
         for o in offers:
+            o.name = offered_name(o.name)
             x0, x1 = int((o.x - 0.075) * W), int((o.x + 0.075) * W)
             y0, y1 = int((o.y + 0.15) * H), int((o.y + 0.3) * H)
             y0, y1 = int((o.y + 0.14) * H), int((o.y + 0.27) * H)
