@@ -1120,6 +1120,8 @@ def ranked(c: Combat, options: list[Plan], deck, states: list[set], names: list[
         p.ahead = ("costs least over the next turns" if i == order[0] else f"about {more:.0f} HP worse over the next turns"
                    if more >= 1 else "about as good over the next turns") + (
                        f", died in {deaths[i]} of {n} tries" if deaths[i] else "")
+        p.behind, p.lead, p.tries = round(more, 1), None, n
         out.append(p)
+    out[0].lead = min(p.behind for p in out[1:])
     end_now = [p for p in options if not p.actions and all(p is not q for q in out)]
     return out + end_now

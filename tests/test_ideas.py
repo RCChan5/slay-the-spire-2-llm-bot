@@ -112,6 +112,7 @@ c = combat(["Strike", "Strike", "Defend", "Defend", "Bash"], 60, 20)
 options = []
 plan_turn(c, options)
 plans = la.ranked(c, options, deck, [{"smash"}], ["Test Ogre"], 1)
+check("the first plan knows its lead over the next best", (plans[0].behind, plans[0].tries > 0, plans[0].lead), (0.0, True, min(p.behind for p in plans[1:] if p.behind is not None)))
 check("different turns are compared", len(plans) >= 2 and plans[0].ahead.startswith("costs least"), True)
 check("the same question gives the same answer",
       [p.actions for p in la.ranked(c, options, deck, [{"smash"}], ["Test Ogre"], 1)], [p.actions for p in plans])

@@ -2,12 +2,14 @@
 
     python -m tools.thinkreport logs/A.jsonl [logs/B.jsonl ...]     # one table for all files together
     python -m tools.thinkreport --until 2026-12-23T13:50 logs/...   # leaves out what came later
+    python -m tools.thinkreport --agree logs/...                     # how often Qwen4 plays what the simulator would
 
 Only real questions count: a card that follows an earlier plan has the seconds of the last question in older logs.
 """
 
 import argparse
 import json
+import re
 import statistics
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -25,7 +27,7 @@ def questions(files, until="") -> list[dict]:
                 r = json.loads(line)
             except ValueError:
                 continue
-            if (r.get("kind") == "llm_fight" and r.get("source") != "llm plan" and r.get("seconds")
+            if (r.get("kind") == "llm_fight" and r.get("source") != "llm plan" and r.get("seconds") and not r.get("sure")
                     and (not until or r.get("t", "") < until)):
                 out.append(r)
     return out
@@ -34,6 +36,53 @@ def questions(files, until="") -> list[dict]:
 def limit_cost(rs: list[dict], limit: float) -> tuple[float, int]:
     """Seconds saved, and answers lost, if waiting ended at a limit. What ran out of time has no answer anyway."""
     return sum(max(0, r["seconds"] - limit) for r in rs), sum(r["seconds"] > limit and not r.get("error") for r in rs)
+
+
+STEP = re.compile(r" , |, end turn \(")
+
+
+def first_step(plan: str) -> str:
+    """The first card of a plan as the log describes it ("end turn" if there is none)."""
+    return "end turn" if plan.startswith("End turn") else STEP.split(plan)[0].strip()
+
+
+def agreement(files, until="") -> list[dict]:
+    """Every answered question: {"first": the same first card, "same": the same cards (None in older logs), "lead", "behind",
+    "seconds"}. Older logs have the simulator's plan in the lines before the answer."""
+    out = []
+    for f in files:
+        sim = None
+        for text in Path(f).read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                r = json.loads(text)
+            except ValueError:
+                continue
+            if until and r.get("t", "") >= until:
+                break
+            if r.get("kind") in ("combat", "lookahead"):
+                sim = r.get("plan") or sim
+            elif r.get("kind") == "llm_fight":
+                if r.get("source") == "llm" and (plan := r.get("sim") or sim) and not r.get("potion"):
+                    out.append({"first": first_step(plan) == r.get("choice"), "same": r.get("same"), "lead": r.get("lead"),
+                                "behind": r.get("behind"), "seconds": r.get("seconds") or 0.0})
+                sim = None
+    return out
+
+
+def print_agreement(rs):
+    def row(what, part):
+        if part:
+            whole = [r["same"] for r in part if r["same"] is not None]
+            print(f"{what:34} {len(part):4}  same first card {100 * sum(r['first'] for r in part) / len(part):3.0f}%  same cards "
+                  + (f"{100 * sum(whole) / len(whole):3.0f}%" if whole else "  ?") + f"  {sum(r['seconds'] for r in part):6.0f} s waited")
+    row("all answers of Qwen4", rs)
+    row("simulator compared nothing", [r for r in rs if r["same"] is not None and r["lead"] is None])
+    for a, b in ((-99, 0.5), (0.5, 1.5), (1.5, 3), (3, 6), (6, 999)):
+        row(f"simulator's lead {max(a, 0)} to {b} HP" if b < 999 else f"simulator's lead {a} HP or more",
+            [r for r in rs if r["lead"] is not None and a <= r["lead"] < b])
+    if off := [r["behind"] for r in rs if r["same"] is False and r["behind"] is not None]:
+        print(f"\nwhere Qwen4 chose another of the simulator's plans: {statistics.mean(off):.1f} HP worse on average by the "
+              f"simulator's own count ({len(off)} times)")
 
 
 def line(what, rs):
@@ -47,7 +96,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("files", nargs="+")
     ap.add_argument("--until", default="")
+    ap.add_argument("--agree", action="store_true", help="only this: Qwen4's answers beside the simulator's plans")
     args = ap.parse_args()
+    if args.agree:
+        return print_agreement(agreement(args.files, args.until))
     rs = questions(args.files, args.until)
     if not rs:
         raise SystemExit("no fight questions in these logs")

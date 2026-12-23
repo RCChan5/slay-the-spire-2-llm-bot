@@ -86,6 +86,21 @@ ch = brain.decide_fight(c, opts, [], [], two)
 check("and its whole plan is kept, so the next card is not asked about again", (ch.action, ch.rest),
       (two.actions[0], [(c.hand[1].name, two.actions[1].target)]))
 
+# where the simulator is sure, Qwen4 need not be asked (switch "trust")
+sure = Plan([Action(0, 1)], lead=4.0, tries=6)
+check("a clear lead", brain.simulator_sure(c, [sure]), all(h.effects.known for h in c.hand))
+check("not with a small lead, few tries, potions, or nothing compared", [
+    brain.simulator_sure(c, [p], pots) for p, pots in ((Plan([Action(0, 1)], lead=2.0, tries=6), ()), (Plan([Action(0, 1)], lead=4.0, tries=2), ()),
+                                                       (sure, ("x",)), (Plan([Action(0, 1)]), ()))], [False] * 4)
+check("off until it is asked for", ideas.on("trust"), False)
+n0, n1 = c.hand[0].name, c.hand[1].name
+t0, t1 = (1 if h.effects.needs_target else None for h in c.hand[:2])
+first, other = Plan([Action(0, t0), Action(1, t1)], lead=4.0, tries=6, behind=0.0), Plan([Action(1, t1)], behind=4.0, tries=6)
+got = brain.compared(c, [first, other], brain.FightChoice(Action(1, t1), "", "llm", [(n0, t0)]))
+check("the log: the same cards in another order", (got["same"], got["behind"], got["lead"]), (True, 0.0, 4.0))
+got = brain.compared(c, [first, other], brain.FightChoice(Action(1, t1), "", "llm"))
+check("the log: another plan of the simulator", (got["same"], got["behind"]), (False, 4.0))
+
 deck = Deck.starter()
 offers = [Offer("Burning Pact", 1, "Skill", "", 0.3, 0.4), Offer("Body Slam", 1, "Attack", "", 0.5, 0.4)]
 answers[:] = [{"pick": "Burning Pact", "build": "Exhaust / infinite", "reason": "core"}]

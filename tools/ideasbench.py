@@ -179,7 +179,7 @@ def ask_fight(q, on):
         options = la.ranked(c, options, tracked(q["deck"]).cards, [fs.states(i) for i in range(len(names))], names, 7)
         best = options[0]
     costs = [cost(f, p) for p in la.choices(f.view(), options_of(f)[1])]
-    if "simulator" in on:  # what is played when Qwen4 does not answer in time
+    if "simulator" in on or "trust" in on and brain.simulator_sure(c, options):  # what is played when Qwen4 is not asked, or gives no answer
         return max(0.0, cost(f, best) - min(costs)), " > ".join(c.hand[a.card].name for a in best.actions) or "end turn"
     ch = brain.decide_fight(c, options, names, [], best)
     if ch.source != "llm":
@@ -225,7 +225,8 @@ def ask_camp(q, on):
 
 SETS = {"fights": (ask_fight, [("none", ()), ("lookahead", ("patterns", "lookahead")),
                                ("lookahead+rules", ("patterns", "lookahead", "rules")),
-                               ("no Qwen4", ("patterns", "lookahead", "simulator"))]),
+                               ("no Qwen4", ("patterns", "lookahead", "simulator")),
+                               ("Qwen4 if close", ("patterns", "lookahead", "rules", "trust"))]),
         "picks": (ask_pick, [("none", ()), ("boss", ("boss",)), ("rules", ("rules",))]),
         "camps": (ask_camp, [("fixed order", ()), ("Qwen4", ("campfire", "boss", "rules"))])}
 

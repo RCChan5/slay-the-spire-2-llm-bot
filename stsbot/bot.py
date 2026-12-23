@@ -60,8 +60,8 @@ from . import shopread
 from .cards import is_minus, parse
 from . import mapfull, pathplan as pp
 from .route import deck_power
-from .brain import (FightChoice, PotionStep, decide_fight, decide_pick, decide_swap, match_potion, moved_target, next_queued,
-                    potion_target)
+from .brain import (FightChoice, PotionStep, compared, decide_fight, decide_pick, decide_swap, match_potion, moved_target, next_queued,
+                    potion_target, simulator_choice, simulator_sure)
 from .builds import deck_builds
 from .handpick import discard_pick, free_pick, read_prompt, top_pick, upgrade_pick
 from .deckview import DECK_ICON, clean_name, merge_pages, misread, page_names, preview_names, same_card, settle_name
@@ -1777,10 +1777,16 @@ class Bot:
                     c.turn != 2 or spend == "emergency")
                 if nudge:
                     self.potion_nudges.add(c.turn)
-                ch = decide_fight(c, options, names, self.relics, plan, new_cards, self.fight_build_plan(),
-                                  potions, spend, belt_slots(img, self.state.ascension), len(belt), nudge,
-                                  self.state.notes.fight_lines(), room=self.fight_kind(c),
-                                  build=committed_build(self.state.build, self.state.build_floor))
+                sure = ideas.on("trust") and simulator_sure(c, options, potions)
+                if sure:
+                    ch = simulator_choice(c, options[0], "clearly the best over the next turns")
+                    llm.last.update(seconds=0.0, error="", tokens=0, wrote=0, first=0.0, load=0.0, asked=0, thought=0)
+                else:
+                    ch = decide_fight(c, options, names, self.relics, plan, new_cards, self.fight_build_plan(),
+                                      potions, spend, belt_slots(img, self.state.ascension), len(belt), nudge,
+                                      self.state.notes.fight_lines(), room=self.fight_kind(c),
+                                      build=committed_build(self.state.build, self.state.build_floor))
+                beside = {"sure": sure, **compared(c, options, ch)}
             if potions and ch.potion is None and rule.potion is not None and (
                     ch.source == "simulator"
                     or (spend == "emergency" and not any(isinstance(s, PotionStep) for s in ch.rest))):
@@ -1812,7 +1818,7 @@ class Bot:
                          seconds=round(llm.last["seconds"], 2), error=llm.last["error"], thinking=llm.last["think"],
                          gave_up=llm.last["gave_up"], prompt_tokens=llm.last["tokens"], wrote=llm.last["wrote"],
                          first=round(llm.last["first"], 2), load=round(llm.last["load"], 2),
-                         asked=llm.last["asked"], thought=llm.last["thought"])))
+                         asked=llm.last["asked"], thought=llm.last["thought"], **beside)))
         self.lap("think", time.time() - t0)
         t0 = time.time()
         if first is not None:

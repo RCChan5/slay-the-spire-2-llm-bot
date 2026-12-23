@@ -8,14 +8,16 @@ the best answer with it, 8.67 without) and the choice of the upgrade (4.81 again
 "digits" (the digit matcher reads along and is compared, shadow.py) changes nothing the bot does; it is for measuring.
 "readers" (one model reads several groups of crops at once, ocr.py) is off until the Mac shows what it gains
 (python -m tools.speedcheck --readers).
+"trust" (no question to Qwen4 where the simulator's first plan is clearly the best, brain.simulator_sure) is off until
+tools/ideasbench.py and the logs (python -m tools.thinkreport --agree) show that nothing is lost.
 The environment variables STSBOT_OFF and STSBOT_ON switch by name, for example STSBOT_OFF=lookahead STSBOT_ON=boss."""
 
 from __future__ import annotations
 
 import os
 
-NAMES = ("patterns", "lookahead", "boss", "rules", "campfire", "relics", "winrates", "ahead", "digits", "readers")
-DEFAULT_OFF = {"boss", "campfire", "winrates", "ahead", "digits", "readers"}
+NAMES = ("patterns", "lookahead", "boss", "rules", "campfire", "relics", "winrates", "ahead", "digits", "readers", "trust")
+DEFAULT_OFF = {"boss", "campfire", "winrates", "ahead", "digits", "readers", "trust"}
 
 
 def _named(var: str) -> set[str]:
