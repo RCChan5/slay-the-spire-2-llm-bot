@@ -34,6 +34,7 @@ class TurnWatch:
         self.cards = 0  # cards played this turn
         self.kinds = {"Attack": 0, "Skill": 0}  # and how many of each kind
         self.exhausted = False  # a card was exhausted this turn
+        self.gone: list[str] = []  # cards that will not be drawn again this fight: exhausted ones and Powers in play
         self.rage = 0  # Rage: block for each Attack this turn
         self.powers = 0  # Powers played this fight
         self.tender = False
@@ -116,6 +117,11 @@ class TurnWatch:
         if e is not None:
             self.exhausted |= e.exhaust or bool(e.exhausts_hand) or bool(e.clears_hand and "xhaust" in e.text)
             self.rage += e.rage
+            if e.exhaust or kind == "Power":
+                self.gone.append(c.hand[i].name)
+            if e.exhausts_hand:
+                self.gone += [x.name for j, x in enumerate(c.hand) if j != i and (
+                    e.exhausts_hand == "all" or not (x.effects and x.effects.kind == "Attack"))]
         gives = e is not None and e.block and not (e.per_exhausted and all(  # Second Wind with nothing to exhaust
             x.effects and x.effects.kind == "Attack" for j, x in enumerate(c.hand) if j != i))
         self.guarded |= bool(gives)
@@ -154,6 +160,16 @@ class TurnWatch:
             else:
                 e.woken = k in self.woken
         return out
+
+    def remaining(self, deck: list) -> list:
+        """The deck without the cards that are gone for this fight. One upgraded during the fight has a "+" more."""
+        left = list(deck)
+        for name in self.gone:
+            i = next((i for i, d in enumerate(left) if d.name == name),
+                     next((i for i, d in enumerate(left) if d.name.rstrip("+") == name.rstrip("+")), None))
+            if i is not None:
+                del left[i]
+        return left
 
     def reattach(self, c: Combat, monsters: list[dict | None]) -> None:
         """A killed part of a Decimillipede is no longer on the screen, but comes back while another one lives: count

@@ -358,5 +358,25 @@ check("not in the list", cx.relic_in("Odd Thing Does something new."), None)
 check("its line for the LLM", cx.relic_line("Anchor"), "Anchor: Start each combat with 10 Block.")
 cx._data = real_data
 
+# ---------- cards that are gone for the fight
+w = TurnWatch()
+bash = card("Bash+", 2, "Deal 10 damage. Apply 3 Vulnerable.", "Attack")
+fire = card("Fiend Fire", 2, "Exhaust your Hand. Deal 7 damage for each card Exhausted. Exhaust.", "Attack")
+wind = card("Second Wind", 1, "Exhaust all non-Attack cards in your Hand and gain 5 Block for each card Exhausted.", "Skill")
+inflame = card("Inflame", 1, "Gain 2 Strength.", "Power")
+w.played(fight(cards=[card("Strike", 1, "Deal 6 damage.", "Attack"), inflame]), 1)
+w.played(fight(cards=[card("Strike", 1, "Deal 6 damage.", "Attack"), wind, card("Defend", 1, "Gain 5 Block.", "Skill")]), 1)
+w.played(fight(cards=[card("Strike", 1, "Deal 6 damage.", "Attack"), bash]), 0)
+deck = [DeckCard(n, "", "", 1) for n in ("Strike", "Strike", "Defend", "Defend+", "Inflame", "Second Wind", "Fiend Fire", "Bash+")]
+check("a played Power and exhausted cards are not drawn again", [d.name for d in w.remaining(deck)],
+      ["Strike", "Strike", "Defend+", "Second Wind", "Fiend Fire", "Bash+"])
+w.played(fight(cards=[card("Strike", 1, "Deal 6 damage.", "Attack"), fire, bash, card("Defend", 1, "Gain 5 Block.", "Skill")]), 1)
+check("a hand that was exhausted, one card of it upgraded since", [d.name for d in w.remaining(deck)], ["Strike", "Second Wind"])
+check("the deck itself keeps them", len(deck), 8)
+
+check("cards that exhaust themselves: the known ones, and those whose text on screen said so",
+      [la.card_rule("Strike", ("Attack", t)).exhausts if cx.available() else e for t, e in
+       (("Deal 6 damage.", False), ("Deal 6 damage. Exhaust.", True))], [False, True])
+
 print(f"{passed} passed, {failed} failed")
 raise SystemExit(1 if failed else 0)

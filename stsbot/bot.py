@@ -1521,7 +1521,7 @@ class Bot:
                 if ideas.on("lookahead") and cx.available():
                     t1 = time.time()
                     now, before = plan, options
-                    options = lookahead.ranked(c, options, self.state.deck.cards,
+                    options = lookahead.ranked(c, options, self.watch.remaining(self.state.deck.cards),
                                                [self.foresight.states(i) for i in range(len(c.enemies))], names, c.turn)
                     plan = options[0] if options is not before else plan  # the same list: nothing was compared
                     if plan.actions != now.actions:
@@ -2913,6 +2913,8 @@ class Bot:
         if self.prompt_tries >= 2:
             raise Stuck(f"the '{prompt.action}' prompt did not go away after choosing")
         self.prompt_tries += 1
+        if prompt.action == "exhaust" and self.prompt_tries == 1:
+            self.watch.gone += [hand[i].name for i, _ in picks]
         (ROOT / "shots").mkdir(exist_ok=True)
         cv2.imwrite(str(ROOT / "shots" / time.strftime("hand_prompt_%H%M%S.png")), img)  # to check the layout
         for i, _ in picks:

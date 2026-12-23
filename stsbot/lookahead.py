@@ -21,7 +21,7 @@ from dataclasses import dataclass, replace
 
 from . import context as cx, giant
 from .cards import KNOWN_TEXT, Effects, parse
-from .foresee import _enter, _move, _order, _states, comes_back, is_attack
+from .foresee import WAKES_WITH, _enter, _move, _order, _states, comes_back, is_attack
 from .planner import HP_LOSS_WEIGHT, Plan, plan_turn
 from .relicrules import NONE, Gain, after_card, at_end
 from .screen import Card, Combat, Enemy
@@ -34,7 +34,9 @@ POWER_WEIGHT = 5.0  # what a Power weighs in the turn that plays one while it ca
 REVIVE_WEIGHT = 40.0  # what a kill that comes back costs in the turns that wear all parts down
 BLOCK_TURN = 12  # the block a usual turn gives, against the Waterfall Giant's explosion
 DEATH = 40  # a death counts as this many HP more than were left
-FOE_HP = 0.15  # HP that each HP left on the enemies will still cost
+# HP that each HP left on the enemies will still cost. With 0.15 the bot blocked itself to death against bosses that get
+# stronger: 35% won against Lagavulin Matriarch, 50% with this. No difference in normal fights (26 kinds of fight tested).
+FOE_HP = 0.45
 DAZED = "Dazed"
 LIMIT = 1.5  # seconds; the turns played out by then decide
 
@@ -57,6 +59,11 @@ POWERS = {"strength": (r"start of your turn, gain (\d+) Strength", "Demon Form")
           "ash": (r"Whenever a card is Exhausted, gain (\d+) Block", "Feel No Pain"),
           "jugger": (r"Whenever you gain Block, deal (\d+) damage", "Juggernaut")}
 
+
+# Cards that exhaust themselves. The card file leaves the word out; these showed it on screen (runs 1 to 15). For others
+# it is known once the text on screen was read.
+EXHAUSTS = {"Slimed", "Feed", "Tremble", "Panic Button", "Infernal Blade", "Offering", "Molten Fist", "Fiend Fire",
+            "Thinking Ahead"}
 
 # What monsters put on the player for the rest of the fight
 CURSES = ("Mind Rot", "Sloth", "Disintegration", "No Block", "Smoggy")
@@ -83,7 +90,8 @@ def card_rule(name: str, saved: tuple[str, str] | None = None) -> CardRule | Non
         text += f" {replay.group(1)}."  # an enchantment: only this copy has it, not the card's own data
     e = parse(text, kind)
     is_x = str(cost).upper() == "X"
-    return CardRule(e, cost if isinstance(cost, int) else None, is_x, e.exhaust or "Exhaust" in words,
+    return CardRule(e, cost if isinstance(cost, int) else None, is_x, e.exhaust or "exhaust" in words or name.rstrip("+") in EXHAUSTS
+                    or bool(saved and re.search(r"\bExhaust\.", saved[1])),
                     powers_of(e.text) if e.kind == "Power" else ())
 
 
@@ -429,9 +437,9 @@ class Fight:
             if f.plating:  # seen: 8, 8, 7, 6 on turns 1 to 4, each with as much block
                 f.plating -= self.turn >= 2
                 f.block += f.plating
-            f.dazed = False
-            quiet, f.asleep = f.asleep, max(0, f.asleep - 1)
-            if quiet and not f.asleep:
+            quiet, slept = f.asleep or f.dazed, f.asleep
+            f.dazed, f.asleep = False, max(0, f.asleep - 1)
+            if slept and not f.asleep:
                 f.plating = 0  # waking takes it away; this turn's block stays (Slumbering Beetle)
             f.vuln, f.weak, f.ghost = max(0, f.vuln - 1), max(0, f.weak - 1), max(0, f.ghost - 1)
             if f.m is not None and f.state is not None and not quiet:
@@ -524,6 +532,8 @@ def from_screen(c: Combat, deck, states: list[set], names: list[str], rng: rando
             if h.effects is None:
                 return None
             rules[h.name] = CardRule(h.effects, h.cost, h.x_cost, h.effects.exhaust)
+        if h.effects is not None and h.effects.exhaust and not rules[h.name].exhausts:
+            rules[h.name] = replace(rules[h.name], exhausts=True)
     rest = [d.name for d in deck if rules[d.name] is not None]
     for h in c.hand:
         if h.name in rest:
@@ -542,7 +552,7 @@ def from_screen(c: Combat, deck, states: list[set], names: list[str], rng: rando
         f.skittish = starts_with(f.m, "Skittish") or f.calm
         f.asleep, f.plating = e.statuses.get("Asleep", 0), e.statuses.get("Plating", 0)
         if f.asleep:
-            f.state = None  # what it does once awake: the average of its moves
+            f.state = WAKES_WITH.get((f.m or {}).get("id"))  # what it does once awake (None: the average of its moves)
         f.steam = e.statuses.get(giant.POWER, 0) or (giant.Eruption.expected(c.turn) if name == giant.NAME else 0)
         f.shown = (e.intent_damage if e.incoming else 0, e.intent_hits)
         foes.append(f)

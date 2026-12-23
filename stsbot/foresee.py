@@ -60,6 +60,9 @@ ORDERS = {"decimillipede_segment": {"initial": "START", "states": {
     "BULK_MOVE": {"type": "move", "next": "WRITHE_MOVE"}}}}
 
 
+WAKES_WITH = {"lagavulin_matriarch": "SLASH_MOVE"}  # its first move once awake (runs 3, 9, 11 and 14)
+
+
 def _order(m: dict) -> dict:
     return m.get("state_machine") or ORDERS.get(m.get("id"), {})
 
