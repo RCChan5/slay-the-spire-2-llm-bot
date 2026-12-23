@@ -274,6 +274,7 @@ class Bot:
         self.boss_looks: dict[int, int] = {}  # act -> how often its boss was looked up
         self.smith_card: str | None = None  # the card Qwen4 chose to upgrade at this campfire
         self.shell_seen: tuple | None = None  # (turn, enemy x) whose Hardened Shell showed a number
+        self.event_clicks: tuple = (None, [])  # the event page, and the options clicked on it
         self.event_added: tuple | None = None  # the event option whose card was put into the tracked deck
         self.floor_x = 0.443  # where the floor number was last read (this is with 3 potion slots)
         self.watch = TurnWatch()
@@ -2430,6 +2431,13 @@ class Bot:
         if all(option_hp_cost(o.text) for o in opts):
             # Every option hurts: the way out has only a title (Abyssal Baths; run 12 bathed until it died).
             opts = read_options(lines, W, H, region, bare=True) or opts
+        page = title, tuple((o.title, o.text) for o in opts)
+        if self.event_clicks[0] != page:
+            self.event_clicks = page, []
+        dead = [t for t in self.event_clicks[1] if self.event_clicks[1].count(t) >= 2]
+        if dead and any(o.title not in dead for o in opts):  # greyed out: "Broke" without gold (run 14)
+            self.say(f"  event {title}: left out, clicking does nothing: " + ", ".join(sorted(set(dead))))
+            opts = [o for o in opts if o.title not in dead]
         hp = self.state.hp or 1
         deadly = [o for o in opts if option_hp_cost(o.text) >= hp]
         if deadly:
@@ -2454,6 +2462,7 @@ class Bot:
                  values=[v for v, _ in vals], pick=opts[i].title, source=source, reason=reason, play=self.play)
         if not self.play:
             return False
+        self.event_clicks[1].append(opts[i].title)
         self.track_event_card(title, opts[i])
         self.state.notes.choice(self.state.floor, f"at {title} chose {opts[i].title}")
         self.state.save()

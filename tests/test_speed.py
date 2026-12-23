@@ -205,7 +205,7 @@ def bath(hp, leave=True, damage=14):
     texts = [("Abyssal Baths", 0.7, 0.23), ("Linger", 0.7, 0.62), (f"Gain 2 Max HP. Take {damage} damage.", 0.7, 0.65)]
     texts += [("Exit Baths", 0.7, 0.75)] if leave else []
     lines = [Line(t, (int(x * 1867) - 60, int(y * 1050) - 10, 120, 20), 1.0) for t, x, y in texts]
-    b.play, b.use_llm, b.win, b.event_seen = True, False, None, ("Abyssal Baths", 1)
+    b.play, b.use_llm, b.win, b.event_seen, b.event_clicks = True, False, None, ("Abyssal Baths", 1), (None, [])
     b.state = NS(hp=hp, max_hp=80, floor=3, save=lambda: None, notes=NS(choice=lambda *a: None))
     b.say, b.log, b.move = lambda m: None, lambda **k: out.append(k["pick"]), lambda *a: None
     b.guard = b.remember_pointer = lambda: None
@@ -222,6 +222,27 @@ def bath(hp, leave=True, damage=14):
 
 check("the way out of an event that hurts is seen", [bath(60), bath(10), bath(10, leave=False), bath(60, damage=3)],
       [["Exit Baths"], ["Exit Baths"], ["stuck"], ["Linger"]])
+
+
+def belt(clicks):
+    """Endless Conveyor without gold: the option clicked at each look; the page never changes."""
+    b, out = Bot.__new__(Bot), []
+    lines = [Line(t, (int(x * 1867) - 60, int(y * 1050) - 10, 120, 20), 1.0) for t, x, y in (
+        ("Endless Conveyor", 0.7, 0.23), ("Broke", 0.7, 0.62), ("Upgrade a card. Gain a relic.", 0.7, 0.65), ("Leave", 0.7, 0.75), ("Nothing happens.", 0.7, 0.78))]
+    b.play, b.use_llm, b.win, b.event_seen, b.event_clicks = True, False, None, ("Endless Conveyor", 2), (None, [])
+    b.state = NS(hp=60, max_hp=80, floor=3, save=lambda: None, notes=NS(choice=lambda *a: None))
+    b.say, b.log, b.move = lambda m: None, lambda **k: out.append(k["pick"]), lambda *a: None
+    b.guard = b.remember_pointer = lambda: None
+    b.event_story, b.track_event_card = lambda *a: "", lambda *a: None
+    saved = botmod.inputs, botmod.pause
+    botmod.inputs, botmod.pause = NS(click=lambda *a: None), lambda s: None
+    for _ in range(clicks):
+        b.event_step(None, lines, 1867, 1050)
+    botmod.inputs, botmod.pause = saved
+    return out
+
+
+check("run 14: an option that cannot be clicked is left out after two tries", belt(3), ["Broke", "Broke", "Leave"])
 
 
 def boxes(*texts):

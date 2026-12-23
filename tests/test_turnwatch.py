@@ -112,6 +112,10 @@ for turn, alive in ((1, 3), (1, 2), (2, 2), (2, 1), (2, 2)):
     w.reattach(c, [SEGMENT] * alive)
     down.append(c.down)
 check("a look that misses a part does not change when the dead one is back", (down[1], down[2], down[4]), ([2], [1], [1]))
+c = fight(1)
+c.enemies = [Enemy(40, 140, 0.6, 0.7, statuses={"Reattach": 4})]
+TurnWatch().reattach(c, [{"starting_powers": []}])
+check("run 14: an icon misread as Reattach on another enemy", c.enemies[0].statuses, {})
 
 
 # ---------- the turn number

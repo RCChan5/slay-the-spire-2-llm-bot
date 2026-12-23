@@ -157,6 +157,8 @@ class TurnWatch:
         them. Fills in Combat.down, and the status, whose icon is seldom read."""
         alive = 0
         for e, m in zip(c.enemies, monsters):
+            if m and not comes_back(m):
+                e.statuses.pop("Reattach", None)  # another icon taken for it (Terror Eel, run 14)
             if e.hp > 0 and (n := comes_back(m)):
                 e.statuses["Reattach"] = n
                 alive += 1
