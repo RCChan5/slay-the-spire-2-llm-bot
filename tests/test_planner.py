@@ -374,6 +374,23 @@ check("Rage gives block for the Attacks after it", (played([S, RAGE, S], 2)[0][0
 check("Rage alone gives none", played([RAGE], 0)[1].block_after, 0)
 EXPECT = ("Expect a Fight", 2, "Gain 1 Energy for each Attack in your Hand.", "Skill")
 check("Expect a Fight", "deal 18" in played([EXPECT, S, S, S], 2, 0)[1].why, True)
+# the same names in version 0.111.1
+EXPECT = ("Expect a Fight", 3, "Gain 15 Block. Gains 5 additional Block for each Strength you have.", "Skill")
+FLEX = ("Flex", 0, "Gain 2 Strength.", "Skill")
+check("Expect a Fight: 5 more block for each Strength gained before it",
+      [played([EXPECT, *more], 3)[1].block_after for more in ((), (FLEX,))], [15, 25])
+SPITE = ("Spite", 0, "Deal 5 damage. If you lost HP this turn, hits 2 times.", "Attack")
+check("Spite hits twice once HP was lost", ["deal 10" in played([SPITE], 0, 0, hurt=x)[1].why for x in (False, True)], [False, True])
+HEMO = ("Hemokinesis", 1, "Lose 2 HP. Deal 15 damage.", "Attack")
+check("so it comes after the card that costs HP", played([SPITE, HEMO], 1, 9, foe=25)[0], ["Hemokinesis", "Spite"])
+PACT = ("Pact's End", 0, "If you have 3 or more cards in your Exhaust Pile, deal 18 damage to ALL enemies.", "Attack")
+check("Pact's End waits for three exhausted cards", [played([PACT], 0, 0, ashes=n)[0] for n in (2, 3)], [[], ["Pact's End"]])
+DRUM = ("Drum of Battle", 1, "Draw 2 cards. When this card is Exhausted, gain 2 Energy.", "Skill")
+check("Drum of Battle gives no energy when played", len(played([DRUM, S, S], 1, 0)[0]), 1)
+check("but when Second Wind exhausts it", played([DRUM, SW, S, S], 1, 0)[0], ["Second Wind", "Strike", "Strike"])
+check("Conflagration hits four times", parse("Deal 2 damage to ALL enemies 4 times.", "Attack").hits, 4)
+check("Stoke gives a card for each one exhausted",
+      parse("Exhaust your Hand. Add 1 random Upgraded card into your Hand for each card Exhausted.", "Skill").draw, 1)
 DIS = ("Dismantle", 1, "Deal 8 damage. If the enemy is Vulnerable, hits twice.", "Attack")
 check("Dismantle after Bash", played([DIS, ("Bash", 2, "Deal 8 damage. Apply 2 Vulnerable.", "Attack")], 3, 0)[1].why[:7], "deal 32")
 FLAME = parse("Gain 12 Block. Whenever you are attacked this turn, deal 4 damage back.", "Skill")
