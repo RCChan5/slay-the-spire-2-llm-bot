@@ -441,5 +441,55 @@ c = fight(5, [], 60, 28, energy=2)
 w.mark(c, [QUEEN], [])
 check("still there when no icon is read", c.statuses.get("Weak"), 97)
 
+# icons that were not read this time
+w = TurnWatch()
+c = fight(3, [], 60, 28)
+c.statuses.update({"Rupture": 1, "Crimson Mantle": 7, "Strength": 7, "Weak": 2})
+w.mark(c, [None], [])
+c = fight(3, [], 60, 28)
+w.mark(c, [None], [])
+check("the same turn: Powers and Strength are still there", c.statuses, {"Rupture": 1, "Crimson Mantle": 7, "Strength": 7})
+c = fight(4, [], 60, 28)
+c.statuses["Strength"] = 8
+w.mark(c, [None], [])
+check("the next turn: Powers stay, a new number counts", c.statuses, {"Rupture": 1, "Crimson Mantle": 7, "Strength": 8})
+c = fight(5, [], 60, 28)
+w.mark(c, [None], [])
+check("Strength is not carried into another turn", c.statuses, {"Rupture": 1, "Crimson Mantle": 7})
+
+# the Turret Operator's block of 25, read as 5 (run 20, floor 38)
+SHIELD = {"id": "living_shield", "name": "Living Shield", "moves": [], "starting_powers": [{"power": "Rampart", "amount": 25}]}
+TURRET = {"id": "turret_operator", "name": "Turret Operator", "moves": []}
+
+
+def turret(turn, hp, block, vulnerable=0, energy=3):
+    c = Combat(80, 118, 0, energy, 3, turn, [], [Enemy(49, 55, 0.6, 0.7), Enemy(hp, 41, 0.8, 0.7)])
+    c.enemies[1].block = block
+    if vulnerable:
+        c.enemies[1].statuses["Vulnerable"] = vulnerable
+    return c
+
+
+def seen_block(w, c, monsters=(SHIELD, TURRET)):
+    w.traits(c, list(monsters))
+    return c.enemies[1].block
+
+
+w = TurnWatch()
+c = turret(3, 13, 5, vulnerable=1)
+check("Rampart gives it 25, not 5", (seen_block(w, c), seen_block(w, c)), (25, 25))
+w.aimed(c, 1, parse("Deal 6 damage.", "Attack"))
+w.cards = 1
+check("16 left after a hit for 9, read as 6", seen_block(w, turret(3, 13, 6)), 16)
+check("15 read is believed", seen_block(w, turret(3, 13, 15)), 15)
+w.aimed(turret(3, 13, 15), None, parse("Deal 6 damage to ALL enemies X times.", "Attack"), True)
+check("an X card for all of them breaks through", seen_block(w, turret(3, 11, 0)), 0)
+w.cards = 0
+check("the Shield is dead: what is read counts", seen_block(TurnWatch(), turret(4, 11, 5), (None, TURRET)), 5)
+w = TurnWatch()
+seen_block(w, turret(2, 41, 18), (None, None))
+check("any enemy: 18 cannot be 8 if nothing hit it", seen_block(w, turret(2, 41, 8), (None, None)), 18)
+check("but it can on the next turn", seen_block(w, turret(3, 41, 8), (None, None)), 8)
+
 print(f"{passed} passed, {failed} failed")
 raise SystemExit(1 if failed else 0)
