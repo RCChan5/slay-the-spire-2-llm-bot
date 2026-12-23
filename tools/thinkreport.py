@@ -12,7 +12,7 @@ import statistics
 from collections import Counter, defaultdict
 from pathlib import Path
 
-LIMITS = (6, 8, 10, 12, 15)
+LIMITS = (8, 10, 15, 20, 30, 45)
 
 
 def questions(files, until="") -> list[dict]:
@@ -31,9 +31,9 @@ def questions(files, until="") -> list[dict]:
     return out
 
 
-def limit_cost(seconds: list[float], limit: float) -> tuple[float, int]:
-    """Seconds saved, and answers lost, if waiting ended at a limit. What runs to the end now has no answer anyway."""
-    return sum(max(0, s - limit) for s in seconds), sum(limit < s < 19.9 for s in seconds)
+def limit_cost(rs: list[dict], limit: float) -> tuple[float, int]:
+    """Seconds saved, and answers lost, if waiting ended at a limit. What ran out of time has no answer anyway."""
+    return sum(max(0, r["seconds"] - limit) for r in rs), sum(r["seconds"] > limit and not r.get("error") for r in rs)
 
 
 def line(what, rs):
@@ -73,10 +73,9 @@ def main():
                 print(f"{what:16} {len(part):4}  {statistics.median(r['wrote'] for r in part):6.0f}"
                       f"  {statistics.median(r['wrote'] / max(0.1, r['seconds'] - r['first']) for r in part):6.0f}"
                       f"  {statistics.median(r['first'] for r in part):6.2f}  {statistics.median(r['load'] for r in part):6.2f}")
-    secs = [r["seconds"] for r in rs]
     print("\nif waiting ended earlier (the simulator's plan is played instead):")
     for limit in LIMITS:
-        saved, lost = limit_cost(secs, limit)
+        saved, lost = limit_cost(rs, limit)
         print(f"  {limit:2} s: {saved / len(rs):4.1f} s less a question on average, {lost} answers lost ({100 * lost / len(rs):.0f}%)")
 
 

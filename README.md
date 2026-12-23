@@ -29,7 +29,7 @@ Highlights:
 
 Windows, Python 3.12, an NVIDIA GPU (PaddleOCR GPU), and [Ollama](https://ollama.com) with
 Qwen4 35B, the only model the bot uses (37 GB; not tried on Windows yet, and most graphics cards cannot hold all
-of it, so decisions may be slow; after 20 s without an answer the built-in rules play). The game runs in
+of it, so decisions may be slow; after 60 s without an answer the built-in rules play). The game runs in
 a 16:9 window (measured at 2560x1440).
 
 ```
