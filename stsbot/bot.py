@@ -1491,9 +1491,10 @@ class Bot:
         self.name_cache[(round(e.x, 2), e.max_hp)] = giant.NAME
         return [giant.NAME]
 
-    def look_again(self, img, c: Combat, i: int) -> bool | None:
+    def look_again(self, img, c: Combat, i: int, two: bool = False) -> bool | None:
         """An enemy whose pattern says attack, but no number was read: look and hover once more where its intent was
-        shown before. True: an attack was read now; False: it does something else; None: still not known."""
+        shown before. True: an attack was read now; False: it does something else; None: still not known.
+        two: the move expected is an attack and something else, so the tooltip of the something else proves nothing."""
         e = c.enemies[i]
         self.move(*REST)
         pause(0.4)
@@ -1508,9 +1509,11 @@ class Bot:
         if place is None:
             return None
         nx, ny = place
-        attack, dmg, hits = parse_intent_tooltip(
-            self.tooltip(nx + 0.007, ny - 0.015, around_intent(nx, ny)))
+        text = self.tooltip(nx + 0.007, ny - 0.015, around_intent(nx, ny))
+        attack, dmg, hits = parse_intent_tooltip(text)
         self.move(*REST)
+        if attack is False and two and re.search(r"\bintends?\b", text, re.I):  # Aeonglass's shield (run 21): 25 came
+            return None
         if attack and dmg:
             e.intent_damage, e.intent_hits, e.intent_attack = dmg, hits, True
             return True
@@ -1539,7 +1542,7 @@ class Bot:
         for i in fresh:
             e, d = c.enemies[i], doubts[i]
             self.doubts_checked.add((c.turn, round(e.x, 2)))
-            found = self.look_again(img, c, i)
+            found = self.look_again(img, c, i, self.foresight.two_things(i))
             if found is False:
                 self.doubts_checked.add((c.turn, round(e.x, 2), "no"))
             self.say(f"  {names[i]} should attack now ({d.move}, {d.damage}"
@@ -1639,7 +1642,8 @@ class Bot:
         self.reread_intents(c)
         names = self.watch_giant(c, names)
         monsters = [cx.monster(n) if n and cx.available() else None for n in names]
-        self.watch.traits(c, monsters, self.state.ascension or 0)
+        self.watch.traits(c, monsters, self.state.ascension or 0, [
+            self.foresight.walled(c.turn, n, e.max_hp, e.x) for n, e in zip(names, c.enemies)])
         self.watch.look(c)
         self.watch.rage_left(c)
         self.check_patterns(img, c, names)
@@ -3390,7 +3394,7 @@ class Bot:
         in_treasure = self.last_room == "treasure" or (
             0 < self.state.route_pos <= len(self.state.route)
             and self.state.route[self.state.route_pos - 1]["kind"] == "treasure")
-        if (kind == "unknown" and self.play and (in_treasure or closed_chest(img))
+        if (kind == "unknown" and self.play and (in_treasure or closed_chest(img, self.last_room == "unknown"))
                 and not any(0.2 < l.center[1] / H < 0.8 and 0.2 < l.center[0] / W < 0.8 for l in lines)):
             self.say("treasure: opening the chest")
             self.log(kind="treasure", step="open")

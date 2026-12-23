@@ -25,6 +25,7 @@ STUNS = ("Plow", "Shriek")  # the first time its HP falls to this number the ene
 BACK_IN = 2  # Reattach: a part killed on turn 1 stands there again on turn 3 (seen in runs 6, 11 and 13)
 LASTING = [shown for _, shown in POWERS.values() if shown != "Plating"] + ["Barricade"]  # Powers in play never go away
 FOR_GOOD = 80  # a debuff this high lasts the whole fight (the Queen and the Terror Eel give 99); lower ones can be misreads
+STOCK_HP = 10  # how much more HP an Axebot has than the one whose place it takes
 DOUBLERS = {"Pael's Legion": 2, "Vambrace": 0}  # relic -> turns until it doubles again (0: not in this fight)
 
 
@@ -324,18 +325,20 @@ class TurnWatch:
             hits = e.hits * e.plays * (max(1, c.energy) if x_cost else 1)
             self.walls[k] = turn, hp, max(0, wall - int(e.damage * (1.5 if f.statuses.get("Vulnerable") else 1)) * hits)
 
-    def count_walls(self, c: Combat, monsters: list[dict | None]) -> None:
+    def count_walls(self, c: Combat, monsters: list[dict | None], gained: list[int] = ()) -> None:
         """An enemy's block loses its first digit at times: the Turret Operator's 25 was read as 5 for four turns, and two
         big attacks went into it for nothing (run 20). Rampart is known from the data; within a turn an enemy's block only
-        falls by what was dealt to it. A number that is the counted one without its first digits is put right."""
+        falls by what was dealt to it. A number that is the counted one without its first digits is put right.
+        gained: the block each one gave itself with its last move, where that is known (Aeonglass, run 21: 33, not read)."""
         rampart = max((starts_with(m, "Rampart") for e, m in zip(c.enemies, monsters) if m and e.hp > 0), default=0)
-        for e, m in zip(c.enemies, monsters):
+        for i, (e, m) in enumerate(zip(c.enemies, monsters)):
             if e.hp <= 0:
                 continue
             k = self._who(self.walls, e)
             turn, hp, wall = self.walls.get(k, (0, 0, 0))
             if turn != c.turn:
-                hp, wall = e.hp, rampart if m and m.get("id") == "turret_operator" and not self.cards else 0
+                own = gained[i] if i < len(gained) else 0
+                hp, wall = e.hp, 0 if self.cards else rampart if m and m.get("id") == "turret_operator" else own
             read = str(e.block)
             if e.hp == hp and wall > e.block and (e.block == 0 or str(wall).endswith(read)):
                 e.block = wall
@@ -346,10 +349,10 @@ class TurnWatch:
         """The key of this enemy: it can have moved a little."""
         return next((k for k in known if k[1] == e.max_hp and abs(k[0] - e.x) < 0.04), (e.x, e.max_hp))
 
-    def traits(self, c: Combat, monsters: list[dict | None], ascension: int = 0) -> None:
+    def traits(self, c: Combat, monsters: list[dict | None], ascension: int = 0, gained: list[int] = ()) -> None:
         """Powers that decide boss and elite fights, from the monster data: their icons have no number, or one too big to
         be believed (Plow 150). An enemy that has just fallen to its Plow or Shriek is marked as stunned."""
-        self.count_walls(c, monsters)
+        self.count_walls(c, monsters, gained)
         for e, m in zip(c.enemies, monsters):
             if m and (lives := life(m, e.max_hp)[0]):
                 e.statuses["Adaptable"] = lives  # also of one that is down: it stands up again
@@ -408,8 +411,10 @@ class TurnWatch:
                 s["Curl Up"] = next(_amount(q, ascension) for q in m["starting_powers"] if q.get("power") == "Curl Up")
         if n := starts_with(m, "Escape Artist"):
             s["Escape Artist"] = max(1, n + 1 - c.turn)
-        if n := starts_with(m, "Stock"):  # each new one has more HP than the first can have
-            s.setdefault("Stock", n if e.max_hp <= max(m["hp"].get("max") or 0, m["hp"].get("asc_max") or 0 if ascension >= 8 else 0) else n - 1)
+        if n := starts_with(m, "Stock"):  # each new one has 10 more HP than the last (run 21: the third had 92)
+            more = e.max_hp - max(m["hp"].get("max") or 0, m["hp"].get("asc_max") or 0 if ascension >= 8 else 0)
+            if n > (came := max(0, -(-more // STOCK_HP))):
+                s.setdefault("Stock", n - came)
         for x in m.get("moves") or []:
             for q in x.get("effects") or []:
                 p = q.get("power")

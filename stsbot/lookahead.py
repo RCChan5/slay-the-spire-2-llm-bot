@@ -27,7 +27,7 @@ from .lasting import BURNING, POWERS, TURN, exhausts_picked, in_play, powers_of
 from .planner import BEHIND, CRAB_RAGE, WITHER_EVERY, WITHER_STEP, HP_LOSS_WEIGHT, Plan, plan_turn
 from .relicrules import NONE, Gain, after_card, at_end
 from .screen import Card, Combat, Enemy
-from .turnwatch import BACK_IN, starts_with
+from .turnwatch import BACK_IN, STOCK_HP, starts_with
 
 SAMPLES = 6  # how often each turn is played out
 TURNS = 3  # how many turns on
@@ -64,7 +64,6 @@ BROOD = "Wriggler"  # what comes out of an Infested enemy
 BROOD_HP = 19  # if the monster file does not say
 DIZZY = "DIZZY_MOVE"  # the stunned turn of a Tunneler without block and of a Bowlbug whose attack was blocked
 BOOT_UP = "BOOT_UP_MOVE"  # what an Axebot does that takes the place of a dead one
-STOCK_HP = 10  # and so much more HP it has
 ROBBED = 6  # the HP that a card counts which a Thieving Hopper gets away with
 MAX_HP = 0.6  # the HP that a point of Max HP counts (Paper Cuts)
 LIMIT = 1.5  # seconds; the turns played out by then decide

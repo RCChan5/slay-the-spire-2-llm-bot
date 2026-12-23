@@ -261,12 +261,12 @@ def read_combat(lines: list[Line], W: int, H: int) -> Combat | None:
         enemies.append(Enemy(a, b, fx, fy))
 
     block = 0
-    player_slots: list[tuple[float, float, int]] = []
+    player_slots: list[tuple[float, float, int]] = []  # below 100: "Strength 850" was a misread (run 21)
     for t, fx, fy in digits:
         # Block stands beside the bar, a status icon's number below it (a boss's zoomed-out fight has both higher up).
         if DIGITS.match(t) and abs(fy - bar_y) < 0.02 and player_x - 0.13 < fx < player_x - 0.04:
             block = int(t)
-        elif DIGITS.match(t) and fy - bar_y > 0.02 and (0.712 < fy < 0.765 or 0.025 < fy - bar_y < 0.05) and abs(fx - player_x) < 0.1:
+        elif DIGITS.match(t) and int(t) < 100 and fy - bar_y > 0.02 and (0.712 < fy < 0.765 or 0.025 < fy - bar_y < 0.05) and abs(fx - player_x) < 0.1:
             player_slots.append((fx, fy, int(t)))
 
     # Enemy block (shield number left of the bar) and status stacks (small numbers under it).
