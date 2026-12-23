@@ -27,7 +27,7 @@ from .lasting import BURNING, POWERS, TURN, exhausts_picked, in_play, powers_of
 from .planner import BEHIND, CRAB_RAGE, WITHER_EVERY, WITHER_STEP, HP_LOSS_WEIGHT, Plan, plan_turn
 from .relicrules import NONE, Gain, after_card, at_end
 from .screen import Card, Combat, Enemy
-from .turnwatch import BACK_IN, starts_with
+from .turnwatch import BACK_IN, KEEPS_HAND, STOCK_HP, starts_with
 
 SAMPLES = 6  # how often each turn is played out
 TURNS = 3  # how many turns on
@@ -64,7 +64,6 @@ BROOD = "Wriggler"  # what comes out of an Infested enemy
 BROOD_HP = 19  # if the monster file does not say
 DIZZY = "DIZZY_MOVE"  # the stunned turn of a Tunneler without block and of a Bowlbug whose attack was blocked
 BOOT_UP = "BOOT_UP_MOVE"  # what an Axebot does that takes the place of a dead one
-STOCK_HP = 10  # and so much more HP it has
 ROBBED = 6  # the HP that a card counts which a Thieving Hopper gets away with
 MAX_HP = 0.6  # the HP that a point of Max HP counts (Paper Cuts)
 LIMIT = 1.5  # seconds; the turns played out by then decide
@@ -233,6 +232,7 @@ class Fight:
         self.ringing = False  # only one card can be played this turn
         self.sandpit = 0  # The Insatiable: turns until the player is eaten
         self.hex = False  # Hex: what is left in hand at the end of the turn is exhausted, while the Spectral Knight lives
+        self.keeping = 0  # at the end of so many turns the hand stays (Stable Serum)
         self.chained = 0  # Chains of Binding: so many of the first cards drawn are Bound
         self.bound_used = False  # this turn's one Bound card was played
         self.wither = 0  # Withering Presence: the damage of a Wither in hand at the end of the turn
@@ -515,7 +515,7 @@ class Fight:
                       statuses={**self.curses, **{k: n for k, n in (("Strength", self.strength), ("Weak", self.weak),
                                                                     ("Barricade", self.keeps_block)) if n},
                                 **{POWERS[k][1]: self.powers[k] for k in TURN if self.powers.get(k)}, **({"Ringing": 1} if self.ringing else {}),
-                                **({"Sandpit": self.sandpit} if self.sandpit else {})}, tender=self.tender, double_in=self.double_in,
+                                **({"Sandpit": self.sandpit} if self.sandpit else {}), **({KEEPS_HAND: self.keeping} if self.keeping else {})}, tender=self.tender, double_in=self.double_in,
                       unmovable=bool(self.powers.get("double")), guarded=self.doubled,
                       double_every=self.double_every, double_by=self.double_by, relics=self.relics, attacks=self.attacks, skills=self.skills,
                       played=self.played, powers=self.power_cards, exhausted=self.spent, rage=self.rage,
@@ -672,9 +672,10 @@ class Fight:
         self.hand = [n.rstrip(BOUND) for n in self.hand if n != DAZED]  # Ethereal
         if self.hex and any(f.hp > 0 and (f.m or {}).get("id") == "spectral_knight" for f in self.foes):
             self.hand = []  # so is every other card now
-        if not r.keeps_hand:
+        if not (r.keeps_hand or self.keeping or r.keeps_first and self.turn == 1):
             self.discard += self.hand
             self.hand = []
+        self.keeping = max(0, self.keeping - 1)
         attacks = [(f, d, h) for f in self.foes if f.hp > 0 for d, h in [self.attack(f)]]
         self.vuln, self.weak, self.frail = (max(0, n - 1) for n in (self.vuln, self.weak, self.frail))
         if self.powers.get("plating"):
@@ -870,6 +871,8 @@ def restock(f: Foe) -> Foe:
     """The Axebot that takes the place of a dead one."""
     n = Foe(f.m, f.max_hp + STOCK_HP, f.max_hp + STOCK_HP, BOOT_UP)
     n.stock = f.stock - 1
+    boot = next((q.get("amount") or 0 for q in _move(f.m, BOOT_UP).get("effects") or [] if q.get("power") == "Strength"), 0)
+    n.strength = boot * (starts_with(f.m, "Stock") - f.stock)  # Boot Up gives 3 the first time and 6 the second (run 21)
     return n
 
 
@@ -877,6 +880,10 @@ def _behind(f: Foe) -> int:
     """The HP of those that come once this one is dead."""
     return (f.brood * brood().hp if f.brood else 0) + sum(brood(n).hp for n in f.comes if n != "Fat Gremlin") + sum(
         f.max_hp + STOCK_HP * k for k in range(1, f.stock + 1))
+
+
+def hand_stays(c: Combat) -> bool:
+    return bool(c.statuses.get(KEEPS_HAND) or c.relics.keeps_hand or c.relics.keeps_first and c.turn == 1)
 
 
 def choices(c: Combat, options: list[Plan]) -> list[Plan]:
@@ -1041,7 +1048,7 @@ def from_screen(c: Combat, deck, states: list[set], names: list[str], rng: rando
     f.keeps_block = "Barricade" in s
     f.curses = {k: s[k] for k in CURSES if s.get(k)}
     f.hand = [h.name for h in c.hand]
-    f.ringing, f.sandpit = bool(s.get("Ringing")), s.get("Sandpit", 0)
+    f.ringing, f.sandpit, f.keeping = bool(s.get("Ringing")), s.get("Sandpit", 0), s.get(KEEPS_HAND, 0)
     if f.sandpit:  # each copy of Frantic Escape has its own cost; those that are not in hand are somewhere in the piles
         for i, h in enumerate(c.hand):
             if h.effects and h.effects.escape:
@@ -1113,6 +1120,8 @@ def ranked(c: Combat, options: list[Plan], deck, states: list[set], names: list[
         p.ahead = ("costs least over the next turns" if i == order[0] else f"about {more:.0f} HP worse over the next turns"
                    if more >= 1 else "about as good over the next turns") + (
                        f", died in {deaths[i]} of {n} tries" if deaths[i] else "")
+        p.behind, p.lead, p.tries = round(more, 1), None, n
         out.append(p)
+    out[0].lead = min(p.behind for p in out[1:])
     end_now = [p for p in options if not p.actions and all(p is not q for q in out)]
     return out + end_now

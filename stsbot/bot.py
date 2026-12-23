@@ -27,6 +27,7 @@ import numpy as np
 from . import inputs
 from . import now as doing
 from .ahead import Ahead
+from .shadow import Shadow
 from .cards import doubled_digit, effects_for, fill_from_known
 from .cardtext import derive
 from .ocr import Ocr
@@ -59,8 +60,8 @@ from . import shopread
 from .cards import is_minus, parse
 from . import mapfull, pathplan as pp
 from .route import deck_power
-from .brain import (FightChoice, PotionStep, decide_fight, decide_pick, decide_swap, match_potion, moved_target, next_queued,
-                    potion_target)
+from .brain import (FightChoice, PotionStep, compared, decide_fight, decide_pick, decide_swap, match_potion, moved_target, next_queued,
+                    potion_target, simulator_choice, simulator_sure)
 from .builds import deck_builds
 from .handpick import discard_pick, free_pick, read_prompt, top_pick, upgrade_pick
 from .deckview import DECK_ICON, clean_name, merge_pages, misread, page_names, preview_names, same_card, settle_name
@@ -71,7 +72,7 @@ from .ocr import Line
 from .route import RunInfo, choose_room
 from .run import Run, read_top_bar
 from .screen import (DIGITS, FRAC, INTENT, Card, Combat, Enemy, assign_intents, join_text, parse_intent_tooltip,
-                     last_row, read_card_choice, read_combat, screen_kind, settle_slots)
+                     last_row, read_card_choice, read_combat, screen_kind, settle_slots, without_campfire)
 from .status import StatusBook, icon_center, name_from_tooltip, red_icon
 from .window import GameWindow, bring_to_front, find_game, find_settled, grab, is_foreground
 
@@ -188,6 +189,11 @@ class UserTookOver(Exception):
 
 class Stuck(Exception):
     """Something the bot cannot get past by itself; it stops so the user can look."""
+
+
+def lost_digit(tooltip: int, number: int) -> bool:
+    """Whether the tooltip's number is the one on the screen without its first digit."""
+    return 0 < tooltip < number and str(number).endswith(str(tooltip))
 
 
 def around_intent(nx: float, ny: float) -> tuple[float, float, float, float]:
@@ -334,6 +340,8 @@ class Bot:
         # Speed: reads reused while nothing they depend on changed (see enrich and step).
         self.slot_cache: dict[tuple, list] = {}  # (turn, enemy x, hp, block) -> status stack numbers
         self.clear_intents: dict[tuple, tuple[int, int]] = {}  # (turn, enemy x) -> (damage, hits) last read for sure
+        self.shadow: Shadow | None = None  # the digit matcher reading along (switch "digits")
+        self.last_two: tuple | None = None  # the last two pictures of settled_frame, 0.15 s apart
         self.ahead: Ahead | None = None  # reads begun early (off unless the switch "ahead" is on)
         self.intent_seen: dict[tuple, tuple] = {}  # (turn, enemy x) -> (place, attack or not, damage, hits) of its intent
         self.strips: dict[float, tuple] = {}  # x -> (picture of the status icons there, what was read)
@@ -532,11 +540,13 @@ class Bot:
 
     def settled_frame(self, timeout: float = 4.0) -> np.ndarray:
         """Wait until the picture stops changing (cards dealt, animations done)."""
-        prev = cv2.resize(self.frame(), (320, 180))
+        prev_full = self.frame()
+        prev = cv2.resize(prev_full, (320, 180))
         t0 = time.time()
         while True:
             pause(0.15)
             cur_full = self.frame()
+            self.last_two = prev_full, cur_full
             cur = cv2.resize(cur_full, (320, 180))
             full = float(np.mean(cv2.absdiff(prev, cur)))
             # The bottom band (hand, energy, End Turn) decides: enemies' idle animations kept the whole
@@ -545,7 +555,7 @@ class Bot:
             band = float(np.mean(cv2.absdiff(prev[130:], cur[130:])))
             if (band < 1.2 and full < 4.0) or time.time() - t0 > timeout:
                 return cur_full
-            prev = cur
+            prev, prev_full = cur, cur_full
 
     def hover_wait(self, region, timeout: float = 0.6, min_wait: float = 0.12):
         """After a hover: wait until the region (x0, x1, y0, y1 fractions) has changed (card raised, tooltip
@@ -812,9 +822,22 @@ class Bot:
             self.move(*REST)
             pause(0.2)
 
+    def expect(self, c: Combat) -> Foresight | None:
+        """What the enemies' orders of moves say about this turn, before a card was played in it: after that, the numbers of
+        the bot's own hits float about."""
+        if not (self.play and ideas.on("patterns") and cx.available()) or self.watch.cards:
+            return None
+        seen = []
+        for e in c.enemies:
+            m = cx.monster(self.name_cache.get((round(e.x, 2), e.max_hp), ""))
+            known = m["name"] if m and m["name"] != giant.NAME else ""  # the Giant's explosion is not in its order
+            seen.append(Seen(known, e.max_hp, e.hp, e.intent_damage if e.intent_pos else 0, e.intent_hits, 0, False, e.x))
+        return self.foresight.peek(c.turn, seen, c.hp, c.block)
+
     def intent_details(self, img, c: Combat) -> bool:
         """Each intent number's tooltip: attack or not, damage and hits. True if the mouse hovered."""
         hovered = False
+        expected = self.expect(c)
         for i, e in enumerate(c.enemies):
             if e.intent_pos is None:
                 continue
@@ -825,11 +848,24 @@ class Bot:
                 e.intent_attack, dmg, hits = self.intent_cache[key]
             elif self.play:
                 red = red_icon(img, nx, ny)
+                number = e.intent_damage, e.intent_hits
+                trusted = red and expected is not None and expected.shows(i, *number)
+                if trusted and ideas.on("intents"):
+                    e.intent_attack = True
+                    self.intent_cache[key] = (True, *number)
+                    self.clear_intents[who] = number
+                    self.intent_seen[who] = ((nx, ny), True, *number)
+                    self.log(kind="intents", what="attack", turn=c.turn, number=number, used=True)
+                    continue
+                t0 = time.time()
                 # At the left edge (Crusher) the tooltip stands right of the enemy.
                 text = self.tooltip(nx + 0.016, ny - 0.02, (nx - 0.3, nx + 0.08, ny - 0.1, ny + 0.14) if nx > 0.35
                                     else (nx, nx + 0.37, ny - 0.1, ny + 0.26))
                 hovered = True
                 attack, dmg, hits = parse_intent_tooltip(text)
+                if trusted:  # was the tooltip needed? For tools.intentreport.py
+                    self.log(kind="intents", what="attack", turn=c.turn, number=number, used=False, tooltip=(attack, dmg, hits),
+                             text=text[:80], seconds=round(time.time() - t0, 2))
                 if attack is False and not red and e.intent_damage >= WITH_SHIELD and SHIELD.search(text) and self.stays(e):
                     # A shield has no number: one that stays belongs to the sword beside it. Aeonglass attacked for 29 and
                     # blocked, the shield's tooltip was read, and the bot took the 29 with hardly any block (run 16).
@@ -857,7 +893,11 @@ class Bot:
                 self.intent_cache[key] = (attack, dmg, hits)
             else:
                 e.intent_attack, dmg, hits = red_icon(img, nx, ny), 0, 1
-            if e.intent_attack and dmg:
+            if e.intent_attack and lost_digit(dmg, e.intent_damage):  # "17 damage" cut off to "7 damage"
+                self.log(kind="lost_digit", where="tooltip", turn=c.turn, read=dmg, counted=e.intent_damage, text=e.intent_text[:120])
+                self.intent_cache[key] = (True, e.intent_damage, hits)
+                e.intent_hits = hits
+            elif e.intent_attack and dmg:
                 e.intent_damage, e.intent_hits = dmg, hits
             if e.intent_attack:
                 self.clear_intents[who] = (e.intent_damage, e.intent_hits)
@@ -928,6 +968,12 @@ class Bot:
         if not any(e.hp > 0 and e.intent_pos is None for e in c.enemies):
             return
         self.intent_retry = c.turn
+        expected = self.expect(c)
+        quiet = expected is not None and all(expected.quiet(i) for i, e in enumerate(c.enemies) if e.hp > 0 and e.intent_pos is None)
+        if quiet and ideas.on("intents"):
+            self.log(kind="intents", what="quiet", turn=c.turn, used=True)
+            return
+        without, t0 = [e for e in c.enemies if e.hp > 0 and e.intent_pos is None], time.time()
         pause(0.5)
         img = self.frame()
         self.intent_read = None
@@ -935,6 +981,9 @@ class Bot:
         if self.intent_details(img, c):
             self.move(*REST)
             pause(0.2)
+        if quiet:
+            self.log(kind="intents", what="quiet", turn=c.turn, used=False, seconds=round(time.time() - t0, 2),
+                     found=[e.incoming for e in without if e.incoming])
 
     def deck_select_step(self, img, lines, W, H, prompt: str) -> bool:
         """'Choose a card to Enchant.' and the like: a grid of the deck. Once a card is chosen the game shows it
@@ -1306,6 +1355,7 @@ class Bot:
         self.intent_read = None  # Weak, Strength or damage: read the numbers again
         if used:
             self.watch.aimed(c, target, p.effects)
+            self.watch.drunk(p.name)
         self.slot_cache.clear()
         if not used:
             if self.potion_menu():  # only then: with no menu open, Esc would pause the game
@@ -1491,9 +1541,10 @@ class Bot:
         self.name_cache[(round(e.x, 2), e.max_hp)] = giant.NAME
         return [giant.NAME]
 
-    def look_again(self, img, c: Combat, i: int) -> bool | None:
+    def look_again(self, img, c: Combat, i: int, two: bool = False) -> bool | None:
         """An enemy whose pattern says attack, but no number was read: look and hover once more where its intent was
-        shown before. True: an attack was read now; False: it does something else; None: still not known."""
+        shown before. True: an attack was read now; False: it does something else; None: still not known.
+        two: the move expected is an attack and something else, so the tooltip of the something else proves nothing."""
         e = c.enemies[i]
         self.move(*REST)
         pause(0.4)
@@ -1508,9 +1559,12 @@ class Bot:
         if place is None:
             return None
         nx, ny = place
-        attack, dmg, hits = parse_intent_tooltip(
-            self.tooltip(nx + 0.007, ny - 0.015, around_intent(nx, ny)))
+        text = self.tooltip(nx + 0.007, ny - 0.015, around_intent(nx, ny))
+        attack, dmg, hits = parse_intent_tooltip(text)
+        self.log(kind="look_again", turn=c.turn, tooltip=text, attack=attack, two=two)
         self.move(*REST)
+        if attack is False and two and re.search(r"\bintends?\b", text, re.I):  # Aeonglass's shield (run 21): 25 came
+            return None
         if attack and dmg:
             e.intent_damage, e.intent_hits, e.intent_attack = dmg, hits, True
             return True
@@ -1535,11 +1589,19 @@ class Bot:
             if e.intent_pos is not None and e.incoming:
                 self.intent_places[(round(e.x, 2), e.max_hp)] = e.intent_pos
         doubts = self.foresight.look(c.turn, seen(), c.hp, c.block)
+        for i, d in doubts.items():
+            e = c.enemies[i]
+            if d.source == "digit":
+                self.say(f"  {names[i]}: {e.intent_damage} was read, but its move shows {d.damage}: a digit was lost")
+                self.log(kind="lost_digit", where="moves", turn=c.turn, enemy=names[i], read=e.intent_damage, counted=d.damage,
+                         text=e.intent_text[:120])
+                e.intent_damage = d.damage
+        doubts = {i: d for i, d in doubts.items() if d.source != "digit"}
         fresh = [i for i in doubts if (c.turn, round(c.enemies[i].x, 2)) not in self.doubts_checked]
         for i in fresh:
             e, d = c.enemies[i], doubts[i]
             self.doubts_checked.add((c.turn, round(e.x, 2)))
-            found = self.look_again(img, c, i)
+            found = self.look_again(img, c, i, self.foresight.two_things(i))
             if found is False:
                 self.doubts_checked.add((c.turn, round(e.x, 2), "no"))
             self.say(f"  {names[i]} should attack now ({d.move}, {d.damage}"
@@ -1639,7 +1701,8 @@ class Bot:
         self.reread_intents(c)
         names = self.watch_giant(c, names)
         monsters = [cx.monster(n) if n and cx.available() else None for n in names]
-        self.watch.traits(c, monsters, self.state.ascension or 0)
+        self.watch.traits(c, monsters, self.state.ascension or 0, [
+            self.foresight.walled(c.turn, n, e.max_hp, e.x) for n, e in zip(names, c.enemies)])
         self.watch.look(c)
         self.watch.rage_left(c)
         self.check_patterns(img, c, names)
@@ -1672,6 +1735,7 @@ class Bot:
                                str(d.get("type", "")).title()).block
                          if cx.available() and (d := cx.card(x.name)) else 0 for x in c.hand])
         self.watch.remember_sloth(c)
+        self.watch.retains(c)
         self.watch.chains(c)
         self.fix_signs(c)
         if ideas.on("relics"):
@@ -1685,6 +1749,9 @@ class Bot:
             self.move(*REST)
             pause(0.1)
         self.lap("details", time.time() - t0)
+        if ideas.on("digits") and self.play:
+            self.shadow = self.shadow or Shadow(self.log, self.save_shot)
+            self.shadow.look(img, self.last_two[0] if self.last_two and self.last_two[1] is img else None, c)
         options: list = []
         plan = plan_turn(c, options)
         self.say(c.summary())
@@ -1762,10 +1829,16 @@ class Bot:
                     c.turn != 2 or spend == "emergency")
                 if nudge:
                     self.potion_nudges.add(c.turn)
-                ch = decide_fight(c, options, names, self.relics, plan, new_cards, self.fight_build_plan(),
-                                  potions, spend, belt_slots(img, self.state.ascension), len(belt), nudge,
-                                  self.state.notes.fight_lines(), room=self.fight_kind(c),
-                                  build=committed_build(self.state.build, self.state.build_floor))
+                sure = ideas.on("trust") and simulator_sure(c, options, potions)
+                if sure:
+                    ch = simulator_choice(c, options[0], "clearly the best over the next turns")
+                    llm.last.update(seconds=0.0, error="", tokens=0, wrote=0, first=0.0, load=0.0, asked=0, thought=0)
+                else:
+                    ch = decide_fight(c, options, names, self.relics, plan, new_cards, self.fight_build_plan(),
+                                      potions, spend, belt_slots(img, self.state.ascension), len(belt), nudge,
+                                      self.state.notes.fight_lines(), room=self.fight_kind(c),
+                                      build=committed_build(self.state.build, self.state.build_floor))
+                beside = {"sure": sure, **compared(c, options, ch)}
             if potions and ch.potion is None and rule.potion is not None and (
                     ch.source == "simulator"
                     or (spend == "emergency" and not any(isinstance(s, PotionStep) for s in ch.rest))):
@@ -1793,8 +1866,11 @@ class Bot:
             secs = "" if ch.source == "llm plan" else f" [{llm.last['seconds']:.1f}s]"
             self.say(f"  {ch.source}: {what} ({ch.reason}){secs}")
             self.log(kind="llm_fight", choice=what, reason=ch.reason, source=ch.source, enemies=list(self.name_cache.values()),
-                     seconds=round(llm.last["seconds"], 2), error=llm.last["error"],
-                     thinking=llm.last["think"], gave_up=llm.last["gave_up"], prompt_tokens=llm.last["tokens"])
+                     **({} if ch.source == "llm plan" else dict(  # no question was asked for the later cards of a plan
+                         seconds=round(llm.last["seconds"], 2), error=llm.last["error"], thinking=llm.last["think"],
+                         gave_up=llm.last["gave_up"], prompt_tokens=llm.last["tokens"], wrote=llm.last["wrote"],
+                         first=round(llm.last["first"], 2), load=round(llm.last["load"], 2),
+                         asked=llm.last["asked"], thought=llm.last["thought"], **beside)))
         self.lap("think", time.time() - t0)
         t0 = time.time()
         if first is not None:
@@ -2985,7 +3061,7 @@ class Bot:
                     continue  # cannot be bought: not worth a hover
                 w.name, w.text = self.ware_tooltip(w)
                 known = cx.relic(w.name, w.text) if w.kind == "relic" and w.name else None
-                w.name = known["name"] if known else w.name
+                w.name = known["name"] if known and not w.fake else w.name
             if w.name or w.kind == "removal":
                 offered[w.kind].append(w)
             else:
@@ -2999,7 +3075,11 @@ class Bot:
         for c in shop.cards:
             c.cost = c.cost if isinstance(c.cost, int) else None  # X or unplayable
         self.say(f"shop: {gold} gold; " + ", ".join(f"{w.name or 'removal'} {w.price}" for ws in offered.values() for w in ws))
-        if self.use_llm:
+        if wares[0].fake:
+            self.say("  this is the Fake Merchant: at most two of his relics, if they are worth it")
+            p = sh.plan_fakes(shop, run)
+            buys, why = p.buys, f"rules: {p.why}"
+        elif self.use_llm:
             ch = decide_shop(shop, run, st.notes.run_lines())
             buys, why = ch.buys, f"{ch.source}: {ch.reason}"
         else:
@@ -3043,7 +3123,11 @@ class Bot:
             img = self.hover_wait(region, timeout=1.0, min_wait=wait)
             H, W = img.shape[:2]
             crop = img[int(y0 * H):int(y1 * H), int(x0 * W):int(x1 * W)]
-            name, text = shopread.read_tooltip(self.ocr.read(crop), H)
+            found = self.ocr.read(crop)
+            name, text = shopread.read_tooltip(found, H)
+            if w.fake:
+                name = shopread.fake_name(found)
+                text = shopread.FAKES.get(name, "")
             if name and text:
                 return name, text
             self.move(*shopread.PARK)
@@ -3390,7 +3474,7 @@ class Bot:
         in_treasure = self.last_room == "treasure" or (
             0 < self.state.route_pos <= len(self.state.route)
             and self.state.route[self.state.route_pos - 1]["kind"] == "treasure")
-        if (kind == "unknown" and self.play and (in_treasure or closed_chest(img))
+        if (kind == "unknown" and self.play and (in_treasure or closed_chest(img, self.last_room == "unknown"))
                 and not any(0.2 < l.center[1] / H < 0.8 and 0.2 < l.center[0] / W < 0.8 for l in lines)):
             self.say("treasure: opening the chest")
             self.log(kind="treasure", step="open")
@@ -3445,6 +3529,7 @@ class Bot:
                 self.idle_since = time.time()
             return False
         if kind in ("loot", "card_choice"):
+            lines = without_campfire(lines)
             # OCR of the same screen varies a little between frames; compare what matters only.
             if kind == "card_choice":
                 sig = kind + "|" + "|".join(o.name for o in read_card_choice(lines, W, H))

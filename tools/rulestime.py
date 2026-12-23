@@ -55,7 +55,7 @@ def main():
         print(f"{n} rules: median {statistics.median(seconds[n]):.1f} s, mean {statistics.mean(seconds[n]):.1f} s, slowest "
               f"{max(seconds[n]):.1f} s, {len(failed[n])} of {len(seconds[n])} without an answer, "
               f"question up to {max(tokens[n], default=0)} tokens of {llm.OPTIONS['num_ctx']} (the answer needs up to "
-              f"{llm.OPTIONS['num_predict'] + llm.THINK_TOKENS})")
+              f"{llm.OPTIONS['num_predict'] + llm.REVIEW_THINK})")
 
 
 if __name__ == "__main__":

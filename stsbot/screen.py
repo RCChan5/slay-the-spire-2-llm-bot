@@ -147,6 +147,19 @@ def _frac(lines: list[Line], W: int, H: int):
         yield l, cx / W, cy / H
 
 
+FIRE = re.compile(r"what\s*shall", re.I)
+CHOICE = re.compile(r"choose\s*a\s*card(?!\s*to)")
+
+
+def without_campfire(lines: list[Line]) -> list[Line]:
+    """The lines of a screen that opened over the campfire, without what shows through from behind (run 23: the reward of
+    Dream Catcher was taken for the campfire twice, 90 s and 4 minutes)."""
+    if not any(FIRE.search(l.text) for l in lines):
+        return lines
+    return [l for l in lines if not FIRE.search(l.text)
+            and l.text.strip().lower() not in ("rest", "smith", "lift", "dig", "cook", "clone", "hatch", "mend", "toke")]
+
+
 def screen_kind(lines: list[Line], W: int, H: int) -> str:
     texts = " | ".join(l.text for l in lines).lower()
     # The pause menu lets the screen behind it show through, so it comes first.
@@ -159,7 +172,8 @@ def screen_kind(lines: list[Line], W: int, H: int) -> str:
         return "enemy_turn"
     if re.search(r"what.?s\s*inside", texts):  # an opened treasure chest with its relic
         return "treasure_open"
-    if re.search(r"what\s*shall", texts):  # "What shall I do?" (OCR sometimes drops the I)
+    # "What shall I do?" (OCR sometimes drops the I). It shows through the card that Dream Catcher gives after a rest.
+    if FIRE.search(texts) and not (CHOICE.search(texts) or "loot!" in texts):
         return "campfire"
     # The lists say it at the very bottom; higher up it is an event's option ("Choose a card to Transform.", Symbiote).
     bottom = " | ".join(l.text for l, fx, fy in _frac(lines, W, H) if fy > 0.85).lower()
@@ -167,7 +181,7 @@ def screen_kind(lines: list[Line], W: int, H: int) -> str:
         return "upgrade_select"
     if "card to remove" in bottom:  # this one takes a card away
         return "remove_select"
-    if re.search(r"choose\s*a\s*card(?!\s*to)", texts):
+    if CHOICE.search(texts):
         return "card_choice"
     # "Mugged..." is the title when a thief got away with gold (Gremlin Merc, run 9).
     if "loot!" in texts or texts.startswith("loot") or " | loot" in texts or re.search(r"(^|\| )mugged\b", texts):
@@ -261,12 +275,12 @@ def read_combat(lines: list[Line], W: int, H: int) -> Combat | None:
         enemies.append(Enemy(a, b, fx, fy))
 
     block = 0
-    player_slots: list[tuple[float, float, int]] = []
+    player_slots: list[tuple[float, float, int]] = []  # below 100: "Strength 850" was a misread (run 21)
     for t, fx, fy in digits:
         # Block stands beside the bar, a status icon's number below it (a boss's zoomed-out fight has both higher up).
         if DIGITS.match(t) and abs(fy - bar_y) < 0.02 and player_x - 0.13 < fx < player_x - 0.04:
             block = int(t)
-        elif DIGITS.match(t) and fy - bar_y > 0.02 and (0.712 < fy < 0.765 or 0.025 < fy - bar_y < 0.05) and abs(fx - player_x) < 0.1:
+        elif DIGITS.match(t) and int(t) < 100 and fy - bar_y > 0.02 and (0.712 < fy < 0.765 or 0.025 < fy - bar_y < 0.05) and abs(fx - player_x) < 0.1:
             player_slots.append((fx, fy, int(t)))
 
     # Enemy block (shield number left of the bar) and status stacks (small numbers under it).
