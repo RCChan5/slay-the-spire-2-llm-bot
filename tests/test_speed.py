@@ -295,8 +295,8 @@ def asks_idle(kind, secs, thought=0.0):
 
 
 check("text that flickers does not hide a screen where nothing works", [asks_idle(*a) for a in (
-    ("card_choice", 91), ("card_choice", 60), ("card_choice", 130, 60), ("combat", 200), ("map", 200))],
-      [True, False, False, False, False])
+    ("card_choice", 91), ("card_choice", 60), ("card_choice", 130, 60), ("combat", 200), ("map", 200), ("unknown", 91))],
+      [True, False, False, False, False, True])
 
 # "Choose 2 cards to Remove." (the Amalgamator event), as read on the Mac.
 def card_at(x, name):

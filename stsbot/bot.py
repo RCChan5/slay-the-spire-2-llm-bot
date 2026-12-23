@@ -88,7 +88,8 @@ STATUS_CAP = {"Vulnerable": 12, "Weak": 12, "Frail": 12, "Slippery": 15, "No Dra
 RELIC_X0, RELIC_DX, RELIC_Y, RELIC_MAX = 0.0235, 0.0352, 0.107, 20  # the relic bar (measured at 2560x1440)
 UNSTICK_TRIES = 6  # LLM attempts per stuck spell (choosing two cards and confirming takes three)
 STUCK_SECS = 90.0  # the same screen this long while playing: ding, and ask the LLM what to press
-REWARD_KINDS = ("loot", "card_choice", "campfire", "upgrade_select", "remove_select")  # a step here acts at once
+REWARD_KINDS = ("loot", "card_choice", "campfire", "upgrade_select", "remove_select",
+                "unknown")  # a step here acts at once, and an unknown screen needs one
 UNKNOWN_SECS = 12.0  # the same for a screen the bot has no step for: nothing else will move it on
 TEAM_WAIT = 15.0  # seconds to wait for a teammate's vote on the map
 TEAM_MIN = 120  # changed colourful pixels around a room that count as a vote mark
@@ -1913,9 +1914,12 @@ class Bot:
             x = RELIC_X0 + k * RELIC_DX
             patch = img[int((RELIC_Y - 0.02) * H):int((RELIC_Y + 0.02) * H), int((x - 0.012) * W):int((x + 0.012) * W)]
             # Behind the relic bar the screen is dark; any icon (grey ones too) has bright pixels.
-            if float((cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY) > 80).mean()) < 0.08:
-                break  # an empty slot: the bar ends here
-            filled.append(x)
+            filled.append((x, float((cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY) > 80).mean()) >= 0.08))
+            if len(filled) > 1 and not filled[-2][1] and not filled[-1][1]:
+                break  # two empty places; a single dark one can be a used-up relic (Maw Bank)
+        while filled and not filled[-1][1]:
+            filled.pop()
+        filled = [x for x, _ in filled]
         same = len(filled) == self.relic_slots
         if same and len(filled) <= self.relic_end:
             return
@@ -1926,6 +1930,7 @@ class Bot:
         for k in range(start, len(filled)):
             x = filled[k]
             text = " ".join(self.tooltip(x, RELIC_Y, (x - 0.01, x + 0.3, RELIC_Y + 0.015, RELIC_Y + 0.22)).split())
+            text = re.sub(r"^[\d\W]+", "", text)  # the counter on the icon
             known = cx.relic_in(text)
             if not known and not looks_like_relic(text):
                 gap += 1
@@ -2919,9 +2924,11 @@ class Bot:
             bar.floor = got[0] if got and got[0] >= self.state.floor else None  # a new run needs the clear read
         else:
             self.floor_x = bar.floor_x
+        note = self.state.see(bar)  # it also takes misread floors out of the bar
         if self.play and kind not in ("main_menu", "mode_select", "char_select", "game_over"):
-            self.solo.look(bar, time.time())
-        note = self.state.see(bar)
+            if why := self.solo.look(bar, time.time()):
+                self.say("  " + why)
+                self.log(kind="solo_lost", why=why)
         pile = next((l.text for l in lines if l.center[1] / H > 0.9
                      and re.search(r"choose\s*(a|\d+)\s*cards?\s*to\s*(put|add|return|place)", l.text, re.I)), None)
         if pile and kind in ("combat", "unknown", "enemy_turn"):

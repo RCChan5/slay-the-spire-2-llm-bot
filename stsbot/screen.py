@@ -143,7 +143,8 @@ def screen_kind(lines: list[Line], W: int, H: int) -> str:
         return "remove_select"
     if re.search(r"choose a card(?!\s*to\b)", texts):
         return "card_choice"
-    if "loot!" in texts or texts.startswith("loot") or " | loot" in texts:
+    # "Mugged..." is the title when a thief got away with gold (Gremlin Merc, run 9).
+    if "loot!" in texts or texts.startswith("loot") or " | loot" in texts or re.search(r"(^|\| )mugged\b", texts):
         return "loot"
     if "legend" in texts and "unknown" in texts:
         return "map"

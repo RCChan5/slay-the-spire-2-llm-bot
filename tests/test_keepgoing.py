@@ -222,6 +222,12 @@ check("one misread floor", surely(bar(3), 1012), True)
 for _ in range(solo.MISSES):
     s.look(bar(9), 1020)
 check("another run on screen: forgotten for good", (surely(bar(9), 1021), surely(bar(3), 1021)), (False, False))
+s = begun(1, 2, 3)
+for n in [2] * solo.MISSES + [4, 6, 8, 11, 13]:  # run 9: read as 3 on floor 2, then not read in every other room
+    s.look(bar(n), 1022)
+check("floors misread or missed are no other run", surely(bar(13), 1023), True)
+said = [s.look(bar(30, gold=5, max_hp=70), 1024) for _ in range(solo.MISSES)]
+check("it says why a run no longer counts", (said[:-1], "it had floor 13" in said[-1] and "now floor 30" in said[-1]), ([""] * 4, True))
 begun(1, 2, 3)
 s = solo.Solo(path)  # the bot is started again
 s.look(bar(4), 1030)

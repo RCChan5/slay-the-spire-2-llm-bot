@@ -383,6 +383,14 @@ bar[1] = ""
 b.relic_slots = -1
 b.read_relics(bright)
 check("one unread place does not end the bar", b.relics, ["Burning Blood", "Vajra", "Sai"])
+bar[:] = ["Burning Blood Heal 6 HP.", "Vajra Gain 1 Strength.", "42 Sai Gain 7 Block."]
+used = bright.copy()  # run 9: the second relic is used up and grey, the third shows a counter, then the bar ends
+for a, z in ((0.5, 1.5), (2.5, 99)):
+    used[:, int(1280 * (botmod.RELIC_X0 + a * botmod.RELIC_DX)):int(1280 * (botmod.RELIC_X0 + z * botmod.RELIC_DX))] = 0
+b.relic_slots = -1
+hovered.clear()
+b.read_relics(used)
+check("relics behind a used-up one are read", (b.relics, hovered), (["Burning Blood", "Vajra", "Sai"], [0, 1, 2]))
 cx.relic_in = real_relic_in
 
 print(f"test_shopread: {passed} passed, {failed} failed")
