@@ -97,9 +97,9 @@ TEXTS = {"Strike": ("Attack", "Deal {} damage.", 6), "Anger": ("Attack", "Deal {
          "Defend": ("Skill", "Gain {} Block.", 5), "Inflame": ("Power", "Gain 2 Strength.", 0)}
 
 
-def looks(*strengths, really=None):
+def looks(*strengths, really=None, double=()):
     """The cards hovered at each look at the hand, and the last texts. really: the Strength the game counts, if the one read
-    is wrong (a minus that is not seen)."""
+    is wrong (a minus that is not seen). double: the looks at which a relic doubles block."""
     b, out = Bot.__new__(Bot), []
     b.play, b.watch, b.text_cache, b.text_last, b.text_proof = True, botmod.TurnWatch(), {}, {}, {}
     b.move = lambda x, y: out[-1].append(names[round(x * 10)])
@@ -117,7 +117,7 @@ def looks(*strengths, really=None):
     for s in strengths:
         out.append([])
         strength = s if really is None or not s else really
-        c = NS(statuses={"Strength": s} if s else {}, double_in=None)
+        c = NS(statuses={"Strength": s} if s else {}, double_in=0 if len(out) - 1 in double else None)
         texts = [b.card_text(c, NS(name=n, x=i / 10, y=0.8))[1] for i, n in enumerate(names)]
     botmod.cx.available, botmod.cx.card, botmod.cx.proper_name = real
     return out, texts[:2]
@@ -126,6 +126,7 @@ def looks(*strengths, really=None):
 check("Strength 1, then 3: one attack is hovered each time", looks(0, 1, 3),
       ([["Strike", "Anger", "Defend", "Inflame"], ["Strike"], ["Strike"]],
        ["Deal 9 damage.", "Deal 9 damage. Add a copy of this card into your Discard Pile."]))
+check("block doubled by a relic: only the block card is hovered", looks(0, 0, double=(1,))[0][1], ["Defend"])
 check("the proof does not fit: every attack is hovered", looks(0, 2, really=-2)[0][1], ["Strike", "Anger"])
 
 botmod.find_game = lambda: botmod.GameWindow(1, "g", 0, 0, 1920, 1080)

@@ -543,8 +543,10 @@ class Bot:
         Frail changed since (cardtext.py). None: hover it."""
         last = self.text_last.get(card.name)
         known = cx.card(card.name) if last and cx.available() else None
-        if not known or cx.proper_name(card.name) != card.name or last[0][2] != key[2] or self.watch.tender or key[2][1]:
+        if not known or cx.proper_name(card.name) != card.name or self.watch.tender:
             return None
+        if (last[0][2] != key[2] or key[2][1]) and re.search(r"\d\s*Block", last[2], re.I):
+            return None  # doubled block (Pael's Legion, Unmovable): only hovering tells
         before, now = dict(last[0][1]), dict(key[1])
         if {*before, *now} - {"Strength", "Dexterity", "Weak", "Frail"}:
             return None
