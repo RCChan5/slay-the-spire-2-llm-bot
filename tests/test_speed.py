@@ -611,6 +611,39 @@ check("a potion may be needed to live", [over([], 0, belt=["p"], queue=planned, 
                                          for n, b_ in ((25, 0), (25, 10), (40, 0))], [False, True, False])
 
 
+def ends(left, *reads):
+    """What combat_step does at each look: (energy, cards in hand) as read, after a card that should have left `left`."""
+    b, out = Bot.__new__(Bot), []
+    b.play, b.left, b.over_doubted, b.relics, b.state = True, left, None, [], NS(deck=NS(cards=[]), ascension=0)
+    b.watch, b.name_cache, b.use_llm = botmod.TurnWatch(), {}, False
+    b.watch.turn, b.watch.cards = 3, 2
+    b.nobody_there, b.turn_is_over, b.say, b.log = lambda c: False, lambda c: True, lambda m: None, lambda **k: None
+    b.end_turn = lambda c: out.append("end")
+
+    def long_way(*a):
+        out.append("think")
+        raise StopIteration
+    b.enrich = long_way
+    real = botmod.read_combat
+    for energy, cards in reads:
+        botmod.read_combat = lambda *a: _C(60, 80, 0, energy, 3, 3, [_K("Bash", 2, 0.5, 0.8) for _ in range(cards)], [_E(50, 50, 0.7, 0.7)])
+        n = len(out)
+        try:
+            b.combat_step(None, [], 1920, 1080)
+        except StopIteration:
+            pass
+        if len(out) == n:
+            out.append("look again")
+    botmod.read_combat = real
+    return out
+
+
+check("the energy fits what the last card left: over", ends((3, 0, 1), (0, 1)), ["end"])
+check("3 read as 0: look again, and end only if the fresh read fits", ends((3, 3, 1), (0, 1), (0, 1)), ["look again", "think"])
+check("a card not read, then read", ends((3, 0, 1), (0, 0), (0, 1)), ["look again", "end"])
+check("what the last card cost is not known", ends((3, None, 1), (0, 1), (0, 1)), ["look again", "think"])
+
+
 # ---------- the bot's own damage numbers are not taken for intents
 def popups(digits, red=(), seen=(0.70, 0.40), attack=True, above=()):
     """What is left of the digits, and the enemy's attack. red: heights of numbers with a red icon."""

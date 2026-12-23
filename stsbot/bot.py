@@ -303,6 +303,8 @@ class Bot:
         self.prompt_tries = 0
         self.statuses = StatusBook()
         self.intent_cache: dict[tuple, tuple[bool, int, int]] = {}
+        self.left: tuple | None = None  # (turn, energy, cards in hand) that the last card played should have left, at least
+        self.over_doubted: tuple | None = None  # (turn, cards played) when such a look was repeated
         self.fight_queue: dict | None = None  # the LLM's plan for this turn (see combat_step)
         # Speed: reads reused while nothing they depend on changed (see enrich and step).
         self.slot_cache: dict[tuple, list] = {}  # (turn, enemy x, hp, block) -> status stack numbers
@@ -1512,7 +1514,15 @@ class Bot:
                 match = difflib.get_close_matches(card.name, known, n=1, cutoff=0.75)
                 if match:
                     card.name = match[0]
-        if self.play and self.turn_is_over(c):
+        over = self.play and self.turn_is_over(c)
+        if over and self.fewer_than_left(c):
+            over = False
+            if self.over_doubted != (c.turn, self.watch.cards):  # once more with a fresh read, then the long way
+                self.over_doubted = (c.turn, self.watch.cards)
+                self.say(f"  energy {c.energy} and {len(c.hand)} card(s) are less than should be left: looking again")
+                pause(0.3)
+                return False
+        if over:
             names = [self.name_cache.get((round(e.x, 2), e.max_hp), "") for e in c.enemies]
             self.watch.traits(c, [cx.monster(n) if n and cx.available() else None for n in names], self.state.ascension or 0)
             self.say(c.summary())
@@ -1702,6 +1712,8 @@ class Bot:
                     aim = "" if a.target is None else f" -> enemy {a.target + 1}"
                     self.state.notes.played(c.turn, card.name + aim)
                     self.watch.played(c, a.card)
+                    cost = c.energy if card.x_cost else card.cost
+                    self.left = c.turn, None if cost is None else max(0, c.energy - cost) + (e.energy if e else 0), len(c.hand) - 1
                     self.watch.aimed(c, a.target)
                     self.state.save()
                     break
@@ -1738,6 +1750,12 @@ class Bot:
             if not (known and parse(known.get("text") or "", str(known.get("type", "")).title()).unplayable):
                 return False
         return True
+
+    def fewer_than_left(self, c: Combat) -> bool:
+        """Less energy or fewer cards were read than the last card should have left: a misread would end the turn with
+        cards unplayed, and that cannot be taken back."""
+        turn, energy, cards = self.left or (None, 0, 0)
+        return turn != c.turn or energy is None or c.energy < energy or len(c.hand) < cards
 
     def end_turn(self, c: Combat) -> None:
         self.guard()
