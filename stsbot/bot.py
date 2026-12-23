@@ -1511,6 +1511,7 @@ class Bot:
         nx, ny = place
         text = self.tooltip(nx + 0.007, ny - 0.015, around_intent(nx, ny))
         attack, dmg, hits = parse_intent_tooltip(text)
+        self.log(kind="look_again", turn=c.turn, tooltip=text, attack=attack, two=two)
         self.move(*REST)
         if attack is False and two and re.search(r"\bintends?\b", text, re.I):  # Aeonglass's shield (run 21): 25 came
             return None

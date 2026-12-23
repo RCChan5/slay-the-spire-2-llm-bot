@@ -869,6 +869,8 @@ def restock(f: Foe) -> Foe:
     """The Axebot that takes the place of a dead one."""
     n = Foe(f.m, f.max_hp + STOCK_HP, f.max_hp + STOCK_HP, BOOT_UP)
     n.stock = f.stock - 1
+    boot = next((q.get("amount") or 0 for q in _move(f.m, BOOT_UP).get("effects") or [] if q.get("power") == "Strength"), 0)
+    n.strength = boot * (starts_with(f.m, "Stock") - f.stock)  # Boot Up gives 3 the first time and 6 the second (run 21)
     return n
 
 
