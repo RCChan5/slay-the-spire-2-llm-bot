@@ -212,6 +212,10 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
         power_value *= 0.4  # the fight is nearly over
     by_first: dict = {}
     sandpit = c.statuses.get("Sandpit", 0)
+    plays_left, skills_left = c.plays_left, c.skills_left
+    enraged, paired, crabs = (any(p in e.statuses for e in c.enemies) for p in ("Enrage", "Back Attack", "Crab Rage"))
+    any_bound = c.bound_used or any(h.bound for h in hand)
+    once_more = any(e.statuses.get("Adaptable") for e in c.enemies)
     relics = c.relics
 
     def rate(foes: list[_Foe], used, out, block: int, strength: int, powers: int, draws: int,
@@ -232,7 +236,8 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
                 _relic_hits(foes, end)
         s, why = _score(foes, start, block, strength, powers, draws, sd, hl, power_value, hp_weight, half, relics.most_loss,
                         taint, revive_cost)
-        s -= ENRAGE_COST * sum(f.anger for f in foes if f.hp > 0)
+        if enraged:
+            s -= ENRAGE_COST * sum(f.anger for f in foes if f.hp > 0)
         if sandpit and _present(foes):
             left = sandpit - 1 + sum(hand[i].effects.escape for i in used if hand[i].effects)
             s -= PIT_COST.get(max(0, left), 0.0)
@@ -269,11 +274,11 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
             first = (hand[actions[0].card].name, actions[0].target)
             if first not in by_first or s > by_first[first].score:
                 by_first[first] = Plan(list(actions), s, why, block_after=after)
-        if not _present(foes) and not any(f.lives for f in foes):
+        if not _present(foes) and not once_more:
             return
-        tied = c.bound_used or any(hand[i].bound for i in used)
-        only_potions = sum(1 for e in played if e.kind != "Potion") >= c.plays_left
-        no_skills = sum(e.kind == "Skill" for e in played) >= c.skills_left
+        tied = any_bound and (c.bound_used or any(hand[i].bound for i in used))
+        only_potions = sum(1 for e in played if e.kind != "Potion") >= plays_left
+        no_skills = sum(e.kind == "Skill" for e in played) >= skills_left
         tried: set = set()
         for i, card in enumerate(hand):
             e = card.effects
@@ -341,7 +346,8 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
                            f.slow, f.brood, f.flank, f.artifact, f.enrage, f.lives, f.anger, f.behind) for f in foes]
                 hit_targets = [j for j, f in enumerate(nf) if f.hp > 0] if e.all_enemies else ([t] if t is not None else [])
                 left, sting = block, stung
-                _face(nf, t)
+                if paired:
+                    _face(nf, t)
                 for j in hit_targets * e.plays:
                     if e.damage:
                         potion = e.kind == "Potion"  # Strength and Vulnerable do not change a potion's damage
@@ -367,13 +373,15 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
                     if g:
                         _relic_hits(nf, g)
                         more.block, more.strength, more.draw = more.block + g.block, more.strength + g.strength, more.draw + g.draw
-                if e.kind == "Skill":
+                if enraged and e.kind == "Skill":
                     for f in nf:
                         if f.enrage and f.hp > 0:
                             f.anger += f.enrage * e.plays
                             f.incoming += int(f.enrage * e.plays * (1.5 if c.statuses.get("Vulnerable") else 1)) * f.hits if f.incoming else 0
-                _enrage(nf, foes)
-                _face(nf, None)  # one of the two may be dead now
+                if crabs:
+                    _enrage(nf, foes)
+                if paired:
+                    _face(nf, None)  # one of the two may be dead now
                 go(used | {i}, out | set(gone_now), energy - cost + gives, nf, left + gain + more.block,
                    strength + e.strength + more.strength, powers + (1 if e.kind == "Power" else 0),
                    draws + (0 if relics.no_draw else e.draw * times + more.draw), actions + [Action(i, t)],
