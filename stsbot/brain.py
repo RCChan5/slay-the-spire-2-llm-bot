@@ -655,8 +655,10 @@ def decide_fight(c: Combat, options: list[Plan], names: list[str], relics: list[
         user += objection
     if kept is not None:
         return kept
+    # The whole plan of the simulator, not only its first card: each card asked again, and could wait for the limit again.
     a = fallback.actions[0] if fallback.actions else None
-    return FightChoice(a, "simulator (the LLM gave no legal play)", "simulator")
+    return FightChoice(a, "simulator (the LLM gave no legal play)", "simulator",
+                       [(c.hand[s.card].name, s.target) for s in fallback.actions[1:]])
 
 
 def _fight_answer(c: Combat, ans, fallback: Plan, attempt: int, potions) -> tuple[FightChoice | None, str]:

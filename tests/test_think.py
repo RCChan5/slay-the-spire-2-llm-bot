@@ -90,6 +90,7 @@ real = llm.urllib.request.urlopen
 llm.urllib.request.urlopen = lambda req, timeout=None: Slow() if timeout == 0.05 else fake_urlopen(req, timeout)
 busy = llm.busy
 check("cut off in time, then light", (ask(GOOD, careful=True), llm.last["gave_up"]), ({"ok": 1}, True))
+check("the log knows how much was written, and when it began", (llm.last["wrote"], llm.last["thought"], llm.last["asked"]), (2, 2, 2))
 check("the waiting is counted once", 0.05 <= llm.busy - busy < 1 and abs(llm.busy - busy - llm.last["seconds"]) < 0.01, True)
 llm.urllib.request.urlopen, llm.CAREFUL_TIMEOUT = real, keep
 

@@ -7,7 +7,7 @@ import types
 from stsbot import brain, ideas, llm
 from stsbot.cards import effects_for
 from stsbot.draft import Deck, DeckCard
-from stsbot.planner import plan_turn
+from stsbot.planner import Action, Plan, plan_turn
 from stsbot.screen import Card, Combat, Enemy, Offer
 
 passed = failed = 0
@@ -78,7 +78,13 @@ answers[:] = [{"plan": [], "reason": "nothing useful"}, {"plan": [], "reason": "
 check("a second 'end turn' stands (the LLM has the final say)", brain.decide_fight(c, opts, [], [], best).action, None)
 
 answers[:] = [None]
-check("no answer (Ollama down): the simulator plays", brain.decide_fight(c, opts, [], [], best).source, "simulator")
+ch = brain.decide_fight(c, opts, [], [], best)
+check("no answer (Ollama down): the simulator plays", ch.source, "simulator")
+two = Plan([Action(i, 1 if h.effects.needs_target else None) for i, h in enumerate(c.hand)][:2])
+answers[:] = [None]
+ch = brain.decide_fight(c, opts, [], [], two)
+check("and its whole plan is kept, so the next card is not asked about again", (ch.action, ch.rest),
+      (two.actions[0], [(c.hand[1].name, two.actions[1].target)]))
 
 deck = Deck.starter()
 offers = [Offer("Burning Pact", 1, "Skill", "", 0.3, 0.4), Offer("Body Slam", 1, "Attack", "", 0.5, 0.4)]

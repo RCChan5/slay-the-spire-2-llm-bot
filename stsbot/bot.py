@@ -1808,8 +1808,11 @@ class Bot:
             secs = "" if ch.source == "llm plan" else f" [{llm.last['seconds']:.1f}s]"
             self.say(f"  {ch.source}: {what} ({ch.reason}){secs}")
             self.log(kind="llm_fight", choice=what, reason=ch.reason, source=ch.source, enemies=list(self.name_cache.values()),
-                     seconds=round(llm.last["seconds"], 2), error=llm.last["error"],
-                     thinking=llm.last["think"], gave_up=llm.last["gave_up"], prompt_tokens=llm.last["tokens"])
+                     **({} if ch.source == "llm plan" else dict(  # no question was asked for the later cards of a plan
+                         seconds=round(llm.last["seconds"], 2), error=llm.last["error"], thinking=llm.last["think"],
+                         gave_up=llm.last["gave_up"], prompt_tokens=llm.last["tokens"], wrote=llm.last["wrote"],
+                         first=round(llm.last["first"], 2), load=round(llm.last["load"], 2),
+                         asked=llm.last["asked"], thought=llm.last["thought"])))
         self.lap("think", time.time() - t0)
         t0 = time.time()
         if first is not None:

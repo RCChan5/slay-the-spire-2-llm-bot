@@ -34,7 +34,9 @@ CAREFUL_TIMEOUT = 45.0
 OPTIONS = {"temperature": 0.2, "num_ctx": 16384, "num_predict": 400}
 
 last = {"seconds": 0.0, "error": "", "raw": "", "tokens": 0,  # the last call, for the log; tokens: the question's length
-        "think": "", "gave_up": False}  # how it thought, and whether careful thinking ran out of time or room
+        "think": "", "gave_up": False,  # how it thought, and whether careful thinking ran out of time or room
+        "wrote": 0, "first": 0.0, "load": 0.0,  # tokens thought and answered, seconds to the first one, and to load the model
+        "asked": 0, "thought": 0}  # characters of the question and of the thinking: known also when time ran out
 tell = None  # a function for the log (Bot.say), called before each longer think, so the bot does not look stuck
 busy = 0.0  # seconds spent waiting for the model so far: the screen does not change meanwhile, which is not "stuck"
 
@@ -116,7 +118,7 @@ def _ask(system: str, user: str, model: str, kind: str, options: dict | None, im
     _write_live(entry)
     parts: list[str] = []
     shown = t
-    last.update(tokens=0, think=think or "")
+    last.update(tokens=0, think=think or "", wrote=0, first=0.0, load=0.0, asked=len(system) + len(user), thought=0)
     try:
         with urllib.request.urlopen(req, timeout=limit) as r:
             for raw in r:
@@ -125,13 +127,19 @@ def _ask(system: str, user: str, model: str, kind: str, options: dict | None, im
                 chunk = json.loads(raw.decode())
                 message = chunk.get("message", {})
                 parts.append(message.get("content", ""))
-                began = began or bool(message.get("thinking") or message.get("content"))
+                if message.get("thinking") or message.get("content"):
+                    began = True
+                    last["first"] = last["first"] or time.time() - t
+                    last["thought"] += len(message.get("thinking") or "")
+                    last["wrote"] += 1  # about one token a piece; the exact number comes at the end, if it gets there
                 if time.time() - shown > LIVE_EVERY:
                     shown = time.time()
                     entry.update(text="".join(parts), seconds=round(shown - t, 1))
                     _write_live(entry)
                 if chunk.get("done"):
                     last["tokens"] = chunk.get("prompt_eval_count") or 0
+                    last["wrote"] = chunk.get("eval_count") or last["wrote"]
+                    last["load"] = (chunk.get("load_duration") or 0) / 1e9
                     break
                 if time.time() - t > limit:
                     raise TimeoutError("took too long")
