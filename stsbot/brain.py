@@ -20,7 +20,7 @@ from typing import NamedTuple
 
 from . import context as cx
 from .review import learned_rules
-from . import giant, llm
+from . import giant, ideas, llm
 from .cards import parse
 from .planner import Action, Plan, describe, plan_with
 from .screen import Combat
@@ -519,6 +519,15 @@ def deck_stats(deck) -> str:
             f"{scaling} scale (Strength or Powers).")
 
 
+WIN_RATE_HINT = ("(Win rates come from real players' runs that held the card, all builds mixed. They say more than a tier when two "
+                 "cards fit the deck equally well; the build and what the deck lacks still come first.)")
+
+
+def win_rate_note(name: str) -> str:
+    r = cx.win_rate(name)
+    return f" [real runs with it: {r[0]:.0f}% won, middle card {r[1]:.0f}%]" if r else ""
+
+
 def pick_prompt(offers, deck, floor: int, build: str, committed_at: int | None, can_skip: bool, hp: int, max_hp: int,
                 relics: list[str] = (), notes: list[str] = ()) -> str:
     guide = guide_for(build, committed_at, deck)
@@ -538,8 +547,11 @@ def pick_prompt(offers, deck, floor: int, build: str, committed_at: int | None, 
         lines.append("Relics: " + "; ".join(cx.relic_line(r) or r for r in relics))
     at = len(lines)
     lines += ["", "Offered cards:"]
+    rates = ideas.on("winrates")
     for o in offers:
-        lines.append(f"- {cx.card_line(o.name)}")
+        lines.append(f"- {cx.card_line(o.name)}" + (win_rate_note(o.name) if rates else ""))
+    if rates and any(cx.win_rate(o.name) for o in offers):
+        lines.append(WIN_RATE_HINT)
     if not can_skip:
         lines.append("\nThis offer cannot be skipped: you must pick one card.")
     elif floor >= COMMIT_BY_FLOOR and build == "flexible":

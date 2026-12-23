@@ -2,8 +2,9 @@
 With --live it also asks the real local model a few questions."""
 
 import sys
+import types
 
-from stsbot import brain, llm
+from stsbot import brain, ideas, llm
 from stsbot.cards import effects_for
 from stsbot.draft import Deck, DeckCard
 from stsbot.planner import plan_turn
@@ -167,6 +168,23 @@ check("a plain name stays", cx.proper_name("Strike"), "Strike")
 c.hand[0].name = "Midnight"
 c.hand[0].effects.text = "Gain 3 Strength."
 check("a card not in the list shows its screen text", "text read on screen" in brain.fight_prompt(c, opts, [], []), True)
+
+# ---------- real players' win rates in the card question (off unless STSBOT_ON=winrates)
+from tools import pickreplay
+real_rate = cx.win_rate
+cx.win_rate = lambda name: {"Inflame": (22.1, 25.6), "Demon Form": (29.4, 25.6)}.get(name)
+two = [types.SimpleNamespace(name=n) for n in ("Inflame", "Demon Form", "Strike")]
+off = brain.pick_prompt(two, deck, 7, "Strength", 6, True, 60, 80)
+check("no win rates by default", "real runs" in off, False)
+ideas.off.discard("winrates")
+on = brain.pick_prompt(two, deck, 7, "Strength", 6, True, 60, 80)
+ideas.off.add("winrates")
+check("with the switch", ("Demon Form" in on, on.count("[real runs with it: ")), (True, 2))
+check("the replay asks exactly the bot's question", pickreplay.with_rates(off), on)
+check("and knows the offer", pickreplay.offered(off), ["Inflame", "Demon Form", "Strike"])
+done = {"offers": ["Inflame", "Demon Form"], "build": "Strength", "plain": "Inflame", "again": "Inflame", "rates": "Demon Form"}
+check("a changed pick is counted", "1 differ from the first answer, 1 from both" in pickreplay.summary([done]), True)
+cx.win_rate = real_rate
 
 llm.ask = real_ask
 if "--live" in sys.argv:

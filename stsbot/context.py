@@ -78,6 +78,18 @@ def tier(name: str) -> str | None:
     return _data()[1].get(c["id"]) if c else None
 
 
+@lru_cache(maxsize=1)
+def _win_rates() -> dict:
+    return _load("ironclad_win_rates.json")  # {"average": 25.6, "cards": {name: percent}}
+
+
+def win_rate(name: str) -> tuple[float, float] | None:
+    """(how many percent of real players' Ironclad runs with this card were won, the same for the middle card)"""
+    c, d = card(name), _win_rates()
+    rate = d.get("cards", {}).get(c["name"]) if c else None
+    return (rate, d["average"]) if rate is not None else None
+
+
 def monster(name: str) -> dict | None:
     return _find(_data()[2], name)
 
