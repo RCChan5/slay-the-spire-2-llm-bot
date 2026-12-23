@@ -14,6 +14,7 @@ text is not understood, and all other powers. It takes 0.1 to 0.4 s (LIMIT at mo
 
 from __future__ import annotations
 
+import math
 import random
 import re
 import time
@@ -233,6 +234,7 @@ class Fight:
         self.sandpit = 0  # The Insatiable: turns until the player is eaten
         self.hex = False  # Hex: what is left in hand at the end of the turn is exhausted, while the Spectral Knight lives
         self.keeping = 0  # at the end of so many turns the hand stays (Stable Serum)
+        self.vigor = 0  # more damage for the next Attack
         self.chained = 0  # Chains of Binding: so many of the first cards drawn are Bound
         self.bound_used = False  # this turn's one Bound card was played
         self.wither = 0  # Withering Presence: the damage of a Wither in hand at the end of the turn
@@ -287,8 +289,8 @@ class Fight:
             self.hp -= 1
             self.gain_block(self.powers["mantle"])
             self.bled()
-        if self.powers.get("inferno"):
-            self.hp -= 1
+        if n := self.powers.get("inferno"):
+            self.hp -= math.ceil(n / 9)  # 1 for each copy in play (6 or 9 each): 15 took 2 HP (run 22)
             self.bled()
         cards = 5 + self.next_draw - self.curses.get("Mind Rot", 0)
         self.next_energy = self.next_draw = 0
@@ -455,6 +457,7 @@ class Fight:
         name = name.rstrip(BOUND)
         more = (self.relics.strike_damage if "Strike" in name else 0) + (
             self.relics.upgraded_damage if name.endswith("+") and e.kind == "Attack" else 0)
+        more += self.vigor if e.kind == "Attack" else 0
         damage = max(0, e.damage + self.strength + more) if e.damage else 0
         block = max(0, e.block + self.dexterity + e.strength_block * self.strength) if e.block else 0
         more = max(0, e.spent_block + self.dexterity) if e.spent_block else 0
@@ -515,7 +518,8 @@ class Fight:
                       statuses={**self.curses, **{k: n for k, n in (("Strength", self.strength), ("Weak", self.weak),
                                                                     ("Barricade", self.keeps_block)) if n},
                                 **{POWERS[k][1]: self.powers[k] for k in TURN if self.powers.get(k)}, **({"Ringing": 1} if self.ringing else {}),
-                                **({"Sandpit": self.sandpit} if self.sandpit else {}), **({KEEPS_HAND: self.keeping} if self.keeping else {})}, tender=self.tender, double_in=self.double_in,
+                                **({"Sandpit": self.sandpit} if self.sandpit else {}), **({KEEPS_HAND: self.keeping} if self.keeping else {}),
+                                **({"Vigor": self.vigor} if self.vigor else {})}, tender=self.tender, double_in=self.double_in,
                       unmovable=bool(self.powers.get("double")), guarded=self.doubled,
                       double_every=self.double_every, double_by=self.double_by, relics=self.relics, attacks=self.attacks, skills=self.skills,
                       played=self.played, powers=self.power_cards, exhausted=self.spent, rage=self.rage,
@@ -534,7 +538,7 @@ class Fight:
             e = replace(e, damage=int(max(0, self.block + self.strength) * (0.75 if self.weak else 1)))
         hits, cost = e.hits, 0 if self.free and e.kind == "Attack" else self.cost(r) or 0
         if e.kind == "Attack":
-            self.free, self.twice = e.next_free, max(0, self.twice - 1)
+            self.free, self.twice, self.vigor = e.next_free, max(0, self.twice - 1), 0
         self.twice += e.next_twice
         self.sheltered |= e.shelter
         self.reflect += e.reflect
@@ -977,6 +981,23 @@ def play_on(start: Fight, first: Plan, rng: random.Random, end: float | None = N
     return start.hp - max(0, f.hp) + left + lost + (DEATH if dead else 0), dead
 
 
+def _as_shown(f: Fight, c: Combat) -> None:
+    """An enchanted card does more than its data says (run 17: Pommel Strike by 2): go by the number on the card in hand."""
+    if c.tender:
+        return
+    for name, h in zip(f.hand, c.hand):
+        r, e = f.rules.get(name), h.effects
+        if r is None or e is None or e.notes or e.slam:
+            continue
+        now, new = f._live(r.effects, name), {}
+        if e.damage > now.damage > 0:
+            new["damage"] = r.effects.damage + (math.ceil(e.damage / 0.75) - math.ceil(now.damage / 0.75) if f.weak else e.damage - now.damage)
+        if e.block > now.block > 0 and c.double_in is None and not c.unmovable:
+            new["block"] = r.effects.block + (math.ceil(e.block / 0.75) - math.ceil(now.block / 0.75) if f.frail else e.block - now.block)
+        if new:
+            f.rules = {**f.rules, name: replace(r, effects=replace(r.effects, **new))}
+
+
 def from_screen(c: Combat, deck, states: list[set], names: list[str], rng: random.Random) -> Fight | None:
     """The fight as read. deck: the tracked cards (.name, .kind, .text). None if it cannot be played on."""
     rules = {}
@@ -993,6 +1014,10 @@ def from_screen(c: Combat, deck, states: list[set], names: list[str], rng: rando
             rules[h.name] = replace(rules[h.name], powers=now)  # the screen's number: the card file is older than the game
         if h.effects is not None and h.effects.exhaust and not rules[h.name].exhausts:
             rules[h.name] = replace(rules[h.name], exhausts=True)
+    strikes = sum("Strike" in d.name for d in deck)
+    for n, r in rules.items():  # Perfected Strike
+        if r is not None and (m := re.search(r"(\d+) additional \S*damage for ALL your cards containing \W*Strike", r.effects.text)):
+            rules[n] = replace(r, effects=replace(r.effects, damage=r.effects.damage + int(m.group(1)) * strikes))
     rest = [d.name for d in deck if rules[d.name] is not None]
     for h in c.hand:
         if h.name in rest:
@@ -1058,11 +1083,13 @@ def from_screen(c: Combat, deck, states: list[set], names: list[str], rng: rando
             f.add_escapes(max(0, 2 * ESCAPES - sum(n.startswith(ESCAPE) for n in f.hand)), f.draw)
     f.hex, f.chained, f.bound_used = bool(s.get("Hex")), s.get("Chains of Binding", 0), c.bound_used
     f.wither, f.withered = c.wither, c.withered
+    f.vigor, f.relics = s.get("Vigor", 0), c.relics
+    _as_shown(f, c)
     for i, h in enumerate(c.hand):
         if h.bound and f.hand[i] in f.rules:
             f.bind(i)
     f.facing = f.foes[c.facing] if c.facing is not None else None
-    f.relics, f.skills, f.played, f.power_cards = c.relics, c.skills, c.played, c.powers
+    f.skills, f.played, f.power_cards = c.skills, c.played, c.powers
     f.spent, f.rage, f.ashes, f.hurt_now = c.exhausted, c.rage, c.ashes, c.hurt
     f.sheltered, f.reflect = c.sheltered, c.reflect
     f.flower = rng.randrange(max(1, c.relics.third_energy))  # its count is not read
