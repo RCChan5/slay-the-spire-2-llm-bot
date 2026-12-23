@@ -51,6 +51,9 @@ def wrong(text, build=None):
 # the wrong statements the LLM really wrote after a run, then true ones that look alike
 check("the free option blamed for the HP cost", wrong("Rest in between and skip the -14 HP Gorge option."), 1)
 check("the option that costs it", wrong("Skip the -14 HP Search option before an elite."), 0)
+check("run 14: damage at once on an enemy that sleeps", [wrong(t) for t in (
+    "Front-load damage on turns 1-3 against Strength-scaling Lagavulin Matriarch.", "Race Waterfall Giant from turn 1.",
+    "Leave Lagavulin Matriarch asleep on the first turns.")], [1, 0, 0])
 check("another amount", wrong("Search costs 20 HP."), 1)
 check("said to be free", wrong("Take Gorge, it has no HP cost."), 0)
 check("the cost belongs to another part of the sentence", wrong("Take Gorge, and never lose 14 HP before an elite."), 0)

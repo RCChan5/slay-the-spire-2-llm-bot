@@ -2,9 +2,10 @@
 
 import random
 
-from stsbot import context as cx, lookahead as la
+from stsbot import brain, context as cx, lookahead as la
 from stsbot.brain import fight_prompt
-from stsbot.cards import effects_for
+from stsbot.cards import effects_for, parse
+from stsbot.draft import DeckCard
 from stsbot.planner import plan_turn
 from stsbot.screen import Card, Combat, Enemy
 from stsbot.status import name_from_tooltip
@@ -40,6 +41,153 @@ def defend(block=5): return card("Defend", 1, f"Gain {block} Block.", "Skill")
 def shrug(block=8): return card("Shrug It Off", 1, f"Gain {block} Block. Draw 1 card.", "Skill")
 def inflame(): return card("Inflame", 1, "Gain 2 Strength.", "Power")
 def ricochet(): return card("Ricochet+", 2, "Deal 4 damage to a random enemy 5 times.", "Attack")
+
+
+# ---------- the player's own block
+def shield(*steps):
+    """Steps: a number is a look at the screen, a card is played. Returns the block the bot then counts on."""
+    w, out, c, energy = TurnWatch(), [], None, 9
+    for s in steps:
+        if isinstance(s, int):
+            c = fight(2, energy=energy)
+            c.block = s
+            w.see(c)
+            out.append(w.own_block(c) or c.block)
+            if out[-1] == "counted":
+                out[-1] = c.block, "counted"
+        else:
+            foe = fight(2, [s], energy=energy)
+            energy -= falls
+            foe.enemies[0].statuses.update(thorny)
+            w.played(foe, 0)
+    return out
+
+
+thorny, falls = {}, 1
+check("far less than counted, and no digit of it: counted", shield(8, shrug(), 2, 2), [8, "again", (16, "counted")])
+check("block read right", shield(0, defend(), 5, shrug(), 13, strike(), 13), [0, 5, 13, 13])
+check("read as 0: looked at again, and it was there", shield(0, defend(), 0, 5), [0, "again", 5])
+check("still 0: counted, and on from there", shield(0, defend(), 0, 0, shrug(), 3, 3), [0, "again", (5, "counted"), "again", (13, "counted")])
+check("lost after an attack", shield(8, strike(), 0, 8), [8, "again", 8])
+check("a number that is no lost digit stands", shield(0, shrug(), 6), [0, 6])
+check("more than counted (a relic, Unmovable)", shield(0, defend(), 10, strike(), 10), [0, 10, 10])
+falls = 0
+check("the energy did not fall: the card was not played (run 14)", shield(0, defend(), 0, 0, defend(), 0, 0), [0, "again", 0, "again", 0])
+falls = 1
+thorny = {"Thorns": 3}
+check("Thorns takes block away", shield(3, strike(), 0), [3, 0])
+w = TurnWatch()
+for n, b in ((1, 8), (2, 0)):
+    c = fight(n, [strike()] * n)
+    c.block = b
+    w.see(c)
+    got = w.own_block(c)
+    w.end_turn(c)
+check("a new turn starts without block", got, "")
+
+
+# ---------- Sloth: its icon counts the cards played
+def sloth(chosen, *icons):
+    """Cards the bot thinks it can still play at each look: icons are the numbers shown after 0, 1, 2 ... cards."""
+    w, out = TurnWatch(), []
+    w.chosen = chosen
+    for played, n in enumerate(icons):
+        c = fight(3, played=played)
+        c.statuses = {"Sloth": n} if n else {}
+        w.remember_sloth(c)
+        out.append(c.plays_left)
+    return out
+
+
+check("run 11: Sloth 1 after the first card leaves two", sloth("", 0, 1, 2, 3), [99, 2, 1, 0])
+check("known from the choice", sloth("Sloth", 0, 0), [3, 2])
+check("another curse", sloth("Mind Rot", 0, 0), [99, 99])
+
+
+# ---------- Reattach: dead parts are counted
+SEGMENT = {"starting_powers": [{"power": "Reattach", "amount": 25}]}
+w, down = TurnWatch(), []
+for turn, alive in ((1, 3), (1, 2), (2, 2), (2, 1), (2, 2)):
+    c = fight(turn)
+    c.enemies = [Enemy(40, 42, 0.5 + 0.15 * i, 0.7) for i in range(alive)]
+    w.reattach(c, [SEGMENT] * alive)
+    down.append(c.down)
+check("a look that misses a part does not change when the dead one is back", (down[1], down[2], down[4]), ([2], [1], [1]))
+c = fight(1)
+c.enemies = [Enemy(40, 140, 0.6, 0.7, statuses={"Reattach": 4})]
+TurnWatch().reattach(c, [{"starting_powers": []}])
+check("run 14: an icon misread as Reattach on another enemy", c.enemies[0].statuses, {})
+
+
+# ---------- Skittish and Smoggy (run 15)
+GARDENER = {"starting_powers": [{"power": "Skittish", "amount": 6}]}
+FOG = {"state_machine": {"initial": "GAS"}, "moves": [{"id": "GAS", "effects": [
+    {"type": "apply_power", "power": "Smoggy", "amount": 1, "target": "player"}]}]}
+w, seen = TurnWatch(), []
+for turn, hp, block in ((1, 31, 0), (1, 25, 6), (1, 25, 0), (2, 25, 0), (2, 25, 6), (3, 25, 0)):
+    c = fight(turn, foe=hp)
+    c.enemies[0].block = block
+    w.skittish(c, [GARDENER])
+    seen.append(c.enemies[0].statuses["Skittish"])
+check("the block still to come: gone after the first hit, back next turn", seen, [6, 0, 0, 6, 0, 6])
+
+
+def gardeners(n, *cards, energy=3):
+    c = fight(2, cards, energy=energy)
+    c.enemies = [Enemy(31, 31, 0.5 + 0.1 * i, 0.7, statuses={"Skittish": 6}) for i in range(n)]
+    return c
+
+
+p = plan_turn(gardeners(1, strike(), strike(), strike()))
+check("three Strikes on one: 6, 0, 6", p.why.split(",")[0], "deal 12")
+p = plan_turn(gardeners(3, strike(), strike(), strike()))
+check("spread over three", (p.why.split(",")[0], len({a.target for a in p.actions})), ("deal 18", 3))
+twin = card("Twin Strike", 1, "Deal 5 damage twice.", "Attack")
+check("all hits of one card count, the next card meets the block", [plan_turn(gardeners(1, *x)).why.split(",")[0] for x in (
+    [twin], [twin, twin], [twin, strike()])], ["deal 10", "deal 14", "deal 10"])
+check("told to Qwen4", "SKITTISH: after the first card" in fight_prompt(gardeners(1, strike()), [], ["Phantasmal Gardener"], []), True)
+sim = la.Fight({"Strike": la.CardRule(strike().effects, 1)}, [la.Foe(None, 31, 31)], random.Random(1), 60, 80, [])
+sim.foes[0].skittish = sim.foes[0].calm = 6
+sim.hand = ["Strike"] * 3
+sim.play(0, 0), sim.play(0, 0)
+first_turn = sim.foes[0].hp, sim.foes[0].block, sim.view().enemies[0].statuses.get("Skittish", 0)
+sim.end_turn()
+check("played on: 31 to 25, then only block; ready again next turn", (first_turn, sim.foes[0].block, sim.foes[0].calm), ((25, 0, 0), 0, 6))
+
+w = TurnWatch()
+c = fight(1, [defend(), defend(), strike()], damage=20)
+w.remember_smoggy(c, [FOG])
+check("not before its first move", c.skills_left, 99)
+c = fight(2, [defend(), defend(), strike()], damage=20)
+w.remember_smoggy(c, [FOG])
+check("one Skill a turn", (c.skills_left, sorted(names(c, plan_turn(c)))), (1, ["Defend", "Strike"]))
+c.skills = 1
+check("and none after it", (names(c, plan_turn(c)), brain._match_card("Defend", c, 3), brain._match_card("Strike", c, 3)), (["Strike"], None, 2))
+
+# the plan's targets when an enemy is not read or has fallen
+row = [(0.5, 30), (0.6, 28), (0.7, 31)]
+c = fight(2)
+c.enemies = [Enemy(28, 28, 0.6, 0.7), Enemy(20, 31, 0.71, 0.7)]
+check("run 15: the same enemy, under its new number", [brain.moved_target(s, row, c) for s in (
+    ("Anger", 1), ("Anger", 2), ("Anger", 0), ("Defend", None), brain.PotionStep("Fire Potion", 2))],
+      [("Anger", 0), ("Anger", 1), None, ("Defend", None), brain.PotionStep("Fire Potion", 1)])
+
+
+# ---------- cards that are not played (runs 14 and 16)
+def still(*energies):
+    """Strike is played after each look; the energy read at each look."""
+    w, out = TurnWatch(), []
+    for n in energies:
+        c = fight(2, [strike()], energy=n)
+        w.see(c)
+        out.append(w.stands_still(c))
+        w.stands_still(c)  # a second look at the same card does not count
+        w.played(c, 0)
+    return out
+
+
+check("three in a row", (still(3, 3, 3, 3), still(3, 2, 2, 1), still(3, 3, 3, 2)),
+      ([False, False, False, True], [False] * 4, [False] * 4))
 
 
 # ---------- the turn number
@@ -155,6 +303,26 @@ for _ in range(2):
     f.end_turn()
 check("awake again two turns later", f.double_in, 0)
 
+# Vambrace as well: the same card is doubled twice (run 16: 32 block, read as 2, and Demon Form was left out)
+BOTH = [*LEGION, "Vambrace"]
+w = TurnWatch()
+c = with_legion(1, defend(32), bases=(8,), relics=BOTH)
+w.own_block(c)
+check("both relics: the card's own block", (c.hand[0].effects.block, c.double_by), (8, 4))
+check("both relics: planned as 32", plan_turn(c).block_after, 32)
+f = la.Fight({**rules, "Defend": la.CardRule(c.hand[0].effects, 1)}, [la.Foe(None, 60, 60)], random.Random(1), 60, 80, [])
+f.double_in, f.double_every, f.double_by, f.hand = 0, 2, 4, ["Defend", "Defend"]
+f.play(0, None)
+f.play(0, None)
+check("both relics, played on: 32 + 8", (f.block, f.double_by), (40, 2))
+w.played(c, 0)
+c = fight(1, [strike()], 60, 28, energy=2)
+c.block = 2
+check("2 on screen is looked at again", w.own_block(c), "again")
+check("and is 32 by counting", (w.own_block(c), c.block), ("counted", 32))
+c.double_in, c.double_every = w.doubles_in(BOTH)
+check("then the legion sleeps", (c.double_in, w.both), (2, False))
+
 # ---------- Unmovable (run 8)
 def unmovable(w, turn, *cards, bases, block=0, **statuses):
     c = fight(turn, cards, 60, 40)
@@ -187,6 +355,31 @@ check("and count it once", plan_turn(f.view()).block_after, 15)
 f.play(0, None)
 check("then no more", (f.block, plan_turn(f.view()).block_after), (10, 15))
 
+# ---------- Replay (run 9): Strike+ with Replay 1 did 9 damage twice and gave Rage's block twice
+strike = card("Strike+", 1, "Deal 9 damage. Replay 1.", "Attack")
+check("Replay is read", (strike.effects.replay, parse("Add Replay to a card in your Hand.", "Skill").replay,
+                         parse("A random card in your Draw Pile gains Replay 2.", "Skill").replay), (1, 0, 0))
+c = fight(2, [strike], 128, 9, energy=1)
+c.rage, c.block = 3, 5
+p = plan_turn(c)
+check("damage and Rage's block count twice", ("deal 18" in p.why, p.block_after), (True, 11))
+c = fight(2, [card("Twin Strike", 1, "Deal 5 damage twice.", "Attack")], 183, 12, energy=1)
+c.rage, c.block = 3, 8
+check("Rage counts once for a card that hits twice", plan_turn(c).block_after, 11)
+c = fight(2, [card("Bash", 2, "Deal 8 damage. Apply 2 Vulnerable. Replay 1.", "Attack")], 90, 0, energy=2)
+check("the second play meets Vulnerable: 8 + 12", "deal 20" in plan_turn(c).why, True)
+c = fight(2, [defend(), card("Defend+", 1, "Gain 8 Block. Replay 1.", "Skill")], 90, 60)
+c.unmovable = True
+check("only its first play is doubled: 16 + 8, then 5", plan_turn(c).block_after, 29)
+f = la.Fight({"Strike+": la.CardRule(strike.effects, 1, False, False)}, [la.Foe(None, 60, 60)], random.Random(1), 60, 80, [])
+f.hand, f.rage = ["Strike+"], 3
+f.play(0, 0)
+check("the turns played ahead: the same", (f.foes[0].hp, f.block, f.attacks), (42, 6, 2))
+c = fight(2, [strike], 128, 9, energy=1)
+f = la.from_screen(c, [DeckCard("Strike+", "Attack", "Deal 9 damage.", None)], [set()], [""], random.Random(1))
+check("they know it from the hand", f.rules["Strike+"].effects.replay, 1)
+check("or from the deck", la.card_rule("Strike+", ("Attack", "Deal 9 damage. Replay 1.")).effects.replay, 1)
+
 # ---------- relics and their fakes
 real_data = cx._data
 TABLE = {"anchor": {"name": "Anchor", "text": "Start each combat with 10 Block."},
@@ -202,6 +395,26 @@ check("no twin", cx.relic_in("Vajra Start each combat with 1 Strength.")["name"]
 check("not in the list", cx.relic_in("Odd Thing Does something new."), None)
 check("its line for the LLM", cx.relic_line("Anchor"), "Anchor: Start each combat with 10 Block.")
 cx._data = real_data
+
+# ---------- cards that are gone for the fight
+w = TurnWatch()
+bash = card("Bash+", 2, "Deal 10 damage. Apply 3 Vulnerable.", "Attack")
+fire = card("Fiend Fire", 2, "Exhaust your Hand. Deal 7 damage for each card Exhausted. Exhaust.", "Attack")
+wind = card("Second Wind", 1, "Exhaust all non-Attack cards in your Hand and gain 5 Block for each card Exhausted.", "Skill")
+inflame = card("Inflame", 1, "Gain 2 Strength.", "Power")
+w.played(fight(cards=[card("Strike", 1, "Deal 6 damage.", "Attack"), inflame]), 1)
+w.played(fight(cards=[card("Strike", 1, "Deal 6 damage.", "Attack"), wind, card("Defend", 1, "Gain 5 Block.", "Skill")]), 1)
+w.played(fight(cards=[card("Strike", 1, "Deal 6 damage.", "Attack"), bash]), 0)
+deck = [DeckCard(n, "", "", 1) for n in ("Strike", "Strike", "Defend", "Defend+", "Inflame", "Second Wind", "Fiend Fire", "Bash+")]
+check("a played Power and exhausted cards are not drawn again", [d.name for d in w.remaining(deck)],
+      ["Strike", "Strike", "Defend+", "Second Wind", "Fiend Fire", "Bash+"])
+w.played(fight(cards=[card("Strike", 1, "Deal 6 damage.", "Attack"), fire, bash, card("Defend", 1, "Gain 5 Block.", "Skill")]), 1)
+check("a hand that was exhausted, one card of it upgraded since", [d.name for d in w.remaining(deck)], ["Strike", "Second Wind"])
+check("the deck itself keeps them", len(deck), 8)
+
+check("cards that exhaust themselves: the known ones, and those whose text on screen said so",
+      [la.card_rule("Strike", ("Attack", t)).exhausts if cx.available() else e for t, e in
+       (("Deal 6 damage.", False), ("Deal 6 damage. Exhaust.", True))], [False, True])
 
 print(f"{passed} passed, {failed} failed")
 raise SystemExit(1 if failed else 0)

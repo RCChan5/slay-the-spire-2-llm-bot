@@ -3,7 +3,7 @@
 import sys
 
 from stsbot.cards import effects_for
-from stsbot.handpick import discard_pick, read_prompt, upgrade_pick
+from stsbot.handpick import discard_pick, free_pick, read_prompt, top_pick, upgrade_pick
 from stsbot.screen import Card
 
 passed = failed = 0
@@ -60,6 +60,19 @@ h = hand("Strike", "Defend")
 check("never a card the plan needs", h[discard_pick(h, {"Strike"}, 3)[0][0]].name, "Defend")
 h = hand("Injury", "Infection", "Strike")
 check("two to discard: both bad cards", sorted(h[i].name for i, _ in discard_pick(h, set(), 3, 2)), ["Infection", "Injury"])
+
+p = read_prompt("Choose a card to put on top of your Draw Pile.")
+check("prompt: on top of the draw pile", (p.action, p.count), ("put", 1))
+h = hand("Strike", "Injury", "Bash")
+check("on top: what cannot be paid for", h[top_pick(h, set(), 1)[0][0]].name, "Bash")
+check("not what is still played, no curse", h[top_pick(h, {"Bash"}, 3)[0][0]].name, "Strike")
+
+check("run 16: Touch of Insanity's prompt, with lost spaces too",
+      [read_prompt(t).action for t in ("Choose a card to make free.", "Choose acard tomake free.")], ["free", "free"])
+check("a card's own text is no prompt", [read_prompt(t) for t in (
+    "Choose 1 of 3 cards to add to your Hand. It's free to play this turn.", "The next Attack you play is free to play.")], [None, None])
+h = hand("Strike", "Injury", "Bash", "Defend")
+check("free: the dearest card", h[free_pick(h, set(), 3)[0][0]].name, "Bash")
 
 print(f"test_handpick: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

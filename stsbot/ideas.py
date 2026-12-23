@@ -1,6 +1,10 @@
 """Switches for the additions of 2026-12-22, so that each can be compared with and without (tools/ideasbench.py).
 
-Two are off, because they did not make Qwen4's answers better there: the boss in the prompts (card picks 9.36 worse than
+"winrates" replaces the card tiers (one website's opinion) by what taking a card did for real players: runs won when it was
+taken against runs won when it was offered and skipped. The tiers hardly agree with that (rank correlation 0.06 over 70
+cards). It needs context/ironclad_pick_rates.json. Off until Qwen4 was tested with it (tools/pickreplay.py).
+
+Two more are off, because they did not make Qwen4's answers better there: the boss in the prompts (card picks 9.36 worse than
 the best answer with it, 8.67 without) and the choice of the upgrade (4.81 against 4.71 for the fixed order).
 The environment variables STSBOT_OFF and STSBOT_ON switch by name, for example STSBOT_OFF=lookahead STSBOT_ON=boss."""
 
@@ -8,8 +12,8 @@ from __future__ import annotations
 
 import os
 
-NAMES = ("patterns", "lookahead", "boss", "rules", "campfire", "relics")
-DEFAULT_OFF = {"boss", "campfire"}
+NAMES = ("patterns", "lookahead", "boss", "rules", "campfire", "relics", "winrates")
+DEFAULT_OFF = {"boss", "campfire", "winrates"}
 
 
 def _named(var: str) -> set[str]:

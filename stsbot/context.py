@@ -11,6 +11,8 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
+from . import ideas
+
 ROOT = Path(__file__).resolve().parent.parent
 CONTEXT = ROOT / "context"
 
@@ -64,6 +66,9 @@ def proper_name(name: str) -> str:
     l, f or 1), "Forgotten Ritu" -> "Forgotten Ritual". Unknown names come back unchanged."""
     name = name.strip()
     table = _data()[0]
+    if more := re.search(r"\+\d+$", name):  # upgraded more than once (Wither+2): each step is a card of its own
+        c = card(name[:more.start()])
+        return (c["name"] if c else name[:more.start()]) + more[0]
     if _norm(name) in table:
         c = table[_norm(name)]
         return c["name"] + ("+" if name.endswith("+") else "")
@@ -76,6 +81,23 @@ def proper_name(name: str) -> str:
 def tier(name: str) -> str | None:
     c = card(name)
     return _data()[1].get(c["id"]) if c else None
+
+
+@lru_cache(maxsize=1)
+def _pick_rates() -> dict:
+    return _load("ironclad_pick_rates.json").get("cards", {})  # name: [won % when taken, runs, won % when skipped, runs]
+
+
+def rated() -> bool:
+    """Whether what taking a card did for real players takes the place of the tiers."""
+    return ideas.on("winrates") and bool(_pick_rates())
+
+
+def pick_rate(name: str) -> tuple[float, float] | None:
+    """(percent of real players' runs won when the card was offered and taken, the same when it was offered and skipped)"""
+    c = card(name)
+    r = _pick_rates().get(c["name"]) if c else None
+    return (r[0], r[2]) if r else None
 
 
 def monster(name: str) -> dict | None:
@@ -113,18 +135,31 @@ def relic_in(tooltip: str) -> dict | None:
     return None
 
 
-def card_line(name: str) -> str:
-    """One line for a prompt: name, cost, type, tier, rules text (the upgraded text for "+" names)."""
+def card_line(name: str, rate: bool = False) -> str:
+    """One line for a prompt: name, cost, type, tier, rules text (the upgraded text for "+" names). With the switch
+    "winrates" there are no tiers; rate then adds what taking the card did for real players, where that is known."""
     c = card(name)
     if c is None:
         return f"{name}: (not in the card list)"
     up = name.strip().endswith("+")
     cost = c.get("cost_upgraded" if up else "cost")
     text = c.get("text_upgraded" if up else "text") or ""
-    t = tier(name)
+    t = None if rated() else tier(name)
+    r = pick_rate(name) if rate and rated() else None
     text = " ".join(text.split())  # one line: a two-line card text read as two prompt lines
     return (f"{name}: cost {cost if cost is not None else 'unplayable'}, {c.get('type', '?')}"
-            + (f", tier {t}" if t else "") + f". {text}")
+            + (f", tier {t}" if t else "") + f". {text}"
+            + (f" [real runs: {r[0]:.0f}% won when it was taken, {r[1]:.0f}% when skipped: {r[0] - r[1]:+.0f}]" if r else ""))
+
+
+@lru_cache(maxsize=1)
+def _glossary() -> dict:
+    return (_load("sts2_monsters.json").get("meta") or {}).get("power_glossary") or {}
+
+
+def power_text(name: str) -> str:
+    """What a power does, in one line ("" if the file does not say). A number in it is an example, not this enemy's."""
+    return " ".join(str(_glossary().get(name, "")).split())
 
 
 @lru_cache(maxsize=1)

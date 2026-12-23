@@ -131,6 +131,8 @@ class Run:
         if bar.ascension is not None and bar.ascension != self.ascension:
             self.ascension = bar.ascension
             self.save()
+        if bar.floor is not None and 0 < self.floor < 10 <= bar.floor and 0 <= bar.floor - 10 - self.floor <= 3:
+            bar.floor -= 10  # the stairs beside the number were read as a 1 (6 as 16, then 7 as 17, run 14)
         if bar.floor is not None and self.floor and bar.floor > self.floor + 3:
             # A jump of several floors at once is a misread (5 read as 57 once), unless it then goes on like the
             # floors do: some were missed, and the count would stay behind for the rest of the run.

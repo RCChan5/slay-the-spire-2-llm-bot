@@ -2,8 +2,9 @@
 With --live it also asks the real local model a few questions."""
 
 import sys
+import types
 
-from stsbot import brain, llm
+from stsbot import brain, ideas, llm
 from stsbot.cards import effects_for
 from stsbot.draft import Deck, DeckCard
 from stsbot.planner import plan_turn
@@ -161,12 +162,51 @@ check("healing when HP is low is fine", brain.decide_event("Dense Vegetation", "
 check("the prompt says HP is full", "HP is FULL" in brain.event_prompt("X", "", veg, deck, 3, "flexible", 80, 80, 1), True)
 
 from stsbot import context as cx
+from types import SimpleNamespace as NS
+
+wall = NS(cards=[NS(name=n, kind="Skill", text="Gain 8 Block.") for n in ("Shrug It Off", "Taunt", "Iron Wave", "Defend")])
+barricade, slam = [NS(name="Barricade")], [NS(name="Body Slam")]
+check("Barricade with block cards in the deck", "take it unless" in brain.block_build_note(barricade, wall, "flexible", None), True)
+check("not when another build is chosen", brain.block_build_note(barricade, wall, "Strength", 6), "")
+check("Body Slam alone: no word", brain.block_build_note(slam, wall, "flexible", None), "")
+wall.cards.append(NS(name="Barricade", kind="Power", text=""))
+check("Body Slam once Barricade is in the deck", "key card" in brain.block_build_note(slam, wall, "Barricade", 9), True)
 check("OCR '+' read as i is put right", cx.proper_name("Body Slami"), "Body Slam+")
 check("a clipped name is completed", cx.proper_name("Forgotten Ritu"), "Forgotten Ritual")
 check("a plain name stays", cx.proper_name("Strike"), "Strike")
 c.hand[0].name = "Midnight"
 c.hand[0].effects.text = "Gain 3 Strength."
 check("a card not in the list shows its screen text", "text read on screen" in brain.fight_prompt(c, opts, [], []), True)
+
+# ---------- what taking a card did for real players, in place of the tiers (off unless STSBOT_ON=winrates)
+from stsbot import builds
+from tools import pickreplay
+real_rates, real_tier, was_off = cx._pick_rates, cx.tier, "winrates" in ideas.off
+cx._pick_rates = lambda: {"Inflame": [22.1, 1029, 27.4, 2018], "Demon Form": [33.3, 703, 32.9, 916]}
+cx.tier = lambda name: "S"
+two = [types.SimpleNamespace(name=n) for n in ("Inflame", "Demon Form", "Strike")]
+ideas.off.add("winrates")
+off = brain.pick_prompt(two, deck, 7, "Strength", 6, True, 60, 80)
+tier_worth = builds.tier_value("Inflame")
+ideas.off.discard("winrates")
+on = brain.pick_prompt(two, deck, 7, "Strength", 6, True, 60, 80)
+rate_worth = builds.tier_value("Inflame"), builds.tier_value("Demon Form")
+cards = lambda p: [l for l in p.split("Offered cards:")[-1].split("\n") if l.startswith("- ")]
+if cx.available():
+    check("tiers without the switch", (all("tier S" in l for l in cards(off)), "real runs" in off), (True, False))
+    check("real numbers with it", (any("tier" in l for l in cards(on)), [l[l.index("["):] for l in cards(on) if "[" in l]),
+          (False, ["[real runs: 22% won when it was taken, 27% when skipped: -5]", "[real runs: 33% won when it was taken, 33% when skipped: +0]"]))
+    check("the rules' value follows", (tier_worth, rate_worth[0] < rate_worth[1] < 6), (8.0, True))
+    check("the replay asks exactly the bot's question", pickreplay.with_rates(off), on)
+    ideas.off.discard("winrates")
+    cx._pick_rates = dict
+    check("without the numbers the tiers stay", all("tier S" in l for l in cards(brain.pick_prompt(two, deck, 7, "Strength", 6, True, 60, 80))), True)
+check("its rules name no tiers", "tier" in brain.PICK_SYSTEM_RATES, False)
+check("the replay knows the offer", pickreplay.offered(off), ["Inflame", "Demon Form", "Strike"])
+done = {"offers": ["Inflame", "Demon Form"], "build": "Strength", "plain": "Inflame", "again": "Inflame", "rates": "Demon Form"}
+check("a changed pick is counted", "1 differ from the first answer, 1 from both" in pickreplay.summary([done]), True)
+cx._pick_rates, cx.tier = real_rates, real_tier
+(ideas.off.add if was_off else ideas.off.discard)("winrates")
 
 llm.ask = real_ask
 if "--live" in sys.argv:

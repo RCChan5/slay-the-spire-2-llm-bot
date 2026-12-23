@@ -79,6 +79,8 @@ class ShopRun:
     @property
     def potion_room(self) -> int:
         """How many potions may be bought: one slot always stays free (the user's rule)."""
+        if "Sozu" in self.relics:  # no more potions can be had with it
+            return 0
         return max(0, self.potion_slots - 1 - self.potions_held)
 
 

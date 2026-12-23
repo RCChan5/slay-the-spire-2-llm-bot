@@ -246,6 +246,29 @@ check("Dexterity -4: Defend shows 1", is_minus(4, [(1, 5), (4, 8)]), True)
 check("Dexterity +4: Defend shows 9", is_minus(4, [(9, 5)]), False)
 check("with Frail: 5 + 4 gives 6", is_minus(4, [(6, 5)], 0.75), False)
 check("a card whose number was not read says nothing", is_minus(4, [(5, 5)]), None)
+# Body Slam, Entrench and Barricade: the bot knew the build, but its simulator left these cards out
+SLAM = "Deal damage equal to your Block."
+
+
+def block_deck(block, *cards, energy=3, damage=0, **statuses):
+    kinds = {"Body Slam": ("Attack", SLAM, 1), "Entrench": ("Skill", "Double your Block.", 2), "Defend": ("Skill", "Gain 5 Block.", 1),
+             "Barricade": ("Power", "Block is not removed at the start of your turn.", 3), "Strike": ("Attack", "Deal 6 damage.", 1)}
+    hand = [Card(n, kinds[n][2], 0.4, 0.82, effects_for(n, kinds[n][1], kinds[n][0])) for n in cards]
+    return Combat(60, 80, block, energy, 3, 2, hand, [Enemy(150, 150, 0.7, 0.7, damage, 1)], statuses=statuses)
+
+
+def order(c):
+    return [c.hand[a.card].name for a in plan_turn(c).actions]
+
+
+check("Body Slam hits for the block", plan_turn(block_deck(20, "Body Slam")).why, "deal 20, kill 0, take 0 of 0")
+check("with Strength 3 and Weak", plan_turn(block_deck(21, "Body Slam", Strength=3, Weak=1)).why, "deal 18, kill 0, take 0 of 0")
+check("block first, then Body Slam", order(block_deck(0, "Body Slam", "Defend", "Defend"))[-1], "Body Slam")
+check("Entrench before Body Slam", (order(block_deck(20, "Body Slam", "Entrench")), plan_turn(block_deck(20, "Body Slam", "Entrench")).block_after),
+      (["Entrench", "Body Slam"], 40))
+check("with Barricade block is worth having when nothing attacks", order(block_deck(0, "Defend", Barricade=1)), ["Defend"])
+check("without it, it is not", order(block_deck(0, "Defend")), [])
+
 from stsbot.cards import doubled_digit  # noqa: E402
 
 check("Strength 13 when the attacks show +3", doubled_digit(13, [(9, 6), (11, 8)]), 3)
@@ -310,7 +333,21 @@ def fight_of(bar_y, *numbers):
 
 check("a number under the bar is a status, also zoomed out", fight_of(0.68, ("3", 0.21, 0.717)), (0, [3]))
 check("one beside the bar is block, both are read", fight_of(0.68, ("8", 0.19, 0.679), ("3", 0.21, 0.717)), (8, [3]))
+check("the block number read twice is no status (run 11)", fight_of(0.733, ("5", 0.196, 0.733), ("5", 0.215, 0.733), ("2", 0.207, 0.758)), (5, [2]))
 check("the usual size", fight_of(0.698, ("5", 0.187, 0.697), ("2", 0.207, 0.738)), (5, [2]))
+
+
+
+def between(own="37/80"):
+    """The player stands between two enemies (Crusher and Rocket, run 16)."""
+    c = read_combat([Line(t, (int(x * 1920) - 10, int(y * 1080) - 10, 20, 20), 1.0) for t, x, y in (
+        ("37/80", 0.08, 0.03), ("3/3", 0.08, 0.82), ("150/209", 0.2, 0.7), (own, 0.45, 0.7), ("180/199", 0.75, 0.7),
+        ("Turn 2", 0.9, 0.8))], 1920, 1080)
+    return round(c.player_x, 2), [e.hp for e in c.enemies]
+
+
+check("run 16: the left bar is an enemy's, the player's is the one with their HP", (between(), between("87/80")),
+      ((0.45, [150, 180]), (0.45, [150, 180])))
 
 # Cards whose effect depends on the hand or on what was played before (run 7: Second Wind).
 SW = ("Second Wind", 1, "Exhaust all non-Attack cards in your Hand. Gain 5 Block for each card Exhausted.", "Skill")

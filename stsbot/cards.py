@@ -46,14 +46,23 @@ class Effects:
     attack_energy: int = 0  # energy for each Attack in hand (Expect a Fight)
     rage: int = 0  # block for each Attack played after it this turn (Rage)
     twice_vulnerable: bool = False  # hits twice if the enemy is Vulnerable (Dismantle)
+    replay: int = 0  # how often it is played again at once ("Replay 1."): all it does happens once more
+    saps: int = 0  # Strength the enemies hit lose until the end of the turn (Mangle, Shackling Potion)
+    escape: int = 0  # turns it adds to the Sandpit (Frantic Escape); each play makes this copy cost 1 more
+    slam: bool = False  # deals as much damage as the player has block (Body Slam)
+    doubles_block: bool = False  # Entrench
     unplayable: bool = False
     known: bool = False  # text was read and at least one effect understood
     text: str = ""
     notes: list[str] = field(default_factory=list)
 
     @property
+    def plays(self) -> int:
+        return 1 + self.replay
+
+    @property
     def needs_target(self) -> bool:
-        return (self.damage > 0 or self.vulnerable > 0 or self.weak > 0) and not self.all_enemies
+        return (self.damage > 0 or self.slam or self.vulnerable > 0 or self.weak > 0 or self.saps > 0) and not self.all_enemies
 
 
 def _num(pattern: str, text: str) -> int:
@@ -98,12 +107,15 @@ def parse(text: str, kind: str = "") -> Effects:
                    r"If you lost HP this turn[^.]*\.?|Gain\s*\d+\s*Energy for each Attack in your Hand\.?", "", t, flags=re.I)
     e.damage = _num(r"Deal\s*(\d+)\s*damage", t)
     e.hits = _num(r"(\d+)\s*times", t) or (2 if re.search(r"damage twice", t, re.I) else 1)
-    e.all_enemies = bool(re.search(r"ALL enem", t, re.I))
+    e.all_enemies = bool(re.search(r"ALL (?:players and )?enem", t, re.I))
     e.block = _num(r"Gain\s*(\d+)\s*Block", t)
+    e.slam = bool(re.search(r"damage equal to your (?:current )?Block", t, re.I))
+    e.doubles_block = bool(re.search(r"\bDouble your (?:current )?Block", t, re.I))
     e.vulnerable = _debuff(_num(r"Apply\s*(\d+)\s*Vulnerable", t))
     e.weak = _debuff(_num(r"Apply\s*(\d+)\s*Weak", t))
     e.strength = _num(r"Gain\s*(\d+)\s*Strength", t)
     e.enemy_strength = _num(r"enem\w* gains?\s*(\d+)\s*Strength", t)
+    e.saps = _num(r"enem\w* loses?\s*(\d+)\s*Strength this turn", t)
     e.draw = _num(r"Draw\s*(\d+)\s*card", t) or (1 if re.search(r"Draw a card", t, re.I) else 0)
     e.energy = _num(r"Gain\s*(\d+)\s*Energy", t)
     e.exhaust = bool(re.search(r"\bExhaust\.", t))
@@ -120,12 +132,22 @@ def parse(text: str, kind: str = "") -> Effects:
         else:
             e.end_loss = int(m.group(1))
     e.self_loss = _num(r"(?:^|\.\s*)Lose\s*(\d+)\s*HP", t)
+    if kind == "Potion" and re.search(r"damage to ALL players", t, re.I):  # Foul Potion
+        e.self_loss = e.damage
     m = re.search(r"Can only be played if ([^.]+)\.", t, re.I)
     e.condition = m.group(1).strip() if m else ""
     e.unplayable = bool(re.search(r"Unplayable", t, re.I)) or kind in ("Curse", "Status")
-    e.known = e.unplayable or any((e.damage, e.block, e.vulnerable, e.weak, e.strength, e.draw, e.energy,
+    e.escape = _num(r"Increase\s*(?:the\s*)?Sandpit\s*by\s*(\d+)", t)
+    if e.escape:  # a Status card that has to be played
+        e.unplayable = False
+    e.known = e.unplayable or any((e.slam, e.doubles_block, e.escape, e.saps, e.damage, e.block, e.vulnerable, e.weak, e.strength, e.draw, e.energy,
                                    e.upgrades_hand, e.clears_hand, e.exhausts_hand, e.spent_block,
                                    e.spent_energy, e.attack_energy, e.rage))
+    m = re.search(r"(?:^|\.\s*)Replay\s*(\d*)\s*(?:\.|$)", t, re.I)  # not "gains Replay 2": that is another card
+    if m and not e.per_exhausted:  # (played again, such a card finds nothing left to exhaust)
+        e.replay = min(int(m.group(1) or 1), 9)
+        for what in ("self_loss", "energy", "spent_energy", "attack_energy", "draw", "strength", "enemy_strength", "rage"):
+            setattr(e, what, getattr(e, what) * e.plays)  # damage, block and debuffs are counted play by play
     if kind == "Power":
         e.known = True  # powers are valued as a whole by the planner
     return e
@@ -180,4 +202,6 @@ def fill_from_known(e: Effects, known_text: str, kind: str = "") -> Effects:
             setattr(e, f, getattr(k, f))
     if not e.condition and k.condition:
         e.condition = k.condition
+    if k.escape and not e.escape:
+        e.escape, e.unplayable, e.known = k.escape, False, True
     return e

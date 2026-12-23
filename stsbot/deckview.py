@@ -11,6 +11,7 @@ import difflib
 import re
 from collections import Counter
 
+from . import context as cx
 from .builds import CARD_TIER
 from .campfire import GridCard
 
@@ -32,6 +33,32 @@ def clean_name(name: str) -> str:
     if "," in name or "." in name or len(words) > 4 or (words and words[0][:1].islower()):
         return "Unknown card"  # its name was not readable: count it anyway
     return name
+
+
+def is_real(name: str) -> bool:
+    """Is it a card of the game, letter by letter? Without the card file: one the bot knows by name."""
+    base = clean_name(name).rstrip("+")
+    c = cx.card(base) if cx.available() else None
+    return base in KNOWN_NAMES or c is not None and cx._norm(c["name"]) == cx._norm(base)
+
+
+def settle_name(name: str, tracked) -> str:
+    """The card a name on the grid stands for. "Bloca Wall" is no card, and Blood Wall is in the deck: that one (run 16
+    counted three such names as cards of their own). tracked: the names in the tracked deck."""
+    name = clean_name(name)
+    if name == "Unknown card" or is_real(name):
+        return name
+    base, plus = name.rstrip("+"), "+" if name.endswith("+") else ""
+    near = difflib.get_close_matches(base, sorted({t.rstrip("+") for t in tracked if is_real(t)}), n=1, cutoff=0.75)
+    if near:
+        return near[0] + plus
+    return cx.proper_name(name) if cx.available() else name
+
+
+def misread(tracked: list[str]) -> list[str]:
+    """The names in the tracked deck that are a misread copy of another one in it."""
+    return [t for t in tracked if t != "Unknown card" and settle_name(t, tracked) != clean_name(t) and settle_name(t, tracked).rstrip("+")
+            in {o.rstrip("+") for o in tracked}]
 
 
 def same_card(a: str, b: str) -> bool:

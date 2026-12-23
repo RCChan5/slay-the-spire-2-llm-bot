@@ -13,9 +13,38 @@ from .ocr import Line
 from .screen import join_text
 
 CURSES = ["Curse", "Greed", "Ascender's Bane", "Doubt", "Regret", "Shame", "Pain", "Parasite", "Injury", "Clumsy",
-          "Decay", "Normality", "Writhe"]
+          "Decay", "Normality", "Writhe", "Guilty", "Debt", "Poor Sleep", "Bad Luck", "Spore Mind", "Folly", "Enthralled",
+          "Curse of the Bell"]
 # "Receive Greed.": a named curse, not "Receive a random Curse". Groups: how many (or None), its name.
 CURSE_GIVEN = re.compile(r"\b(?:Receive|Obtain|Gain)\s+(?:an?\s+|(\d)\s+)?(" + "|".join(CURSES[1:]) + r")\b")
+
+# What an option does not say, by words of the event's title (slaythespire.wiki.gg, December 2026). Only what the option
+# boxes leave out or say too late; prices and rewards are read on screen.
+HIDDEN = {
+    "punch off": "Fighting means TWO Punch Constructs at once (about 55 HP each). Stealing the relic adds a curse.",
+    "dense vegetation": "Resting starts a fight with a group of Wrigglers right after the healing.",
+    "tea party": "Drinking the tea heals fully but leaves a harmful relic for the rest of the run. The other way is a fight.",
+    "battleworn dummy": "The dummy must be killed within 3 turns, or there is no reward: choose the strongest one that this deck "
+                        "can surely kill in that time.",
+    "lantern key": "Keeping the key means a fight against a heavily armored knight.",
+    "tablet of truth": "Each deciphering costs Max HP, more every time, and there is no way back once begun.",
+    "abyssal baths": "Bathing can be repeated, and each time costs more HP. Leave while HP is still high.",
+    "slippery bridge": "Holding on can be repeated: it costs more HP each time and only changes which card is lost.",
+    "colossal flower": "Each step deeper costs more HP than the last one.",
+    "unrest site": "Resting heals fully and adds the curse Poor Sleep.",
+    "wellspring": "Bathing removes a card and adds Guilty, a curse that leaves by itself after 5 fights.",
+}
+
+
+def hidden(title: str) -> str:
+    """What is known about an event beyond its option boxes, "" if nothing."""
+    words = re.sub(r"[^a-z ]", "", title.lower())
+    return next((note for k, note in HIDDEN.items() if k in words), "")
+
+
+def curses_in(text: str) -> list[str]:
+    """The curses named in an option."""
+    return [c for c in CURSES[1:] if re.search(rf"\b{re.escape(c)}\b", text)]
 
 
 @dataclass
@@ -24,6 +53,12 @@ class Option:
     text: str
     x: float  # where to click (the title), fractions of the window
     y: float
+
+
+def option_hp_cost(text: str) -> int:
+    """The HP an option costs at once (0: none, or not said)."""
+    m = re.search(r"\bLose\s*(\d+)\s*HP|\bTake\s*(\d+)\s*damage", text, re.I)
+    return int(m.group(1) or m.group(2)) if m else 0
 
 
 def option_value(text: str, hp: int, max_hp: int) -> tuple[float, list[str]]:
@@ -59,7 +94,7 @@ def option_value(text: str, hp: int, max_hp: int) -> tuple[float, list[str]]:
     heal = num(r"Heal\s*(\d+)")
     if heal:
         v += min(heal, max_hp - hp) / 5; why.append(f"heal {heal}")
-    lose_hp = num(r"Lose\s*(\d+)\s*HP") or num(r"Take\s*(\d+)\s*damage")
+    lose_hp = option_hp_cost(text)
     if lose_hp and not re.search(r"Lose\s*\d+\s*Max HP", text):
         v -= lose_hp / (3 if hp < 0.5 * max_hp else 5); why.append(f"-{lose_hp} HP")
     lose_mhp = num(r"Lose\s*(\d+)\s*Max HP")
@@ -77,8 +112,10 @@ def option_value(text: str, hp: int, max_hp: int) -> tuple[float, list[str]]:
     return round(v, 2), why
 
 
-def read_options(lines: list[Line], W: int, H: int, region=(0.24, 0.8, 0.6, 0.97)) -> list[Option]:
-    """Options laid out as a title line with its description under it, top to bottom."""
+def read_options(lines: list[Line], W: int, H: int, region=(0.24, 0.8, 0.6, 0.97),
+                 bare: bool = False) -> list[Option]:
+    """Options laid out as a title line with its description under it, top to bottom. bare: also those that have only a
+    title (the way out of some events), which can be other text on the screen as well."""
     x0, x1, y0, y1 = region
     inside = [l for l in lines if x0 < l.center[0] / W < x1 and y0 < l.center[1] / H < y1
               and l.text.strip().lower() != "proceed"]
@@ -97,7 +134,7 @@ def read_options(lines: list[Line], W: int, H: int, region=(0.24, 0.8, 0.6, 0.97
         same_row = [l for l in rows[1:] if abs(l.center[1] - title.center[1]) <= 0.01 * H]
         title_text = " ".join(l.text for l in sorted([title] + same_row, key=lambda l: l.box[0]))
         out.append(Option(title_text, join_text(rest, H), title.center[0] / W, title.center[1] / H))
-    return [o for o in out if o.text]
+    return [o for o in out if o.text or bare and re.search(r"[A-Za-z]{3}", o.title)]
 
 
 def best_option(options: list[Option], hp: int, max_hp: int) -> tuple[int | None, list[tuple[float, list[str]]]]:

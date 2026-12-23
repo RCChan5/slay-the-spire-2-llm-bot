@@ -27,7 +27,7 @@ KNOWN = ["Vulnerable", "Weak", "Strength", "Dexterity", "Frail", "Artifact", "Ri
          "Vicious", "Cruelty", "Plating",
          "Plow",
          # Given to the player by monsters; most of them are missing in the monster list.
-         "Tainted", "Mind Rot", "Sloth", "Disintegration", "Tangled", "No Block", "Vital Spark", "Skittish"]
+         "Tainted", "Mind Rot", "Sloth", "Disintegration", "Tangled", "No Block", "Vital Spark", "Skittish", "Smoggy"]
 
 # Icon position relative to its stack number, and sizes, as fractions of the window.
 ICON_DX, ICON_DY = -0.009, -0.012

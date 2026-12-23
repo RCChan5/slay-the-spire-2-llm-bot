@@ -2,12 +2,13 @@
 
     python -m stsbot.rulecheck    # check the rules that are stored now; changes nothing
 
-Three kinds of mistakes can be proven without asking the LLM, and are:
+Four kinds of mistakes can be proven without asking the LLM, and are:
 - an event option said to cost HP that does not (or another amount): from the options in the logs,
 - a card called an attack, skill, Power, block card or AoE card that it is not: from the card data,
 - a build told to skip one of its own key cards, or a card called a core card of a build that does not list it:
   from the build guides.
 Also from the log: how the bot died (death), as the LLM once missed that a boss at 0 HP exploded.
+- damage on the first turns against an enemy that is asleep then (the review wrote that after runs 9 and 14).
 Everything else (is the advice any good?) is not checked.
 """
 
@@ -134,9 +135,21 @@ def _guide_problems(text: str, build: str | None) -> list[str]:
     return out
 
 
+SLEEPERS = re.compile(r"\bMatriarch\b", re.I)
+AT_ONCE = re.compile(r"front-?\s?load|\bturns?\s+(?:1|one)\b|\bfirst\s+(?:\w+\s+)?turns?\b|\bright away\b|\bimmediately\b|\brace\b", re.I)
+
+
+def _sleep_problems(text: str) -> list[str]:
+    for part in re.split(r"[;.]", text):
+        if SLEEPERS.search(part) and AT_ONCE.search(part) and not re.search(r"\b(?:a?sleep\w*|wak\w+)\b", part, re.I):
+            return ["Lagavulin Matriarch is asleep on the first turns, and losing HP wakes it early: leave it asleep for Powers and "
+                    "card draw, and put the damage on its last sleeping turn and right after it wakes"]
+    return []
+
+
 def problems(text: str, f: Facts, build: str | None = None) -> list[str]:
     """What is provably wrong in this statement; [] if nothing is."""
-    return _event_problems(text, f) + _kind_problems(text) + _guide_problems(text, build)
+    return _event_problems(text, f) + _kind_problems(text) + _guide_problems(text, build) + _sleep_problems(text)
 
 
 # ---------- how the bot died
