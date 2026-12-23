@@ -229,7 +229,7 @@ def read_combat(lines: list[Line], W: int, H: int) -> Combat | None:
         if DIGITS.match(t) or INTENT.match(t):
             digits.append((t, fx, fy))
             continue
-        if 0.76 < fy < 0.93 and 0.18 < fx < 0.84 and re.match(r"^[A-Za-z][A-Za-z' !\-]{2,}\+?$", t):
+        if 0.76 < fy < 0.93 and 0.18 < fx < 0.84 and re.match(r"^[A-Za-z][A-Za-z' !\-]{2,}(?:\+\d{0,2})?$", t):  # Wither+2
             if t.lower() not in NOT_CARD_NAMES and t.split()[0].lower() not in TEXT_WORDS:
                 names.append((t, fx, fy))
     if energy is None or hp is None:

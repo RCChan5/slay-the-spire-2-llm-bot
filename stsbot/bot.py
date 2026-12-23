@@ -68,7 +68,7 @@ from .events import CURSE_GIVEN, best_option, option_hp_cost, read_options
 from .ocr import Line
 from .route import RunInfo, choose_room
 from .run import Run, read_top_bar
-from .screen import (DIGITS, FRAC, Card, Combat, Enemy, assign_intents, join_text, parse_intent_tooltip,
+from .screen import (DIGITS, FRAC, INTENT, Card, Combat, Enemy, assign_intents, join_text, parse_intent_tooltip,
                      last_row, read_card_choice, read_combat, screen_kind, settle_slots)
 from .status import StatusBook, icon_center, name_from_tooltip, red_icon
 from .window import GameWindow, bring_to_front, find_game, find_settled, grab, is_foreground
@@ -127,6 +127,7 @@ def known_ending(words: list[str]) -> str:
             or " ".join(words[-2:]))
 
 
+BOSS_HP = 240  # no elite or normal enemy has as much
 ANY_NUMBER = re.compile(r"choose\s*any\s*number\s*of\s*cards?\s*to", re.I)
 COPY = re.compile(r"(?:choose|select)\s*(?:a|1)\s*cards?\s*to\s*(?:copy|duplicate)", re.I)
 
@@ -190,6 +191,8 @@ def around_intent(nx: float, ny: float) -> tuple[float, float, float, float]:
     return (nx - 0.3, nx + 0.3, ny - 0.15, ny + 0.2) if nx > 0.35 else (nx - 0.3, nx + 0.37, ny - 0.15, ny + 0.26)
 
 
+SHIELD = re.compile(r"fensive|\bto\s*(?:gain\s*)?Block\b", re.I)
+WITH_SHIELD = 4  # smaller numbers beside a shield may count status cards
 BOSS_DX = 0.028  # the boss's picture is this far right of the floor number (measured on the Mac at 1867x1050)
 
 
@@ -735,6 +738,12 @@ class Bot:
                                     else (nx, nx + 0.37, ny - 0.1, ny + 0.26))
                 hovered = True
                 attack, dmg, hits = parse_intent_tooltip(text)
+                if attack is False and not red and e.intent_damage >= WITH_SHIELD and SHIELD.search(text) and self.stays(e):
+                    # A shield has no number: one that stays belongs to the sword beside it. Aeonglass attacked for 29 and
+                    # blocked, the shield's tooltip was read, and the bot took the 29 with hardly any block (run 16).
+                    attack, dmg, hits = True, 0, 1
+                    self.say(f"  intent {e.incoming}: the tooltip is the shield's; the number beside it is an attack")
+                    self.log(kind="intent_shield", number=e.intent_damage, tooltip=text)
                 if attack is None or (red and not attack):  # once more, nearer the number, on both sides of it
                     first = text
                     text = self.tooltip(nx + 0.007, ny - 0.015, around_intent(nx, ny))
@@ -761,6 +770,15 @@ class Bot:
             if e.intent_attack:
                 self.clear_intents[who] = (e.intent_damage, e.intent_hits)
         return hovered
+
+    def stays(self, e) -> bool:
+        """Is the number above an enemy still there a moment later? The damage of the bot's own hits floats away."""
+        self.move(*REST)
+        pause(0.6)
+        nx, ny = e.intent_pos
+        again = self.crop_read(self.frame(), max(0, nx - 0.08), min(1, nx + 0.08), max(0, ny - 0.06), ny + 0.06, 2.0)
+        return any((m := INTENT.match(t.strip())) and int(m[1]) == e.intent_damage and abs(fx - nx) < 0.015 and abs(fy - ny) < 0.015
+                   for t, fx, fy in again)
 
     def look_past_popup(self, c: Combat, e) -> None:
         """A number above an enemy that is no intent (not red, no tooltip): look for the real one once it is gone.
@@ -1101,6 +1119,8 @@ class Bot:
                 return kind
         if types - {None}:
             return "normal"
+        if any(e.max_hp >= BOSS_HP for e in c.enemies):
+            return "boss"  # not in the monster list: Aeonglass (512 HP) passed for a normal fight, both potions unused (run 16)
         return self.last_room if self.last_room in ("boss", "elite") else "normal"
 
     def potion_menu(self) -> dict[str, tuple[float, float]]:
@@ -1533,7 +1553,8 @@ class Bot:
         potions = [p for p in belt if p.usable] if spend else []  # an empty belt, or nothing to spend them on: no question
         if potions:
             incoming = sum(e.incoming for e in c.enemies if e.hp > 0)
-            rule = choose_potion(potions, spend, incoming, plan.block_after, c.hp, c.max_hp, [e.hp for e in c.enemies])
+            rule = choose_potion(potions, spend, incoming, plan.block_after, c.hp, c.max_hp, [e.hp for e in c.enemies],
+                                 sum(h.effects.end_hurt + h.effects.end_loss for h in c.hand if h.effects))
             if not self.use_llm and rule.potion is not None:
                 self.use_potion(c, rule.potion, rule.target, rule.why, "rules")
                 return True
@@ -2914,17 +2935,19 @@ class Bot:
         return True
 
     def any_number_step(self, img, lines, W, H) -> None:
-        """"Choose any number of cards to replace." (Gambler's Brew): curses, statuses and Strikes go, then the check mark."""
+        """"Choose any number of cards to replace." (Gambler's Brew): curses, statuses and Strikes go, then the check mark.
+        To exhaust (Ashwater): only curses and statuses."""
         if self.prompt_tries >= 4:
             self.prompt_tries = 0
             raise Stuck("the choice of any number of cards did not go away")
         if self.prompt_tries == 0:
             self.save_shot(img, "any_number")  # to check the layout
             c = read_combat(lines, W, H)
-            out = [h for h in (c.hand if c else []) if h.name == "Strike"
+            exhaust = any(re.search(r"\bto\s*exhaust\b", l.text, re.I) for l in lines or [])
+            out = [h for h in (c.hand if c else []) if h.name == "Strike" and not exhaust or h.name.startswith("Wither")
                    or str((cx.card(h.name) or {}).get("type", "")).lower() in ("curse", "status")]
-            self.say(f"  hand prompt: replacing {', '.join(h.name for h in out) or 'what is chosen already'}")
-            self.log(kind="hand_prompt", action="replace", picks=[h.name for h in out], play=self.play)
+            self.say(f"  hand prompt: {'exhausting' if exhaust else 'replacing'} {', '.join(h.name for h in out) or 'what is chosen already'}")
+            self.log(kind="hand_prompt", action="exhaust" if exhaust else "replace", picks=[h.name for h in out], play=self.play)
             for h in sorted(out, key=lambda h: -h.x)[:1]:  # one at a time: the hand moves together after each
                 self.guard()
                 inputs.click(self.win, h.x, h.y + 0.06)

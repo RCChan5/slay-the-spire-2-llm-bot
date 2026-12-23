@@ -356,11 +356,12 @@ check("no enemy read: three more looks, then the last one's", [blind(1), blind(4
 real_red = botmod.red_icon
 
 
-def incoming_of(red, *texts):
+def incoming_of(red, *texts, later=()):
     b, answers = Bot.__new__(Bot), list(texts)
     b.play, b.intent_cache, b.say, b.log = True, {}, lambda m: None, lambda **k: None
     b.clear_intents, b.intent_read = {}, None
     b.tooltip = lambda *a: answers.pop(0)
+    b.move, b.frame, b.crop_read = lambda *a: None, lambda: None, lambda *a: list(later)
     botmod.red_icon = lambda *a: red
     for _ in range(2):  # the second time from the cache
         foe = _E(50, 50, 0.48, 0.7, 15, 1, intent_pos=(0.484, 0.528))
@@ -373,6 +374,8 @@ check("unread twice: the number counts", incoming_of(True, "", ""), (15, 0))
 check("unread once, then read", incoming_of(True, "", "intends to Attack for 12 damage 2 times"), (24, 0))
 check("a red icon beats another tooltip", incoming_of(True, "intends to gain Block", "intends to gain Block"), (15, 0))
 check("a block intent is still no attack", incoming_of(False, "intends to gain Block", "never asked"), (0, 1))
+check("a number that stays beside a shield is an attack (Aeonglass, run 16)",
+      incoming_of(False, "Defensive This enemy intends to Block", "never asked", later=[("15", 0.484, 0.528)]), (15, 1))
 
 
 
