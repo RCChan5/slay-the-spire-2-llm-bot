@@ -237,6 +237,7 @@ check("run 13: an event with its boxes at the bottom left", (botmod.low_event(ke
 check("not in a fight, nor without a story", [botmod.low_event(boxes(*t), 1867, 1050) for t in (KEY + [("50/80", 0.25, 0.7)], KEY[2:])], ["", ""])
 check("its way on", [botmod.low_proceed(boxes(("Proceed", x, 0.86)), 1867, 1050) for x in (0.1, 0.89)], [True, False])
 
+import dataclasses
 from stsbot.screen import last_row, read_card_choice
 grid = [("Choose acard to put on top ofyour Draw Pile.", 0.5, 0.96)]
 for y, row in ((0.172, ("Bash", "Anger")), (0.521, ("Defend", "Strike")), (0.87, ("Twin Strike", "Defend"))):
@@ -247,6 +248,8 @@ for y, row in ((0.172, ("Bash", "Anger")), (0.521, ("Defend", "Strike")), (0.87,
 pile = read_card_choice(boxes(*grid), 1867, 1050)
 check("run 13: a prompt without its spaces, and no scraps for names", sorted(o.name for o in pile), ["Anger", "Bash", "Defend", "Strike"])
 check("and the row cut off at the bottom", [o.name for o in last_row(boxes(*grid), pile, 1867, 1050)], ["Twin Strike", "Defend"])
+raised = [o if o.name != "Bash" else dataclasses.replace(o, y=0.14) for o in pile] + [dataclasses.replace(pile[0], x=0.487, y=0.172)]
+check("also with a card raised by the pointer", len(last_row(boxes(*grid), raised, 1867, 1050)), 2)
 check("no such row under a card reward", last_row(boxes(("Bash", 0.3, 0.87)), pile[:1], 1867, 1050), [])
 check("the prompt without its spaces is no card reward", screen_kind(boxes(grid[0]), 1867, 1050), "unknown")
 

@@ -359,10 +359,12 @@ class Offer:
 def last_row(lines: list[Line], offers: list[Offer], W: int, H: int) -> list[Offer]:
     """The names of a grid's row that is cut off at the bottom, where no card shows its kind: one row further down than
     the others, in their columns."""
-    rows = sorted({round(o.y, 2) for o in offers})
-    if not rows or rows[-1] - rows[0] < 0.2:
+    ys = sorted(o.y for o in offers)
+    if not ys or ys[-1] - ys[0] < 0.2:
         return []
-    y = rows[-1] + (rows[-1] - rows[0])  # two rows are whole
+    split = (ys[0] + ys[-1]) / 2  # two rows are whole; the middle one of each, as a card under the pointer stands higher
+    upper, lower = [v for v in ys if v < split], [v for v in ys if v >= split]
+    y = 2 * lower[len(lower) // 2] - upper[len(upper) // 2]
     out = []
     for l, fx, fy in _frac(lines, W, H):
         if (abs(fy - y) < 0.02 and re.search(r"[A-Za-z]{3}", l.text) and any(abs(fx - o.x) < 0.03 for o in offers)
