@@ -191,6 +191,7 @@ class TurnWatch:
             self.sheltered |= e.shelter
             self.reflect += e.reflect
             self.ashes += e.exhaust + (e.clears_hand if "xhaust" in e.text else 0)
+            rage = self.rage  # what it was when this card was played
             self.rage += e.rage
             self.escapes += e.escape
             if e.exhaust or kind == "Power":
@@ -206,7 +207,9 @@ class TurnWatch:
         if e is None or e.damage and any(x.hp > 0 and x.statuses.get("Thorns") for x in c.enemies) or (
                 re.search(r"\b(?:lose|remove)\b[^.]*\bBlock\b", e.text, re.I)):
             self.block = None
-        elif self.block is not None and gives and not c.statuses.get("No Block") and not re.search(r"\b(?:if|next turn)\b", e.text, re.I):
+        elif self.block is not None and kind == "Attack":
+            self.block += rage * e.plays
+        if self.block is not None and gives and not c.statuses.get("No Block") and not re.search(r"\b(?:if|next turn)\b", e.text, re.I):
             times = (c.double_by if c.double_in == 0 else 1) * (2 if c.unmovable and not c.guarded else 1)
             self.block += e.block * times  # the block of the card was put back to what it gives alone (mark)
         self.unmovable |= c.hand[i].name.startswith("Unmovable")

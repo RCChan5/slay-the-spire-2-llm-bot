@@ -71,6 +71,14 @@ check("still 0: counted, and on from there", shield(0, defend(), 0, 0, shrug(), 
 check("lost after an attack", shield(8, strike(), 0, 8), [8, "again", 8])
 check("a number that is no lost digit stands", shield(0, shrug(), 6), [0, 6])
 check("more than counted (a relic, Unmovable)", shield(0, defend(), 10, strike(), 10), [0, 10, 10])
+def rage(): return card("Rage", 0, "Whenever you play an Attack this turn, gain 3 Block.", "Skill")
+
+
+check("Rage: 3 more for each Attack, none for the Rage itself (run 21: 28 on screen, 13 counted)",
+      shield(13, rage(), 13, strike(), strike(), strike(), strike(), strike(), 0, 0), [13, 13, "again", (28, "counted")])
+check("Rage and a card that gives block too",
+      shield(5, rage(), card("Iron Wave", 1, "Gain 5 Block. Deal 5 damage.", "Attack"), 0, 0), [5, "again", (13, "counted")])
+check("no Block from Rage for a Skill", shield(5, rage(), defend(), 0, 0), [5, "again", (10, "counted")])
 falls = 0
 check("the energy did not fall: the card was not played (run 14)", shield(0, defend(), 0, 0, defend(), 0, 0), [0, "again", 0, "again", 0])
 falls = 1
