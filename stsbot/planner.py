@@ -56,6 +56,7 @@ class _Foe:
     spark: int = 0  # Vital Spark: every Skill played makes each enemy hit this turn deal so much more
     hits: int = 1  # of its attack
     asleep: int = 0  # Asleep: turns until it wakes by itself
+    back: int = 0  # Reattach: killed, it comes back with this HP while another part lives
 
     def take(self, hit: int, boot: int = 0) -> None:
         """One hit. boot: attack damage that gets through counts as at least this (The Boot)."""
@@ -93,7 +94,8 @@ def _relic_hits(foes: list[_Foe], gain: Gain) -> None:
 
 def _score(foes: list[_Foe], start: list[_Foe], block: int, strength: int, powers: int, draws: int,
            self_damage: int = 0, hp_loss: int = 0, power_value: float = 7.0,
-           hp_weight: float = HP_LOSS_WEIGHT, half: bool = False, most_loss: int = 0, taint: int = 0) -> tuple[float, str]:
+           hp_weight: float = HP_LOSS_WEIGHT, half: bool = False, most_loss: int = 0, taint: int = 0,
+           revive_cost: float = 0.0) -> tuple[float, str]:
     dealt = sum(max(0, s.hp - f.hp) for s, f in zip(start, foes))
     kills = sum(1 for s, f in zip(start, foes) if s.hp > 0 and f.hp <= 0)
     incoming = sum(int((f.incoming + taint * f.hits) * (0.75 if f.weak else 1.0)) for f in foes if f.hp > 0 and f.incoming)
@@ -109,7 +111,8 @@ def _score(foes: list[_Foe], start: list[_Foe], block: int, strength: int, power
     if not alive:
         loss = 0  # the fight ends before they act
         debuffs = 0
-    s = dealt + kills * KILL_BONUS - loss * hp_weight + debuffs + powers * power_value \
+    again = sum(1 for s, f in zip(start, foes) if f.back and s.hp > 0 >= f.hp) if any(f.back for f in alive) else 0
+    s = dealt + kills * KILL_BONUS - again * revive_cost - loss * hp_weight + debuffs + powers * power_value \
         + strength * STRENGTH_VALUE + draws * DRAW_VALUE \
         - woken * WAKE_COST
     why = f"deal {dealt}, kill {kills}, take {loss} of {incoming}" + (", WAKES a sleeping enemy" if woken else "")
@@ -117,14 +120,15 @@ def _score(foes: list[_Foe], start: list[_Foe], block: int, strength: int, power
 
 
 def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS_WEIGHT,
-              power_weight: float = 1.0) -> Plan:
-    """The best plan. power_weight: how much more than usual a Power is worth. If options is a list, it is filled with the best plan for each different first
+              power_weight: float = 1.0, revive_cost: float = 0.0) -> Plan:
+    """The best plan. power_weight: how much more than usual a Power is worth. revive_cost: what killing a part that comes
+    back (Reattach) counts against it while another one lives. If options is a list, it is filled with the best plan for each different first
     play (for the LLM to choose from), best first."""
     from .giant import ERUPTING
     start = [_Foe(e.hp, e.incoming, e.statuses.get("Vulnerable", 0), 0, e.block, e.statuses.get("Slippery", 0),
                   0 if ERUPTING in e.statuses else e.statuses.get("Hardened Shell"), "Intangible" in e.statuses,
                   e.statuses.get("Hard to Kill", 0), e.statuses.get("Thorns", 0), e.statuses.get("Vital Spark", 0),
-                  e.intent_hits, e.statuses.get("Asleep", 0))
+                  e.intent_hits, e.statuses.get("Asleep", 0), e.statuses.get("Reattach", 0))
              for e in c.enemies]
     from .handpick import BAD_CARDS
     bad = [card.name.rstrip("+") in BAD_CARDS or bool(card.effects and card.effects.unplayable) for card in c.hand]
@@ -162,7 +166,7 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
                 foes = [replace(f) for f in foes]
                 _relic_hits(foes, end)
         s, why = _score(foes, start, block, strength, powers, draws, sd, hl, power_value, hp_weight, half, relics.most_loss,
-                        taint)
+                        taint, revive_cost)
         return s, why, block
 
     score, why, after = rate(start, frozenset(), frozenset(), c.block, 0, 0, 0)
@@ -257,7 +261,7 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
                     continue  # two copies of a card at one target lead to the same states
                 tried.add(sig)
                 nf = [_Foe(f.hp, f.incoming, f.vuln, f.weak, f.block, f.slippery, f.shell, f.ghost,
-                           f.cap, f.thorns, f.spark, f.hits, f.asleep) for f in foes]
+                           f.cap, f.thorns, f.spark, f.hits, f.asleep, f.back) for f in foes]
                 hit_targets = [j for j, f in enumerate(nf) if f.hp > 0] if e.all_enemies else ([t] if t is not None else [])
                 left, sting = block, stung
                 for j in hit_targets * e.plays:

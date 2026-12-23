@@ -292,6 +292,50 @@ c.enemies.append(Enemy(42, 42, 0.85, 0.7, 5, 1))
 parts = ["Decimillipede", "Decimillipede"]
 check("a part that comes back", (brain.fight_prompt(c, [], parts, []).count("REATTACH"), c.enemies.pop() and
       brain.fight_prompt(c, [], parts[:1], []).count("REATTACH")), (2, 0))
+PART = {"id": "decimillipede_segment", "name": "Decimillipede", "starting_powers": [{"power": "Reattach", "amount": 25}],
+        "moves": [move("WRITHE_MOVE", 5, 2), move("CONSTRICT_MOVE", 8), move("BULK_MOVE", 6)]}
+parts_seen = TurnWatch()
+
+
+def left_of(turn, *alive):
+    c = fight7(["Strike"], alive[0], 5)
+    c.enemies = [Enemy(n, 44, 0.5 + i / 10, 0.7, 6, 1) for i, n in enumerate(alive)]
+    c.turn = turn
+    parts_seen.reattach(c, [PART] * len(alive))
+    return c
+
+
+check("killed on turn 1, back on turn 3", [left_of(1, 44, 44, 44).down, left_of(1, 44, 44).down, left_of(2, 44, 44).down,
+                                          left_of(3, 44, 44, 25).down], [[], [2], [1], []])
+check("killed with the last card of turn 3, another on turn 4", [left_of(4, 44, 25).down, left_of(4, 25).down], [[1], [1, 2]])
+check("a part that one look missed", [left_of(6, 44, 25, 25).down, left_of(6, 44, 25).down, left_of(6, 44, 25, 25).down],
+      [[], [2], []])
+c = left_of(6, 20)
+check("Qwen4 is told that the last one wins the fight", "WINS the fight" in brain.fight_prompt(c, [], parts[:1], []), True)
+real_monster, cx.monster = cx.monster, lambda name: PART
+f = la.from_screen(c, [], [{"BULK_MOVE"}], ["Decimillipede"], random.Random(1))
+check("dead parts are played on", [(x.hp, x.gone) for x in f.foes], [(20, 0), (0, 2), (0, 2)])
+f.end_turn()
+check("not back yet", [x.hp for x in f.foes], [20, 0, 0])
+f.end_turn()
+check("back with 25 HP, and they attack", ([x.hp for x in f.foes], all(f.attack(x)[0] for x in f.foes)), ([20, 25, 25], True))
+f.hurt(f.foes[0], 99)
+f.hurt(f.foes[1], 99)
+check("not won while one lives", f.over, False)
+f.hurt(f.foes[2], 99)
+check("won once all are dead", f.over, True)
+cx.monster = real_monster
+fs4 = Foresight({"Decimillipede": PART}.get)
+
+
+def part_look(turn, damage, hits=1):
+    fs4.look(turn, [Seen("Decimillipede", 44, 44, damage, hits)] if damage else [], 70, 0)
+    return fs4.states(0) if damage else None
+
+
+check("its order of moves, new after it was dead", [part_look(1, 5, 2), part_look(2, 8), part_look(3, 0), part_look(4, 0),
+                                                 part_look(5, 5, 2)],
+      [{"WRITHE_MOVE"}, {"CONSTRICT_MOVE"}, None, None, {"WRITHE_MOVE"}])
 c = fight7(["Strike"], 60, 19)
 c.turn = 3
 w.sleepers(c)

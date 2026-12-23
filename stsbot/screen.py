@@ -98,6 +98,7 @@ class Combat:
     played: int = 0
     powers: int = 0
     exhausted: bool = False  # a card was exhausted this turn
+    down: list[int] = field(default_factory=list)  # killed parts that come back (Reattach): in how many turns
     rage: int = 0  # block for each Attack until the end of the turn (Rage was played)
 
     @property

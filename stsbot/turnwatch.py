@@ -13,9 +13,11 @@ from __future__ import annotations
 
 import re
 
+from .foresee import comes_back
 from .screen import SLOTH, Combat
 
 TENDER = "Tender"
+BACK_IN = 2  # Reattach: a part killed on turn 1 stands there again on turn 3 (seen in runs 6, 11 and 13)
 DOUBLERS = {"Pael's Legion": 2, "Vambrace": 0}  # relic -> turns until it doubles again (0: not in this fight)
 
 
@@ -37,6 +39,8 @@ class TurnWatch:
         self.asleep: dict[tuple, tuple] = {}  # (x, max HP) of an enemy -> (turn, Asleep, HP, Plating) as last read
         self.woken: set[tuple] = set()  # those that have slept and woken up
         self.chosen = ""  # the last card picked from a choice during the fight
+        self.parts = (0, 0)  # (how many parts with Reattach there are, the turn of the last look)
+        self.fallen: list[int] = []  # the turns in which those that are dead now were killed
         self.sloth = False
         self.unmovable = False  # the Power Unmovable is in play
         self.guarded = False  # a card has given block this turn
@@ -143,6 +147,26 @@ class TurnWatch:
             else:
                 e.woken = k in self.woken
         return out
+
+    def reattach(self, c: Combat, monsters: list[dict | None]) -> None:
+        """A killed part of a Decimillipede is no longer on the screen, but comes back while another one lives: count
+        them. Fills in Combat.down, and the status, whose icon is seldom read."""
+        alive = 0
+        for e, m in zip(c.enemies, monsters):
+            if e.hp > 0 and (n := comes_back(m)):
+                e.statuses["Reattach"] = n
+                alive += 1
+        if not alive:
+            return
+        most, last = self.parts
+        most = max(most, alive)
+        self.fallen = [t for t in self.fallen if t + BACK_IN > c.turn]
+        missing = most - alive
+        # not seen dead on the turn itself: it was killed with that turn's last card
+        self.fallen += [last if last and last < c.turn else c.turn] * (missing - len(self.fallen))
+        self.fallen = self.fallen[len(self.fallen) - missing:]
+        self.parts = most, c.turn
+        c.down = [max(1, t + BACK_IN - c.turn) for t in self.fallen]
 
     def mark(self, c: Combat, monsters: list[dict | None], bases: list[int]) -> None:
         """Fill in Tender and the doubled block. monsters: the enemies' data; bases: each card's block without statuses

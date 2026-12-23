@@ -21,15 +21,17 @@ from dataclasses import dataclass, replace
 
 from . import context as cx, giant
 from .cards import KNOWN_TEXT, Effects, parse
-from .foresee import _enter, _move, _states, is_attack
-from .planner import Plan, plan_turn
+from .foresee import _enter, _move, _order, _states, comes_back, is_attack
+from .planner import HP_LOSS_WEIGHT, Plan, plan_turn
 from .relicrules import NONE, Gain, after_card, at_end
 from .screen import Card, Combat, Enemy
+from .turnwatch import BACK_IN
 
 SAMPLES = 6  # how often each turn is played out
 TURNS = 3  # how many turns on
 WEIGHTS = (3.0, 1.2)  # what a lost HP weighs in the turns that go for damage (planner.HP_LOSS_WEIGHT is the usual one)
 POWER_WEIGHT = 5.0  # what a Power weighs in the turn that plays one while it can
+REVIVE_WEIGHT = 40.0  # what a kill that comes back costs in the turns that wear all parts down
 BLOCK_TURN = 12  # the block a usual turn gives, against the Waterfall Giant's explosion
 DEATH = 40  # a death counts as this many HP more than were left
 FOE_HP = 0.15  # HP that each HP left on the enemies will still cost
@@ -87,7 +89,8 @@ def card_rule(name: str, saved: tuple[str, str] | None = None) -> CardRule | Non
 
 class Foe:
     __slots__ = ("m", "hp", "max_hp", "block", "strength", "vuln", "weak", "state", "shown", "steam", "fuse", "ghost",
-                 "thorns", "spark", "asleep", "hive", "dazed", "plating")
+                 "thorns", "spark", "asleep", "hive", "dazed", "plating",
+                 "back", "gone")
 
     def __init__(self, m: dict | None, hp: int, max_hp: int, state: str | None = None):
         self.m, self.hp, self.max_hp, self.state = m, hp, max_hp, state
@@ -100,6 +103,8 @@ class Foe:
         self.hive = 0  # Personal Hive (Entomancer): Dazed that each hit of an Attack puts into the draw pile
         self.dazed = False  # woken this turn: it does nothing until the next one
         self.plating = 0  # block at the end of its turn, one less each time
+        self.back = comes_back(m)  # Reattach: the HP it comes back with after it was killed
+        self.gone = 0  # killed: the enemy turns until then
         self.fuse = 0  # fallen: the player's turns until it explodes
         self.shown: tuple[int, int] | None = None  # this turn's attack as read on screen: (damage, hits)
 
@@ -219,6 +224,8 @@ class Fight:
             f.asleep, f.dazed, f.plating = 0, True, 0  # waking takes its Plating away
         if f.hp <= 0 and f.steam and not f.fuse:
             f.fuse = 2  # it does nothing this turn and explodes at the end of the next one
+        if f.hp <= 0 and f.back and not f.gone:
+            f.gone = BACK_IN
 
     def relic_hits(self, g: Gain) -> None:
         for f in self.foes:
@@ -293,7 +300,7 @@ class Fight:
             foes.append(Enemy(max(0, f.hp), f.max_hp, 0.0, 0.0, damage, hits, block=f.block,
                               statuses={k: n for k, n in (("Vulnerable", f.vuln), ("Intangible", f.ghost),
                                                         ("Thorns", f.thorns), ("Vital Spark", f.spark), ("Asleep", f.asleep),
-                                                        ("Personal Hive", f.hive)) if n}))
+                                                        ("Personal Hive", f.hive), ("Reattach", f.back)) if n}))
         return Combat(self.hp, self.max_hp, self.block, self.energy, self.max_energy, self.turn, hand, foes,
                       statuses=dict(self.curses), tender=self.tender, double_in=self.double_in,
                       unmovable=bool(self.powers.get("double")), guarded=self.doubled,
@@ -425,6 +432,11 @@ class Fight:
                 self._effects(f, _move(f.m, f.state).get("effects") or [])
                 after = _enter(f.m, _states(f.m).get(f.state, {}).get("next"), f.state)
                 f.state = self.rng.choice(sorted(after)) if after else None
+        for f in self.foes:
+            f.gone -= f.gone > 0
+            if f.back and f.hp <= 0 and not f.gone and not self.over:
+                f.hp, f.block, f.strength, f.vuln, f.weak = f.back, 0, 0, 0, 0
+                f.state = self.rng.choice(sorted(_enter(f.m, _order(f.m).get("initial"))) or [None])
         if self.hp > 0:
             self.start_turn()
 
@@ -470,6 +482,8 @@ def choices(c: Combat, options: list[Plan]) -> list[Plan]:
         plans.append(plan_turn(c, hp_weight=w))
     if any(h.effects and h.effects.kind == "Power" for h in c.hand):
         plans.append(plan_turn(c, power_weight=POWER_WEIGHT))
+    if any(e.statuses.get("Reattach") for e in c.enemies):
+        plans += [plan_turn(c, hp_weight=w, revive_cost=REVIVE_WEIGHT) for w in (HP_LOSS_WEIGHT, *WEIGHTS)]
     out = {}
     for p in plans:
         out.setdefault(tuple(sorted((c.hand[a.card].name, a.target or 0) for a in p.actions)), p)
@@ -485,7 +499,7 @@ def play_on(start: Fight, first: Plan, rng: random.Random) -> tuple[float, bool]
     while not f.over and f.turn - start.turn < TURNS and steps < 30:
         f.follow(plan_turn(f.view()))
         steps += 1
-    left = sum(max(0, x.hp) for x in f.foes)
+    left = 0 if f.over and f.hp > 0 else sum(max(0, x.hp) or x.back for x in f.foes)
     owed = max((x.steam for x in f.foes), default=0) - BLOCK_TURN
     dead = f.hp <= 0 or (f.turn > start.turn and f.hp <= owed)  # the explosion still to come would kill
     # a death pays for the enemies too, or it would look cheaper than a turn survived against a big boss
@@ -523,6 +537,11 @@ def from_screen(c: Combat, deck, states: list[set], names: list[str], rng: rando
             f.state = None  # what it does once awake: the average of its moves
         f.steam = e.statuses.get(giant.POWER, 0) or (giant.Eruption.expected(c.turn) if name == giant.NAME else 0)
         f.shown = (e.intent_damage if e.incoming else 0, e.intent_hits)
+        foes.append(f)
+    part = next((f for f in foes if f.back), None)
+    for n in c.down if part else ():  # not on the screen, but they come back
+        f = Foe(part.m, 0, part.max_hp)
+        f.gone = n
         foes.append(f)
     s = c.statuses
     f = Fight(rules, foes, rng, c.hp, c.max_hp, rest, c.max_energy)

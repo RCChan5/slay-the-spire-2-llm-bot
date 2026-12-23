@@ -48,10 +48,29 @@ class _Track:
     read: Seen | None = None  # the best look this turn
     odd: bool = False  # a number read this turn fits none of its moves: the reading cannot be trusted
     did: set = field(default_factory=set)  # the moves it may have made last turn
+    at: int = 0  # the turn it was last seen in
+
+
+# Orders of moves that the file leaves out, as seen in real fights (Decimillipede: runs 6, 11 and 13; each part starts
+# somewhere else in the circle, and again when it comes back).
+ORDERS = {"decimillipede_segment": {"initial": "START", "states": {
+    "START": {"type": "random", "branches": [{"to": i} for i in ("WRITHE_MOVE", "CONSTRICT_MOVE", "BULK_MOVE")]},
+    "WRITHE_MOVE": {"type": "move", "next": "CONSTRICT_MOVE"},
+    "CONSTRICT_MOVE": {"type": "move", "next": "BULK_MOVE"},
+    "BULK_MOVE": {"type": "move", "next": "WRITHE_MOVE"}}}}
+
+
+def _order(m: dict) -> dict:
+    return m.get("state_machine") or ORDERS.get(m.get("id"), {})
 
 
 def _states(m: dict) -> dict:
-    return (m.get("state_machine") or {}).get("states") or {}
+    return _order(m).get("states") or {}
+
+
+def comes_back(m: dict | None) -> int:
+    """Reattach: the HP a killed part comes back with while another one lives, else 0."""
+    return next((p.get("amount") or 0 for p in (m or {}).get("starting_powers") or [] if p.get("power") == "Reattach"), 0)
 
 
 def _move(m: dict, i: str) -> dict:
@@ -127,8 +146,8 @@ class Foresight:
 
     def _begin(self, s: Seen, turn: int) -> _Track:
         m = self.monster(s.name) or {}
-        start = (m.get("state_machine") or {}).get("initial")
-        opts = _enter(m, start) if turn == 1 else set()
+        start = _order(m).get("initial")
+        opts = _enter(m, start) if turn == 1 or comes_back(m) else set()  # a part that came back starts anew
         return _Track(opts, s, sure=bool(opts))
 
     def _close(self, t: _Track, lost_more: bool | None) -> None:
@@ -152,8 +171,13 @@ class Foresight:
     def _track(self, s: Seen, turn: int) -> _Track:
         for t in self.tracks:
             if t.first.max_hp == s.max_hp and t.first.name == s.name and abs(t.first.x - s.x) < 0.04:
+                if turn - t.at > 1 and comes_back(self.monster(s.name)):  # it was dead: its order starts anew
+                    self.tracks.remove(t)
+                    break
+                t.at = turn
                 return t
         t = self._begin(s, turn)
+        t.at = turn
         self.tracks.append(t)
         return t
 

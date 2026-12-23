@@ -264,6 +264,11 @@ def _enemy_lines(c: Combat, names: list[str]) -> list[str]:
             out.append("   REATTACH: once killed, it comes back after 2 turns with 25 HP if another part is still alive. Killing "
                        "one part alone gains only its attacks of two turns. Wear all parts down evenly (attacks on ALL enemies "
                        "are best), then kill them all within two turns.")
+        if e.hp > 0 and c.down and "Reattach" in e.statuses:
+            when = " and ".join("after this turn" if n == 1 else f"in {n} turns" for n in sorted(c.down))
+            out.append(f"   {len(c.down)} dead part(s) come back with 25 HP {when}. "
+                       + ("This is the last one alive: killing it first WINS the fight." if parts == 1 else
+                          "The fight is won once no part is alive."))
         cap = e.statuses.get("Hard to Kill", 0)
         if cap:
             out.append(f"   HARD TO KILL {cap}: no single hit takes more than {cap} HP. Big hits (Bash, Ultimate Strike) "
