@@ -16,6 +16,7 @@ from .screen import Card, Combat
 
 UPGRADE_HAND_VALUE = 1.5  # Armaments: a card in hand gets better for the rest of the fight
 CLEAR_BAD_VALUE = 7.0  # discarding or exhausting a curse or status card: no more dead draws this fight
+ENERGY_AHEAD = 8.0  # what an energy counts when the states worth playing on are chosen
 ENERGY_LEFT = 0.02  # tie-breaker only: far below a point of damage or HP
 KILL_BONUS = 3.0  # a tie-breaker: a kill counts mainly through the damage that enemy no longer deals
 HP_LOSS_WEIGHT = 10.0  # user rule: block first at any HP; HP lost outweighs damage dealt
@@ -33,6 +34,9 @@ ENRAGE_COST = 2.0  # what a Strength gained for the rest of the fight counts (En
 CRAB_RAGE = 6, 99  # Strength and block that one of the two crabs gains when the other dies
 # The Insatiable: what it counts (as score) when so many turns are left before the player is eaten, once this turn is over
 PIT_COST = {0: 5000.0, 1: 150.0, 2: 40.0, 3: 10.0}
+# A full hand with much energy against three enemies has millions of orders: planning one took minutes. After each card only
+# so many of the most promising states are played on. A usual turn has fewer, so every order of it is still tried.
+WIDTH = 250
 BOMB_WAIT = 14  # the damage a usual turn does until The Bomb goes off
 BOMB_VALUE = 0.4  # for each point of damage of The Bomb, as far as the enemies have the HP for it in three turns
 HEAL_VALUE = 6.0  # an HP healed: less than one not lost, as it can wait for a quiet turn
@@ -162,6 +166,12 @@ def _face(foes: list[_Foe], target: int | None) -> None:
         f.behind = f is not front
 
 
+def _force(energy: int, foes: list[_Foe], strength: int) -> float:
+    """How far a state is on the way to a kill: the damage done, and what makes the next Attacks bigger."""
+    return ENERGY_AHEAD * (energy + 0.5 * strength + 0.5 * sum(f.vuln > 0 for f in foes if f.hp > 0)) - sum(
+        max(0, f.hp) + min(f.block, 20) for f in foes) - 0.5 * min((f.hp for f in foes if f.hp > 0), default=0)
+
+
 def _is_attack(card: Card) -> bool:
     return bool(card.effects) and card.effects.kind == "Attack"
 
@@ -265,6 +275,15 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
     coming_powers = {i: got for i, h in enumerate(hand) if h.effects and h.effects.kind == "Power"
                      and (got := [(k, n) for k, n in powers_of(h.effects.text) if k in TURN])}
 
+    def waiting(actions: list[Action]) -> tuple[bool, int]:
+        """(the next Attack is free: Unrelenting, how many Attacks will be played twice: One-Two Punch)"""
+        free, extra = False, 0
+        for a in actions:
+            g = hand[a.card].effects
+            free = g.next_free if g.kind == "Attack" else free
+            extra = extra + g.next_twice if g.kind != "Attack" else max(0, extra - 1)
+        return free, extra
+
     def rate(foes: list[_Foe], used, out, block: int, strength: int, powers: int, draws: int,
              taint: int = 0) -> tuple[float, str, int]:
         """_score once the relics have acted at the end of the turn, and the block then."""
@@ -307,16 +326,17 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
     best = Plan(score=score, why=why, block_after=after)
     seen: set = set()
 
-    def go(used: frozenset, out: frozenset, energy: int, foes: list[_Foe], block: int, strength: int, powers: int, draws: int,
-           actions: list[Action], taint: int = 0, stung: int = 0, given: bool = False):
-        """out: cards exhausted by others. taint: what Vital Spark added to each enemy hit. stung: HP lost to Thorns.
-        given: a card of this plan gave block."""
+    def look(used: frozenset, out: frozenset, energy: int, foes: list[_Foe], block: int, strength: int, powers: int, draws: int,
+             actions: list[Action], taint: int = 0, stung: int = 0, given: bool = False) -> float | None:
+        """Rate a state: the cards played so far, then the turn ends. How promising it is to play on from it, None if
+        there is no point. out: cards exhausted by others. taint: what Vital Spark added to each enemy hit. stung: HP
+        lost to Thorns. given: a card of this plan gave block."""
         nonlocal best
         key = (tuple(sorted((hand[i].name, hand[i].bound) for i in used)), tuple(sorted(hand[i].name for i in out)), energy,
                tuple((f.hp, f.vuln, f.weak, f.block, f.slippery, f.skittish, f.incoming, f.artifact, f.flutter, f.burrowed) for f in foes),
-               block, strength, taint, stung, given, tuple(hand[a.card].name for a in actions) if chained else ())
+               block, strength, taint, stung, given, waiting(actions) if chained else ())
         if key in seen:
-            return
+            return None
         seen.add(key)
         s, why, after = rate(foes, used, out, block, strength, powers, draws, taint)
         s += ENERGY_LEFT * energy  # equal outcome for less energy: the most efficient block (user rule)
@@ -335,7 +355,14 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
             if first not in by_first or s > by_first[first].score:
                 by_first[first] = Plan(list(actions), s, why, block_after=after)
         if not _present(foes) and not once_more:
-            return
+            return None
+        # Energy, cards that cost HP and Powers pay off with the cards after them
+        return s + ENERGY_AHEAD * energy + hp_weight * own + STRENGTH_VALUE * strength
+
+    def grow(kids: list[tuple], used: frozenset, out: frozenset, energy: int, foes: list[_Foe], block: int, strength: int,
+             powers: int, draws: int, actions: list[Action], taint: int = 0, stung: int = 0, given: bool = False) -> None:
+        """Add the states that one more card leads to."""
+        played = [hand[i].effects for i in used if hand[i].effects]
         on = ready
         if coming_powers and any(i in used for i in coming_powers):
             on = dict(ready)
@@ -369,14 +396,9 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
             cost = card.cost if card.cost is not None else 99
             if e.cheaper:  # the cost read already counts the Attacks played before this plan
                 cost = max(0, cost - e.cheaper * sum(hand[j].effects.plays for j in used if hand[j].effects and hand[j].effects.kind == "Attack"))
-            last = next((hand[a.card].effects for a in reversed(actions) if hand[a.card].effects.kind == "Attack"), None) if chained else None
-            if e.kind == "Attack" and last and last.next_free and not card.x_cost:
-                cost = 0
             if e.kind == "Attack" and chained:
-                extra = 0  # One-Two Punch: Attacks still to be played twice
-                for a in actions:
-                    g = hand[a.card].effects
-                    extra = extra + g.next_twice if g.kind != "Attack" else max(0, extra - 1)
+                free, extra = waiting(actions)
+                cost = 0 if free and not card.x_cost else cost
                 e = replace(e, replay=e.replay + 1) if extra else e
             if corrupt and e.kind == "Skill" and card.cost is not None:
                 cost = 0
@@ -499,12 +521,23 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
                     _feast(nf, foes)
                 if paired:
                     _face(nf, None)  # one of the two may be dead now
-                go(used | {i}, out | set(gone_now), energy - cost + gives + more.energy, nf, left + gain + more.block,
-                   strength + e.strength + grown + more.strength, powers + (1 if e.kind == "Power" else 0),
-                   draws + (0 if relics.no_draw else e.draw * times + more.draw + on.get("embrace", 0) * burnt + on.get("vicious", 0) * told), actions + [Action(i, t)],
-                   taint + (sum(f.spark for f in foes if f.hp > 0) if e.kind == "Skill" else 0) * e.plays, sting, now_given)
+                kids.append((used | {i}, out | set(gone_now), energy - cost + gives + more.energy, nf, left + gain + more.block,
+                             strength + e.strength + grown + more.strength, powers + (1 if e.kind == "Power" else 0),
+                             draws + (0 if relics.no_draw else e.draw * times + more.draw + on.get("embrace", 0) * burnt + on.get("vicious", 0) * told), actions + [Action(i, t)],
+                             taint + (sum(f.spark for f in foes if f.hp > 0) if e.kind == "Skill" else 0) * e.plays, sting, now_given))
 
-    go(frozenset(), frozenset(), c.energy, start, c.block, 0, 0, 0, [])
+    level = [(frozenset(), frozenset(), c.energy, start, c.block, 0, 0, 0, [])]
+    look(*level[0])
+    while level:
+        kids: list[tuple] = []
+        for state in level:
+            grow(kids, *state)
+        rated = [(r, state) for state in kids if (r := look(*state)) is not None]
+        if len(rated) > WIDTH:  # the best as they stand, and those that lead to a kill: it may stop more than block does
+            rated.sort(key=lambda x: -x[0])
+            rest = sorted(rated[WIDTH // 2:], key=lambda x: -_force(x[1][2], x[1][3], x[1][5]))
+            rated = rated[:WIDTH // 2] + rest[:WIDTH // 2]
+        level = [state for _, state in rated]
     if options is not None:
         options.extend(sorted(by_first.values(), key=lambda p: -p.score))
         now, _, after = rate(start, frozenset(), frozenset(), c.block, 0, 0, 0)

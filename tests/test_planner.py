@@ -419,5 +419,28 @@ check("Dismantle after Bash", played([DIS, ("Bash", 2, "Deal 8 damage. Apply 2 V
 FLAME = parse("Gain 12 Block. Whenever you are attacked this turn, deal 4 damage back.", "Skill")
 check("Flame Barrier needs no target", (FLAME.block, FLAME.damage, FLAME.needs_target), (12, 0, False))
 
+# ---------- a big turn: a full hand, much energy and three enemies took minutes
+import time  # noqa: E402
+
+BIG = [("Dismantle", 1, "Deal 8 damage. If the enemy is Vulnerable, hits twice.", "Attack"), ("Inflame", 1, "Gain 3 Strength.", "Power"),
+       ("Offering", 0, "Lose 6 HP. Gain 2 Energy. Draw 3 cards. Exhaust.", "Skill"), ("Taunt", 1, "Gain 7 Block. Apply 2 Vulnerable.", "Skill"),
+       ("Bash", 2, "Deal 10 damage. Apply 3 Vulnerable.", "Attack"), ("Pommel Strike", 1, "Deal 10 damage. Draw 2 cards.", "Attack"),
+       ("Thunderclap", 1, "Deal 7 damage. Apply 1 Vulnerable to ALL enemies.", "Attack"), ("Strike", 1, "Deal 9 damage.", "Attack"),
+       ("Bully", 0, "Deal 4 damage.", "Attack"), ("Uppercut", 2, "Deal 13 damage. Apply 1 Weak. Apply 1 Vulnerable.", "Attack")]
+t0 = time.time()
+p = plan_turn(Combat(60, 80, 0, 6, 6, 3, hand(*BIG), [Enemy(100, 100, x, 0.7, 12, 1) for x in (0.6, 0.7, 0.8)]))
+check("a full hand against three enemies is planned in seconds", (time.time() - t0 < 15, len(p.actions) >= 5), (True, True))
+KILL = [("Pommel Strike", 1, "Deal 10 damage. Draw 2 cards.", "Attack"), ("Inflame", 1, "Gain 3 Strength.", "Power"),
+        ("Tremble", 1, "Apply 3 Vulnerable. Exhaust.", "Skill"), ("Bully", 0, "Deal 4 damage.", "Attack"),
+        ("Thunderclap", 1, "Deal 7 damage. Apply 1 Vulnerable to ALL enemies.", "Attack"),
+        ("Uppercut", 2, "Deal 13 damage. Apply 1 Weak. Apply 1 Vulnerable.", "Attack"), ("Defend", 1, "Gain 5 Block.", "Skill")]
+import stsbot.planner as planner  # noqa: E402
+
+usual, scores = planner.WIDTH, []
+for planner.WIDTH in (usual, 10 ** 9):
+    scores.append(plan_turn(Combat(60, 80, 0, 4, 4, 3, hand(*KILL), [Enemy(56, 90, 0.6, 0.7, 18, 1), Enemy(34, 90, 0.8, 0.7, 1, 1)])).score)
+planner.WIDTH = usual
+check("a kill that takes several cards is still found", scores[0], scores[1])
+
 print(f"test_planner: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
