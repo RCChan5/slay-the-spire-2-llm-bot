@@ -484,6 +484,7 @@ class Fight:
             self.relic_hits(g)
             self.next_energy = (r.calm_energy if not self.attacks else 0) + (r.spare_energy if self.energy > 0 else 0)
             self.next_draw += r.few_draw if self.played <= 3 else 0
+        held = [self.rules[n].effects for n in self.hand if n in self.rules]
         self.hand = [n for n in self.hand if n != DAZED]  # Ethereal
         if not r.keeps_hand:
             self.discard += self.hand
@@ -499,6 +500,12 @@ class Fight:
             soak = min(self.block, burn)
             self.block -= soak
             self.lost(burn - soak)
+        hurt = sum(e.end_hurt for e in held)  # Burn, Wither: block stops them; Beckon: it does not
+        if hurt or any(e.end_loss or e.loss_per_card for e in held):
+            soak = min(self.block, hurt)
+            self.block -= soak
+            if more := hurt - soak + sum(e.end_loss + e.loss_per_card * len(held) for e in held):
+                self.lost(more)
         for f in self.foes:
             f.fuse -= f.fuse > 0
             if f.steam and f.hp <= 0 and not f.fuse:  # it explodes now

@@ -20,7 +20,7 @@ from .ocr import Line
 HP = re.compile(r"^(\d{1,3})\s*/\s*(\d{1,3})\D?$")
 NUM = re.compile(r"^\d{1,3}$")
 INTENT = re.compile(r"^\d{1,3}(x\d{1,2})?$")
-NAME = re.compile(r"^[A-Za-z][A-Za-z' !\-]{2,}\+?$")
+NAME = re.compile(r"^[A-Za-z][A-Za-z' !\-]{2,}(?:\+\d{0,2})?$")
 ZOOMS = (1.0, 0.9, 0.85)
 SURE = 0.93  # real digits score above this, empty spots below it (status stacks are checked twice)
 LIKELY = 0.85  # enough for a shield's number if a shorter reading is a part of it

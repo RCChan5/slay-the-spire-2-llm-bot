@@ -64,6 +64,9 @@ def proper_name(name: str) -> str:
     l, f or 1), "Forgotten Ritu" -> "Forgotten Ritual". Unknown names come back unchanged."""
     name = name.strip()
     table = _data()[0]
+    if more := re.search(r"\+\d+$", name):  # upgraded more than once (Wither+2): each step is a card of its own
+        c = card(name[:more.start()])
+        return (c["name"] if c else name[:more.start()]) + more[0]
     if _norm(name) in table:
         c = table[_norm(name)]
         return c["name"] + ("+" if name.endswith("+") else "")

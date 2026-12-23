@@ -3,12 +3,15 @@
 import random
 from types import SimpleNamespace as NS
 
+from stsbot.bot import Bot
 from stsbot import brain, context as cx, lookahead as la
 from stsbot.cards import effects_for, fill_from_known, parse
 from stsbot.foresee import Foresight, Seen
 from stsbot.handpick import _is_bad
-from stsbot.planner import plan_turn
-from stsbot.screen import Card, Combat, Enemy
+from stsbot.ocr import Line
+from stsbot.planner import hp_cost, plan_turn
+from stsbot.potions import choose_potion, make_potion
+from stsbot.screen import Card, Combat, Enemy, read_combat
 from stsbot.turnwatch import TurnWatch
 
 passed = failed = 0
@@ -350,6 +353,37 @@ c.turn = 6
 check("not late in a fight", brain._power_left_out(c, [{"card": "Pommel Strike", "target": 1}], top), "")
 f = la.from_screen(nexus(32), [], [set()], [""], random.Random(1))
 check("the number on screen counts, not the card file's", f.rules["Demon Form"].powers, (("strength", 4),))
+
+# ---------- Wither (Aeonglass, run 16): never seen in hand, and the last blow
+WITHER = "Unplayable. At the end of your turn, if this is in your Hand, take 9 damage."
+
+
+def wither(): return card("Wither+2", None, WITHER, "Status")
+
+
+c = fight([wither(), wither(), defend()], foe(43), hp=2, energy=1)
+check("two Wither+2 against one Defend: deadly", hp_cost(plan_turn(c)), 13)
+ash = make_potion(0, "Ashwater", "Exhaust any number of cards in your Hand.")
+got = choose_potion([make_potion(1, "Fire Potion", "Deal 20 damage."), ash], "emergency", 0, 5, 2, 80, [43], 18)
+check("Ashwater takes them out", got.potion.name, "Ashwater")
+check("nothing to take out: not Ashwater", choose_potion([ash], "boss", 20, 5, 40, 80, [43], 0).potion, None)
+f = la.Fight({"Wither+2": la.CardRule(wither().effects, None)}, [la.Foe(None, 60, 60)], random.Random(1), 50, 80, [])
+f.block, f.hand = 5, ["Wither+2", "Wither+2"]
+f.end_turn()
+check("played on: 18 less 5 block", f.hp, 37)
+L = [Line(t, (int(x * 1000), int(y * 1000), 2, 2), 1.0) for t, x, y in (
+    ("50/80", 0.1, 0.03), ("3/3", 0.1, 0.8), ("Turn 9", 0.9, 0.8), ("Wither+2", 0.4, 0.82), ("Defend", 0.5, 0.82))]
+check("its name is read", [h.name for h in read_combat(L, 1000, 1000).hand], ["Wither+2", "Defend"])
+check("each step keeps its own name", cx.proper_name("Wither+2"), "Wither+2")
+
+b = Bot.__new__(Bot)
+b.name_cache, b.last_room = {(0.7, 512): "No Such Monster"}, ""
+kinds = []
+for hp in (512, 90):
+    c = fight([strike()], foe(hp))
+    c.enemies[0].max_hp = hp
+    kinds.append(b.fight_kind(c))
+check("an unknown enemy with a boss's HP is a boss: potions count", kinds, ["boss", "normal"])
 
 # ---------- what Qwen4 reads
 if cx.available():
