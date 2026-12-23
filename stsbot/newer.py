@@ -36,13 +36,13 @@ def _circle(*ids: str) -> dict:
 AEONGLASS = {
     "id": "aeonglass", "name": "Aeonglass", "type": "boss", "acts": ["Act 3 - Glory"],
     "hp": {"min": 512, "max": 512, "asc_min": 535, "asc_max": 535, "asc_level": 8},
-    "starting_powers": [{"power": "Withering Presence", "amount": 1}],  # and Artifact: read on screen, the page has no number
+    "starting_powers": [{"power": "Withering Presence", "amount": 1}],  # its Artifact is read on screen: the page has no number
     "pattern": ["Ebb \u2192 Eye Lasers \u2192 Increasing Intensity \u2192 repeats from Ebb"],
     "moves": [
         _hit("EBB_MOVE", "Ebb", 22, 26, effects=[{"type": "gain_block", "amount": 33, "target": "self"}]),
         _hit("EYE_LASERS_MOVE", "Eye Lasers", 11, 12, 2),
         {"id": "INCREASING_INTENSITY_MOVE", "name": "Increasing Intensity", "intents": ["Buff", "Status"], "damage": None,
-         "hits": None, "effects": [_cards("Wither", 1, 2, "Discard"), _power("Strength", 2, 3, grows=True)],
+         "hits": None, "effects": [_cards("Wither", 1, 2, "Discard"), _power("Strength", 3, 4, grows=True)],
          "text": "Adds Wither to your Discard Pile, makes all Withers hurt more and gains Strength, more each time."}],
     "state_machine": {"initial": "EBB_MOVE", "states": _circle("EBB_MOVE", "EYE_LASERS_MOVE", "INCREASING_INTENSITY_MOVE")},
 }
@@ -96,6 +96,18 @@ def update(monsters: list[dict]) -> list[dict]:
             CHANGED[m["name"]](m)
         out.append(m)
     return out + ([] if any(m["name"] == AEONGLASS["name"] for m in out) else [AEONGLASS])
+
+
+# Without it "Wither" is taken for the curse Writhe
+WITHER = {"id": "wither", "name": "Wither", "character": "status", "type": "status", "rarity": "status", "cost": None,
+          "cost_upgraded": None, "text": "At the end of your turn, if this is in your Hand, take 3 damage.",
+          "text_upgraded": "At the end of your turn, if this is in your Hand, take 6 damage.", "keywords": ["unplayable"],
+          "keywords_upgraded": ["unplayable"], "tags": [], "notes": ""}
+
+
+def add_cards(cards: list[dict]) -> list[dict]:
+    """The card file with the cards it lacks."""
+    return cards + [WITHER] if cards and all(c["name"] != WITHER["name"] for c in cards) else cards
 
 
 def life(m: dict | None, max_hp: int) -> tuple[int, str | None]:

@@ -20,9 +20,10 @@ from .ocr import Line
 HP = re.compile(r"^(\d{1,3})\s*/\s*(\d{1,3})\D?$")
 NUM = re.compile(r"^\d{1,3}$")
 INTENT = re.compile(r"^\d{1,3}(x\d{1,2})?$")
-NAME = re.compile(r"^[A-Za-z][A-Za-z' !\-]{2,}\+?$")
+NAME = re.compile(r"^[A-Za-z][A-Za-z' !\-]{2,}(?:\+\d{0,2})?$")
 ZOOMS = (1.0, 0.9, 0.85)
 SURE = 0.93  # real digits score above this, empty spots below it (status stacks are checked twice)
+LIKELY = 0.85  # enough for a shield's number if a shorter reading is a part of it
 STACK_STEP = 0.0252  # from one status icon to the next
 
 
@@ -154,21 +155,16 @@ def add_numbers(recognize, img: np.ndarray, lines: list[Line]) -> list[Line]:
                 for dy in (0.0145, 0.0185):
                     want("intent", round(cx, 4), ix + dx, iy + dy, w, 0.024)
 
-    hits = {}
+    hits, shields = {}, []
     for (kind, key, x, y, w, h, _), (t, c) in zip(ask, read([a[-1] for a in ask])):
+        if kind == "block" and c >= LIKELY and NUM.match(t) and not t.startswith("0"):
+            shields.append((t, x, y, w, h, c))
         if c < SURE or not (INTENT if kind == "intent" else NUM).match(t):
             continue
         if kind == "block" and t.startswith("0"):
             continue  # no shield is drawn at 0 block
         k = (kind, key) if kind in ("cost", "intent") else (kind, key, round(x, 3), round(y, 3))
         score = c + 0.02 * len(t)
-        if kind == "block" and k in hits:
-            # The narrow crop cuts a two-digit number, and what is left can look surer (32 was read as 2, run 16).
-            was = hits[k][1]
-            if len(t) != len(was) and (t in was or was in t):
-                if len(t) > len(was):
-                    hits[k] = [score, t, x, y, w, h]
-                continue
         if k not in hits or score > hits[k][0]:
             hits[k] = [score, t, x, y, w, h]
 
@@ -194,6 +190,17 @@ def add_numbers(recognize, img: np.ndarray, lines: list[Line]) -> list[Line]:
         return sum(v[0] for k, v in hits.items() if k[0] in ("block", "stack") and k[1] == z) - 2 * abs(z - guess)
 
     zoom = max(ZOOMS, key=votes)
+    # A crop too narrow for the shield's number cuts it, and what is left looks surer than the whole: 32 was a sure 2 and an
+    # unsure 32, at one zoom or another (run 16). So a longer number counts if a shorter reading is a part of it.
+    for t, x, y, w, h, c in sorted(shields, key=lambda s: (len(s[0]), s[5])):
+        if not any(len(o[0]) < len(t) and o[0] in t and abs(o[1] - x) < 0.012 and abs(o[2] - y) < 0.02 for o in shields):
+            continue
+        near = [k for k, v in hits.items() if k[0] == "block" and abs(v[2] - x) < 0.012 and abs(v[3] - y) < 0.02]
+        if any(len(hits[k][1]) >= len(t) and t not in hits[k][1] and hits[k][0] > c + 0.02 * len(t) for k in near):
+            continue  # another number as long is surer
+        for k in near:
+            del hits[k]
+        hits["block", zoom, round(x, 3), round(y, 3)] = [c, t, x, y, w, h]
     # A shield whose crop cut a digit off, first or last: the whole picture's number stays (against Crusher 32 became 3).
     for k in [k for k in hits if k[0] == "block"]:
         _, n, x, y, w, h = hits[k]

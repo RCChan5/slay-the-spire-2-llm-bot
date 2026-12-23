@@ -23,7 +23,7 @@ from . import context as cx, giant
 from .cards import KNOWN_TEXT, Effects, parse
 from .foresee import STUN, WAKES_WITH, _enter, _move, _order, _states, comes_back, is_attack
 from .newer import life
-from .planner import BEHIND, CRAB_RAGE, WITHER_EVERY, HP_LOSS_WEIGHT, Plan, plan_turn
+from .planner import BEHIND, CRAB_RAGE, WITHER_EVERY, WITHER_STEP, HP_LOSS_WEIGHT, Plan, plan_turn
 from .relicrules import NONE, Gain, after_card, at_end
 from .screen import Card, Combat, Enemy
 from .turnwatch import BACK_IN, starts_with
@@ -49,7 +49,6 @@ BOUND = "~"  # ends the name of a Bound card in hand
 BURN_BRIGHT, ENRAGED = "BURN_BRIGHT_FOR_ME_MOVE", "ENRAGE_MOVE"  # the Queen while her Amalgam lives, and once it is dead
 ESCAPE = "Frantic Escape"
 AMALGAM = 1.0  # what an HP of the Queen's Amalgam counts beside one of hers
-PAIN = True
 SLIP_HP = 8  # the HP that one more Slippery is worth to the enemy: about what the hit it swallows would have done
 ESCAPES = 3  # The Insatiable shuffles so many into the draw pile and as many into the discard pile (wiki; the file has 1)
 BROOD = "Wriggler"  # what comes out of an Infested enemy
@@ -553,9 +552,7 @@ class Fight:
             self.relic_hits(g)
             self.next_energy = (r.calm_energy if not self.attacks else 0) + (r.spare_energy if self.energy > 0 else 0)
             self.next_draw += r.few_draw if self.played <= 3 else 0
-        held = [self.rules[n].effects for n in self.hand]
-        pain = PAIN * sum(x.end_hurt for x in held)  # Burn, Infection, Wither
-        self.lost(sum(x.end_loss + x.loss_per_card * len(held) for x in held))
+        held = [self.rules[n].effects for n in self.hand if n in self.rules]
         self.hand = [n.rstrip(BOUND) for n in self.hand if n != DAZED]  # Ethereal
         if self.hex and any(f.hp > 0 and (f.m or {}).get("id") == "spectral_knight" for f in self.foes):
             self.hand = []  # so is every other card now
@@ -569,10 +566,16 @@ class Fight:
             self.gain_block(self.powers["plating"])
             self.powers["plating"] -= 1
         self.taint, self.ringing = 0, False
-        if burn := self.curses.get("Disintegration", 0) + pain:
+        if burn := self.curses.get("Disintegration", 0):
             soak = min(self.block, burn)
             self.block -= soak
             self.lost(burn - soak)
+        hurt = sum(e.end_hurt for e in held)  # Burn, Wither: block stops them; Beckon: it does not
+        if hurt or any(e.end_loss or e.loss_per_card for e in held):
+            soak = min(self.block, hurt)
+            self.block -= soak
+            if more := hurt - soak + sum(e.end_loss + e.loss_per_card * len(held) for e in held):
+                self.lost(more)
         for f in self.foes:
             f.fuse -= f.fuse > 0
             if f.steam and f.hp <= 0 and not f.fuse:  # it explodes now
@@ -673,6 +676,10 @@ class Fight:
                     o.strength += n * (o.minion and o.hp > 0)
             elif on == "self" and power in ("Strength", "Ritual"):
                 f.strength += n + (f.used if q.get("grows") else 0)
+                if q.get("grows") and self.wither:  # Increasing Intensity: every Wither hurts more from now on
+                    self.wither += WITHER_STEP
+                    self.rules = {k: replace(r, effects=replace(r.effects, end_hurt=r.effects.end_hurt + WITHER_STEP))
+                                  if k.startswith("Wither") else r for k, r in self.rules.items()}
             elif on == "player" and power in ("Weak", "Vulnerable", "Frail", "Strength", "Dexterity"):
                 a = {"Vulnerable": "vuln"}.get(power, power.lower())
                 setattr(self, a, getattr(self, a) + n)

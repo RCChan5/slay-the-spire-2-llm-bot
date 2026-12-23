@@ -437,7 +437,7 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
             line += " (X cost: spends ALL energy left; its effect repeats once per energy spent)"
         e = card.effects
         if e is not None and (e.end_loss or e.end_hurt or e.loss_per_card):
-            line += (" (HURTS YOU at the end of the turn while in hand"
+            line += (" (HURTS YOU at the end of the turn while in hand" + (f", {e.end_hurt} damage now" if e.end_hurt else "")
                      + (f"; playing it for {card.cost} energy gets rid of it" if card.cost is not None else "") + ")")
         if e is not None and e.self_loss:
             line += (f" (COSTS {e.self_loss} HP each time: it would KILL you now, never play it)" if e.self_loss >= c.hp else

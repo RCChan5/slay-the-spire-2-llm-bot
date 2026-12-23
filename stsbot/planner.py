@@ -25,6 +25,7 @@ STRENGTH_VALUE = 3.0
 DRAW_VALUE = 1.5
 BEHIND = 1.5  # Back Attack: an enemy behind the player hits this much harder
 WITHER_EVERY = 6  # Withering Presence: so many cards bring a Wither
+WITHER_STEP = 3  # so much more a Wither hurts each time its boss grows stronger (3, 6, 9 in run 16)
 ENRAGE_COST = 2.0  # what a Strength gained for the rest of the fight counts (Enrage)
 CRAB_RAGE = 6, 99  # Strength and block that one of the two crabs gains when the other dies
 # The Insatiable: what it counts (as score) when so many turns are left before the player is eaten, once this turn is over

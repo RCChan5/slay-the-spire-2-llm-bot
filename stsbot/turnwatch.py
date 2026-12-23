@@ -15,7 +15,7 @@ import re
 
 from .foresee import comes_back
 from .newer import life
-from .planner import CRAB_RAGE, WITHER_EVERY
+from .planner import CRAB_RAGE, WITHER_EVERY, WITHER_STEP
 from .screen import SLOTH, Combat
 
 TENDER = "Tender"
@@ -288,7 +288,8 @@ class TurnWatch:
                 if t and c.turn > (2 if p == "Dampen" else 1):
                     c.statuses[p] = 3 if p == "Chains of Binding" else 1
             if starts_with(m, "Withering Presence"):
-                c.wither, c.withered = 6 if ascension >= 9 else 3, self.dealt % WITHER_EVERY
+                c.wither = (6 if ascension >= 9 else 3) + WITHER_STEP * ((c.turn - 1) // 3)  # stronger after turns 3, 6, ...
+                c.withered = self.dealt % WITHER_EVERY
             for p in ("Minion", "Slow", "Crab Rage", "Infested", "Back Attack"):
                 if n := starts_with(m, p):
                     e.statuses[p] = n

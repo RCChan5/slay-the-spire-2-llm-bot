@@ -35,7 +35,7 @@ def _data():
     tiers = _load("sts2_card_tiers.json")
     monsters = newer.update(_load("sts2_monsters.json").get("monsters", []))
     relics = _load("sts2_relics.json").get("relics", [])
-    by_card = {_norm(c["name"]): c for c in cards}
+    by_card = {_norm(c["name"]): c for c in newer.add_cards(cards)}
     tier_by_id = tiers.get("by_id", {})
     by_monster = {_norm(m["name"]): m for m in monsters}
     # Fakes ("Anchor???": 4 Block, the real Anchor: 10) get a key of their own, or they would hide the real ones.
@@ -66,6 +66,9 @@ def proper_name(name: str) -> str:
     l, f or 1), "Forgotten Ritu" -> "Forgotten Ritual". Unknown names come back unchanged."""
     name = name.strip()
     table = _data()[0]
+    if more := re.search(r"\+\d+$", name):  # upgraded more than once (Wither+2): each step is a card of its own
+        c = card(name[:more.start()])
+        return (c["name"] if c else name[:more.start()]) + more[0]
     if _norm(name) in table:
         c = table[_norm(name)]
         return c["name"] + ("+" if name.endswith("+") else "")
