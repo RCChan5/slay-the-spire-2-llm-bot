@@ -83,6 +83,9 @@ The bot writes `what_i_learned.md` and the `learned_rules/` folder there itself 
    turns, six times, with cards drawn at random. The one that loses the least HP in the end goes first to the LLM, so
    it can take a little damage now to end a fight sooner. It plays out the
    Waterfall Giant's explosion and some lasting Powers, but knows no relics.
+   **Powers that change other cards** (`stsbot/lasting.py`): Corruption, Cruelty, Rupture, Inferno and Vicious count in the
+   plan and in the turns ahead, and so do Dominate and Bully, which grow with the enemy's Vulnerable. Block and draws for
+   exhausted cards (Feel No Pain, Dark Embrace) count in the plan only once Corruption is in play.
    **Boss and elite powers** (acts 1 and 2, `turnwatch.traits`): Sandpit and Frantic Escape, Ringing, Plow and Shriek
    (stunned at a number of HP), minions that leave with their leader, Crab Rage and Back Attack, Slow and Infested count in
    the plan and in the turns ahead. Act 3: the Queen's Bound cards and her Amalgam, the Test Subject's three lives, Aeonglass's

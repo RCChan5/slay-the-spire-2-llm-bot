@@ -61,6 +61,8 @@ class Effects:
     escape: int = 0  # turns it adds to the Sandpit (Frantic Escape); each play makes this copy cost 1 more
     slam: bool = False  # deals as much damage as the player has block (Body Slam)
     doubles_block: bool = False  # Entrench
+    vuln_strength: int = 0  # Strength for each Vulnerable on the enemy it is aimed at (Dominate)
+    vuln_damage: int = 0  # more damage for each Vulnerable on the enemy (Bully)
     unplayable: bool = False
     known: bool = False  # text was read and at least one effect understood
     text: str = ""
@@ -72,7 +74,7 @@ class Effects:
 
     @property
     def needs_target(self) -> bool:
-        return (self.damage > 0 or self.slam or self.vulnerable > 0 or self.weak > 0 or self.saps > 0) and not self.all_enemies
+        return (self.damage > 0 or self.slam or self.vulnerable > 0 or self.weak > 0 or self.saps > 0 or self.vuln_strength > 0) and not self.all_enemies
 
 
 def _num(pattern: str, text: str) -> int:
@@ -127,7 +129,9 @@ def parse(text: str, kind: str = "") -> Effects:
     e.doubles_block = bool(re.search(r"\bDouble your (?:current )?Block", t, re.I))
     e.vulnerable = _debuff(_num(r"Apply\s*(\d+)\s*Vulnerable", t))
     e.weak = _debuff(_num(r"Apply\s*(\d+)\s*Weak", t))
-    e.strength = _num(r"Gain\s*(\d+)\s*Strength", t)
+    e.vuln_strength = _num(r"Gain\s*(\d+)\s*Strength for each Vulnerable", t)
+    e.vuln_damage = _num(r"(\d+)\s*additional damage for each Vulnerable", t)
+    e.strength = 0 if e.vuln_strength else _num(r"Gain\s*(\d+)\s*Strength", t)
     e.enemy_strength = _num(r"enem\w* gains?\s*(\d+)\s*Strength", t)
     if m := re.search(r"Apply\s*(\d+)\s*(?:Weak and Vulnerable|Vulnerable and Weak)", t, re.I):  # Shockwave
         e.weak = e.vulnerable = _debuff(int(m.group(1)))
@@ -168,14 +172,14 @@ def parse(text: str, kind: str = "") -> Effects:
     e.escape = _num(r"Increase\s*(?:the\s*)?Sandpit\s*by\s*(\d+)", t)
     if e.escape:  # a Status card that has to be played
         e.unplayable = False
-    e.known = e.unplayable or any((e.slam, e.doubles_block, e.escape, e.saps, e.damage, e.block, e.vulnerable, e.weak, e.strength, e.draw, e.energy,
+    e.known = e.unplayable or any((e.slam, e.vuln_strength, e.doubles_block, e.escape, e.saps, e.damage, e.block, e.vulnerable, e.weak, e.strength, e.draw, e.energy,
                                    e.upgrades_hand, e.clears_hand, e.exhausts_hand, e.spent_block,
                                    e.spent_energy, e.attack_energy, e.rage, e.shelter, e.reflect, e.next_twice,
                                    e.bomb, e.heal))
     m = re.search(r"(?:^|\.\s*)Replay\s*(\d*)\s*(?:\.|$)", t, re.I)  # not "gains Replay 2": that is another card
     if m and not e.per_exhausted:  # (played again, such a card finds nothing left to exhaust)
         e.replay = min(int(m.group(1) or 1), 9)
-        for what in ("self_loss", "energy", "spent_energy", "attack_energy", "draw", "strength", "enemy_strength", "rage"):
+        for what in ("self_loss", "energy", "spent_energy", "attack_energy", "draw", "strength", "vuln_strength", "enemy_strength", "rage"):
             setattr(e, what, getattr(e, what) * e.plays)  # damage, block and debuffs are counted play by play
     if kind == "Power":
         e.known = True  # powers are valued as a whole by the planner

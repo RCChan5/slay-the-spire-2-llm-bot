@@ -23,6 +23,7 @@ from . import context as cx, giant
 from .cards import KNOWN_TEXT, Effects, parse
 from .foresee import STUN, WAKES_WITH, _enter, _move, _order, _states, comes_back, is_attack
 from .newer import life
+from .lasting import BURNING, POWERS, TURN, exhausts_picked, in_play, powers_of
 from .planner import BEHIND, CRAB_RAGE, WITHER_EVERY, WITHER_STEP, HP_LOSS_WEIGHT, Plan, plan_turn
 from .relicrules import NONE, Gain, after_card, at_end
 from .screen import Card, Combat, Enemy
@@ -41,6 +42,11 @@ FOE_HP = 0.45
 PACE = 14  # the damage a usual turn does without Strength; each point of Strength adds HITS to it
 HITS = 2
 KEPT = 0.7  # HP that a point of block kept by Barricade saves later
+PLAYED = 0.7  # the share of the cards in hand that gets played
+FREE_SKILLS = 1.25  # Corruption: the energy that Skills no longer need goes into Attacks
+SHIELD = 0.4  # HP saved by a point of block on a Skill that Corruption makes free (it can be played only once more)
+EXPOSED = 0.4  # how much of the damage falls on Vulnerable enemies, for Cruelty
+DRAWN = 3  # the damage that a card more in hand does
 POWER_LEFT = 0.05  # by how much a Power whose later effect is not known shortens the rest of the fight
 # The user's rule (run 16): early in a long fight a Power comes first once the block is enough. So many HP it may look worse.
 POWER_FIRST = 6
@@ -73,16 +79,6 @@ class CardRule:
     powers: tuple = ()  # what a Power does later in the fight: (name of a POWERS entry, amount)
 
 
-# Powers that act on later turns, by their text (group 1: the amount) and by the status they show as on screen
-POWERS = {"strength": (r"start of your turn, gain (\d+) Strength", "Demon Form"),
-          "energy": (r"Gain (\d+) Energy at the start of each turn", "Pyre"),
-          "mantle": (r"start of your turn, lose 1 HP and gain (\d+) Block", "Crimson Mantle"),
-          "plating": (r"Gain (\d+) Plating", "Plating"),
-          "double": (r"first time you gain Block from a card each turn, (double)", "Unmovable"),
-          "ash": (r"Whenever a card is Exhausted, gain (\d+) Block", "Feel No Pain"),
-          "jugger": (r"Whenever you gain Block, deal (\d+) damage", "Juggernaut")}
-
-
 # Cards that exhaust themselves. The card file leaves the word out; these showed it on screen (runs 1 to 15). For others
 # it is known once the text on screen was read.
 EXHAUSTS = {"Slimed", "Feed", "Tremble", "Panic Button", "Infernal Blade", "Offering", "Molten Fist", "Fiend Fire",
@@ -91,11 +87,6 @@ EXHAUSTS = {"Slimed", "Feed", "Tremble", "Panic Button", "Infernal Blade", "Offe
 
 # What monsters put on the player for the rest of the fight
 CURSES = ("Mind Rot", "Sloth", "Disintegration", "No Block", "Smoggy", "Constrict")
-
-
-def powers_of(text: str) -> tuple:
-    found = ((k, re.search(rx, text, re.I)) for k, (rx, _) in POWERS.items())
-    return tuple((k, int(m.group(1)) if m.group(1).isdigit() else 1) for k, m in found if m)
 
 
 def card_rule(name: str, saved: tuple[str, str] | None = None) -> CardRule | None:
@@ -295,6 +286,10 @@ class Fight:
         if self.powers.get("mantle"):
             self.hp -= 1
             self.gain_block(self.powers["mantle"])
+            self.bled()
+        if self.powers.get("inferno"):
+            self.hp -= 1
+            self.bled()
         cards = 5 + self.next_draw - self.curses.get("Mind Rot", 0)
         self.next_energy = self.next_draw = 0
         if r is not NONE:
@@ -418,6 +413,25 @@ class Fight:
             if alive:
                 self.hurt(self.rng.choice(alive), d)
 
+    def bled(self) -> None:
+        """The player lost HP on their own turn: Rupture and Inferno."""
+        self.hurt_now = True
+        self.strength += self.powers.get("rupture", 0)
+        for f in self.foes if self.powers.get("inferno") else ():
+            if f.hp > 0:
+                self.hurt(f, self.powers["inferno"])
+
+    def picked(self, e: Effects, name: str) -> list[str]:
+        """The cards of the hand that a card exhausts one by one, taken out of it: the least useful ones."""
+        out = []
+        for _ in range(min(exhausts_picked(e), len(self.hand))):
+            def use(n: str) -> int:
+                r = self.rules.get(n)
+                return 0 if r is None or r.effects.unplayable else 1 if n.startswith("Strike") else 2 if n.startswith("Defend") else 3
+            out.append(self.rng.choice(self.hand) if "at random" in e.text else min(self.hand, key=use))
+            self.hand.remove(out[-1])
+        return out
+
     def daze(self, n: int) -> None:
         self.rules = {**self.rules, DAZED: CardRule(Effects(kind="Status", unplayable=True, known=True), None)}
         for _ in range(n):
@@ -468,6 +482,8 @@ class Fight:
         return (max(0, int(((x.get("damage") or 10) + f.used * (x.get("damage_growth") or 0) + f.strength - f.sapped) * more)), (x.get("hits") or 1) + (f.used if x.get("grows") else 0)) if is_attack(x) else (0, 1)
 
     def cost(self, r: CardRule) -> int | None:
+        if self.powers.get("corrupt") and r.effects.kind == "Skill" and not r.x_cost and r.cost is not None:
+            return 0
         return r.cost if r.cost is None else max(0, r.cost - r.effects.cheaper * self.attacks)
 
     def view(self) -> Combat:
@@ -497,7 +513,8 @@ class Fight:
                               | ({"Hardened Shell": f.shell_left} if f.shell else {})))
         return Combat(self.hp, self.max_hp, self.block, self.energy, self.max_energy, self.turn, hand, foes,
                       statuses={**self.curses, **{k: n for k, n in (("Strength", self.strength), ("Weak", self.weak),
-                                                                    ("Barricade", self.keeps_block)) if n}, **({"Ringing": 1} if self.ringing else {}),
+                                                                    ("Barricade", self.keeps_block)) if n},
+                                **{POWERS[k][1]: self.powers[k] for k in TURN if self.powers.get(k)}, **({"Ringing": 1} if self.ringing else {}),
                                 **({"Sandpit": self.sandpit} if self.sandpit else {})}, tender=self.tender, double_in=self.double_in,
                       unmovable=bool(self.powers.get("double")), guarded=self.doubled,
                       double_every=self.double_every, double_by=self.double_by, relics=self.relics, attacks=self.attacks, skills=self.skills,
@@ -538,11 +555,14 @@ class Fight:
         gives = e.energy + (e.spent_energy if self.spent else 0) + e.attack_energy * sum(
             self.rules[n].effects.kind == "Attack" for n in self.hand)
         shield = e.block * times + (e.spent_block if self.spent else 0) + (self.block if e.doubles_block else 0)
-        gives += sum(self.rules[n].effects.left_energy for n in gone)
+        gone += self.picked(e, name)
+        burns = r.exhausts or bool(self.powers.get("corrupt")) and e.kind == "Skill"
+        cruel = self.powers.get("cruel", 0) / 100
+        gives += sum(self.rules[n].effects.left_energy for n in gone if n in self.rules)
         if e.needs_ashes > self.ashes:
             hits = 0
-        self.spent |= bool(gone) or r.exhausts
-        self.ashes += len(gone) + r.exhausts
+        self.spent |= bool(gone) or burns
+        self.ashes += len(gone) + burns
         attacks, skills = self.attacks, self.skills  # before this card
         self.attacks += e.plays * (e.kind == "Attack")
         self.skills += e.plays * (e.kind == "Skill")
@@ -555,11 +575,12 @@ class Fight:
         hit = [f for f in self.foes if f.hp > 0] if e.all_enemies else [self.foes[target]] if target is not None else []
         self.face(self.foes[target] if target is not None else None)
         was = {id(f): f.hp for f in hit}
+        told = 0  # times it applied Vulnerable
         for f in hit * e.plays:
             twice = 2 if e.twice_vulnerable and f.vuln else 1
             for _ in range(hits * twice if e.damage else 0):
                 if f.hp > 0:
-                    d = int(e.damage * (1.5 + self.relics.vulnerable if f.vuln else 1) * (1 + 0.1 * (self.played - 1) * f.slow) + 1e-9)
+                    d = int((e.damage + e.vuln_damage * f.vuln * (0.75 if self.weak else 1)) * (1.5 + self.relics.vulnerable + cruel if f.vuln else 1) * (1 + 0.1 * (self.played - 1) * f.slow) + 1e-9)
                     d = d // 2 if (f.flutter or f.soar) and e.kind != "Potion" else d
                     self.hurt(f, max(d, f.block + self.relics.boot) if d > f.block else d)
                     if f.flutter and e.kind == "Attack":
@@ -575,7 +596,10 @@ class Fight:
             if e.damage:  # Skittish: once the whole card has hit
                 f.block, f.calm, f.curl = f.block + f.calm + (f.curl if f.hp < was.get(id(f), 0) else 0), 0, (
                     0 if f.hp < was.get(id(f), 0) else f.curl)
-            f.vuln += f.debuff(e.vulnerable)
+            self.strength += e.vuln_strength * f.vuln
+            laid = f.debuff(e.vulnerable)
+            f.vuln += laid
+            told += bool(laid)
             f.weak += f.debuff(e.weak)
             f.sapped += f.debuff(e.saps)
         for _ in range(e.plays):
@@ -596,6 +620,8 @@ class Fight:
         self.face(None)  # one of the two may be dead now
         self.rage += e.rage
         self.strength += e.strength
+        if e.self_loss:
+            self.bled()
         for k, n in r.powers:
             self.powers[k] = self.powers.get(k, 0) + n
         self.energy += gives
@@ -607,17 +633,15 @@ class Fight:
             dearer = name + "'"  # this copy costs 1 more from now on
             self.rules = {**self.rules, dearer: replace(r, cost=cost + 1)}
             name = dearer
-        if e.kind != "Power" and not r.exhausts:
+        if e.kind != "Power" and not burns:
             self.discard.append(name)
-        elif r.exhausts and self.powers.get("ash"):
+        for _ in range(len(gone) + burns if self.powers.get("ash") else 0):  # one by one: Juggernaut hits for each
             self.gain_block(self.powers["ash"])
-        if gone and self.powers.get("ash"):
-            self.gain_block(self.powers["ash"] * len(gone))
         if self.tender:
             self.strength, self.dexterity, self.tendered = self.strength - 1, self.dexterity - 1, self.tendered + 1
-        more = 0  # cards drawn by relics
+        more = self.powers.get("embrace", 0) * (len(gone) + burns) + self.powers.get("vicious", 0) * told  # also by relics
         for n in range(1, e.plays + 1):
-            g = after_card(self.relics, e.kind, hits if r.x_cost else cost, len(gone) + r.exhausts if n == 1 else 0,
+            g = after_card(self.relics, e.kind, hits if r.x_cost else cost, len(gone) + burns if n == 1 else 0,
                            attacks + n, skills + n, self.power_cards)
             if g:
                 self.gain_block(g.block)
@@ -827,6 +851,8 @@ class Fight:
         for name, t in plays:
             if t is not None and self.foes[t].hp <= 0 and not self.foes[t].fuse:
                 return
+            if name not in self.hand:  # exhausted by a card before it
+                return
             if self.play(self.hand.index(name), t) or self.over:
                 return
 
@@ -882,7 +908,8 @@ def _to_come(f: Foe) -> int:
 def _owed(foes: list[Foe]) -> int:
     """The HP that must still be taken from the enemies. Minions leave without a fight when the others are dead."""
     lead = any(not x.minion for x in foes)
-    return sum((max(0, x.hp) or x.back) + (x.slippery * SLIP_HP if x.hp > 0 else 0) + _behind(x) + _to_come(x) for x in foes if not (x.minion and lead) and x.state != FLEES) + int(
+    return sum((max(0, x.hp) or x.back) + (x.slippery * SLIP_HP if x.hp > 0 else 0) + _behind(x) + _to_come(x)
+               for x in foes if not (x.minion and lead) and x.state != FLEES) + int(
         AMALGAM * sum(max(0, x.hp) for x in foes if (x.m or {}).get("id") == "torch_head_amalgam") if lead else 0)
 
 
@@ -895,16 +922,33 @@ def still_to_come(f: Fight) -> float:
     p = f.powers
     gain = p.get("strength", 0) + f.relics.each_strength
     each = PACE * (1 + p.get("energy", 0) / f.max_energy) + 2 * p.get("jugger", 0)
+    burnt = 0.0  # cards exhausted in a usual turn
+    shields = 0.0  # HP that the Skills still to be played for nothing under Corruption will save
+    corrupt = bool(p.get("corrupt"))
+    if corrupt or any(p.get(k) for k in TURN if k not in BURNING):
+        cards = [f.rules[n] for n in f.draw + f.discard + f.hand if f.rules.get(n)]
+        hand = 5 / max(5, len(cards))  # the share of the deck seen in a turn
+        burnt = hand * sum(r.exhausts + 2 * bool(r.effects.exhausts_hand) + exhausts_picked(r.effects) for r in cards) * PLAYED
+        losses = bool(p.get("mantle")) + bool(p.get("inferno")) + hand * sum(r.effects.self_loss > 0 for r in cards) * PLAYED
+        if corrupt:
+            skills = [r.effects.block for r in cards if r.effects.kind == "Skill" and not r.exhausts]
+            burnt += hand * len(skills)
+            each *= FREE_SKILLS
+            shields = SHIELD * (sum(skills) + p.get("ash", 0) * len(skills))
+        gain += p.get("rupture", 0) * losses
+        each = each * (1 + p.get("cruel", 0) / 100 * EXPOSED) + p.get("inferno", 0) * losses + DRAWN * (
+            p.get("embrace", 0) * burnt * corrupt + p.get("vicious", 0) / 2)
     pace, turns, hp = max(PACE / 2, each + HITS * (f.strength + f.tendered)), 0.0, float(left)
     while hp > pace and turns < 40:
         hp, turns, pace = hp - pace, turns + 1, pace + HITS * gain
     turns += hp / pace
     usual = FOE_HP * PACE  # HP lost in a usual turn
-    block = 0.5 * p.get("mantle", 0) + 2 * bool(p.get("double")) + p.get("ash", 0) / 2
-    soft = sum(1 for n in f.lasting if not f.rules[n].powers and not f.rules[n].effects.strength) * POWER_LEFT
+    block = 0.5 * p.get("mantle", 0) + 2 * bool(p.get("double")) + p.get("ash", 0) * (burnt if corrupt else 0.5)
+    soft = sum(1 for n in f.lasting if (not f.rules[n].powers or not corrupt and f.rules[n].powers[0][0] == "embrace") and not f.rules[n].effects.strength) * POWER_LEFT
     if f.keeps_block:
         turns -= min(turns / 2, KEPT * f.block / usual)
-    return turns * max(usual / 2, usual - 0.5 * block) * max(0.7, 1 - soft)
+    cost = turns * max(usual / 2, usual - 0.5 * block) * max(0.7, 1 - soft)
+    return cost - min(cost / 2, shields)
 
 
 def play_on(start: Fight, first: Plan, rng: random.Random) -> tuple[float, bool]:
@@ -988,7 +1032,7 @@ def from_screen(c: Combat, deck, states: list[set], names: list[str], rng: rando
     f.tender, f.tendered = c.tender, s.get("Tender", 0)
     f.double_in, f.double_every, f.double_by = c.double_in, c.double_every, c.double_by
     f.vuln, f.weak, f.frail = s.get("Vulnerable", 0), s.get("Weak", 0), s.get("Frail", 0)
-    f.powers = {k: s[shown] or 1 for k, (_, shown) in POWERS.items() if shown in s}
+    f.powers = in_play(s)
     if c.unmovable:
         f.powers["double"] = 1
     f.doubled = c.guarded
