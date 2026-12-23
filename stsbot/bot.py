@@ -26,12 +26,14 @@ import numpy as np
 
 from . import inputs
 from . import now as doing
+from .ahead import Ahead
 from .cards import doubled_digit, effects_for, fill_from_known
 from .cardtext import derive
 from .ocr import Ocr
 from .draft import choose
 from .mapdraw import IMAGES, draw_on_map, pick_picture
 from .mapread import ancient_point, find_rooms, boss_point, read_map
+from . import pause as waits
 from .pause import pause
 from .planner import Action, describe, hp_cost, plan_turn
 from .potions import (belt_slots, belt_visible, choose_potion, filled_slots, from_tooltip, make_potion, slot_x,
@@ -193,6 +195,19 @@ def around_intent(nx: float, ny: float) -> tuple[float, float, float, float]:
     return (nx - 0.3, nx + 0.3, ny - 0.15, ny + 0.2) if nx > 0.35 else (nx - 0.3, nx + 0.37, ny - 0.15, ny + 0.26)
 
 
+def strip_region(x: float) -> tuple[float, float, float, float]:
+    """Where the status icons under the health bar at x are."""
+    return max(0, x - 0.1), min(1, x + 0.1), 0.71 if x > 0.21 else 0.69, 0.77
+
+
+def offered_name(name: str) -> str:
+    """The card's name on a reward as the deck is to keep it: "Pommel Striket" is Pommel Strike+ (run 17)."""
+    clean = clean_name(name)
+    if clean == "Unknown card":
+        return name
+    return cx.proper_name(clean) if cx.available() else clean
+
+
 def intents_region(enemies) -> tuple[float, float, float, float]:
     """The part of the screen where the enemies' intent numbers can be. A tighter one was faster, but the reader then lost
     numbers it had read before (14, 23, 6x3): it scales a small picture differently."""
@@ -312,11 +327,14 @@ class Bot:
         # Speed: reads reused while nothing they depend on changed (see enrich and step).
         self.slot_cache: dict[tuple, list] = {}  # (turn, enemy x, hp, block) -> status stack numbers
         self.clear_intents: dict[tuple, tuple[int, int]] = {}  # (turn, enemy x) -> (damage, hits) last read for sure
+        self.ahead: Ahead | None = None  # reads begun early (off unless the switch "ahead" is on)
         self.intent_seen: dict[tuple, tuple] = {}  # (turn, enemy x) -> (place, attack or not, damage, hits) of its intent
         self.strips: dict[float, tuple] = {}  # x -> (picture of the status icons there, what was read)
         self.intent_read: tuple | None = None  # (key, digits) of the last intents read
         self.intent_retry: int | None = None  # the turn whose missing intents were looked at again
         self.reuse: tuple | None = None  # (time, img, lines, W, H) read right after a card play
+        self.split: dict[str, list] = {}  # and how much of it was reading and waiting (see lap)
+        self.lap_from = 0.0, 0, 0.0
         self.times: dict[str, float] = {}  # seconds spent on this decision, for the log
         self.blocked: set[tuple[int, str]] = set()
         self.belt: dict[int, object] | None = None  # slot -> Potion, read at the start of a fight; None: not read yet
@@ -483,6 +501,14 @@ class Bot:
         set_state("playing")
         self.same_since, self.dinged = time.time(), False
 
+    def lap(self, what: str, seconds: float) -> None:
+        """A part of a decision is done: note its time, and in `split` [seconds of reading, reads, seconds of waiting in
+        pause()] within it. The rest is the LLM, screenshots and the bot's own arithmetic."""
+        self.times[what] = seconds
+        now = self.ocr.spent, self.ocr.reads, waits.waited
+        self.split[what] = [round(b - a, 2) for a, b in zip(self.lap_from, now)]
+        self.lap_from = now
+
     def remember_pointer(self):
         self.last_pointer = self.pointer()
 
@@ -640,7 +666,11 @@ class Bot:
         """OCR a region (fractions) and return (text, fx, fy) in window fractions, health bars left out."""
         H, W = img.shape[:2]
         out = []
-        for l in self.ocr.read(img[int(y0 * H):int(y1 * H), int(x0 * W):int(x1 * W)], scale=scale):
+        place = int(x0 * W), int(x1 * W), int(y0 * H), int(y1 * H)
+        lines = self.ahead.take(img, place, scale) if self.ahead else None
+        if lines is None:
+            lines = self.ocr.read(img[place[2]:place[3], place[0]:place[1]], scale=scale)
+        for l in lines:
             if FRAC.match(l.text.strip()):
                 continue
             out.append((l.text.strip(), x0 + l.center[0] / W, y0 + l.center[1] / H))
@@ -649,7 +679,7 @@ class Bot:
     def read_strip(self, img, x: float) -> list:
         """The numbers under the health bar at x. A strip that looks the same as at the last look is not read again: a
         number that changed differs strongly in some pixels, a glow or a moving background only a little."""
-        x0, x1, y0, y1 = max(0, x - 0.1), min(1, x + 0.1), 0.71 if x > 0.21 else 0.69, 0.77
+        x0, x1, y0, y1 = strip_region(x)
         H, W = img.shape[:2]
         now = img[int(y0 * H):int(y1 * H), int(x0 * W):int(x1 * W)]
         before = self.strips.get(round(x, 2))
@@ -1115,9 +1145,22 @@ class Bot:
         return [(p["power"], p.get("amount")) for p in (m or {}).get("starting_powers") or []
                 if isinstance(p, dict) and p.get("power")]
 
-    def card_was_played(self, before: Combat) -> bool:
+    def read_ahead(self, img, before: Combat, hits: bool) -> None:
+        """While the screen is read after a card: begin the reads that the next look needs from the same picture."""
+        if not ideas.on("ahead"):
+            return
+        self.ahead = self.ahead or Ahead(self.ocr)
+        H, W = img.shape[:2]
+        regions = [(strip_region(before.player_x), 3.0)]
+        if hits and before.enemies:  # their numbers are read again only if something can have changed
+            regions.insert(0, (intents_region(before.enemies), 2.0))
+        self.ahead.start(img, [((int(x0 * W), int(x1 * W), int(y0 * H), int(y1 * H)), scale)
+                               for (x0, x1, y0, y1), scale in regions])
+
+    def card_was_played(self, before: Combat, hits: bool = True) -> bool:
         """After a drag: did energy drop or the hand shrink? (A missed drop sends the card back.)"""
         img = self.settled_frame(timeout=2.5)
+        self.read_ahead(img, before, hits)
         lines, W, H = self.read(img)
         self.reuse = (time.time(), img, lines, W, H)  # the next step starts from this read
         if screen_kind(lines, W, H) != "combat":
@@ -1232,7 +1275,7 @@ class Bot:
             used = True  # its cards are up and cover the belt
         self.intent_read = None  # Weak, Strength or damage: read the numbers again
         if used:
-            self.watch.aimed(c, target)
+            self.watch.aimed(c, target, p.effects)
         self.slot_cache.clear()
         if not used:
             if self.potion_menu():  # only then: with no menu open, Esc would pause the game
@@ -1496,6 +1539,11 @@ class Bot:
             pause(0.6)
             return True
         before = self.last_fight
+        up = [e for e in before.enemies if e.statuses.get("Adaptable")] if before is not None and self.fighting else []
+        if up and before.turn == c.turn:  # the Test Subject between two lives: it stands up after this turn
+            c.enemies = c.enemies or [Enemy(0, e.max_hp, e.x, e.y) for e in up]
+            self.say("  it is down and will come back stronger: the rest of the turn is free for Powers")
+            return False
         if not c.enemies and before is not None and self.fighting and before.turn in (c.turn, c.turn - 1):
             c.enemies = [Enemy(e.hp, e.max_hp, e.x, e.y) for e in before.enemies if e.hp > 0]
             self.say(f"  no enemy was read; counting on {len(c.enemies)} from the last look")
@@ -1594,6 +1642,7 @@ class Bot:
                                str(d.get("type", "")).title()).block
                          if cx.available() and (d := cx.card(x.name)) else 0 for x in c.hand])
         self.watch.remember_sloth(c)
+        self.watch.chains(c)
         self.fix_signs(c)
         if ideas.on("relics"):
             c.relics = relic_rules(self.relics)
@@ -1603,7 +1652,7 @@ class Bot:
         if self.play and c.hand:
             self.move(*REST)
             pause(0.1)
-        self.times["details"] = time.time() - t0
+        self.lap("details", time.time() - t0)
         options: list = []
         plan = plan_turn(c, options)
         self.say(c.summary())
@@ -1714,7 +1763,7 @@ class Bot:
             self.log(kind="llm_fight", choice=what, reason=ch.reason, source=ch.source, enemies=list(self.name_cache.values()),
                      seconds=round(llm.last["seconds"], 2), error=llm.last["error"],
                      thinking=llm.last["think"], gave_up=llm.last["gave_up"], prompt_tokens=llm.last["tokens"])
-        self.times["think"] = time.time() - t0
+        self.lap("think", time.time() - t0)
         t0 = time.time()
         if first is not None:
             a = first
@@ -1732,13 +1781,13 @@ class Bot:
                 inputs.drag(self.win, card.grab_point, target)
                 self.remember_pointer()
                 self.move(*REST)
-                if self.card_was_played(c):
+                if self.card_was_played(c, self.intent_read is None or bool(e.damage)):
                     aim = "" if a.target is None else f" -> enemy {a.target + 1}"
                     self.state.notes.played(c.turn, card.name + aim)
                     self.watch.played(c, a.card)
                     cost = c.energy if card.x_cost else card.cost
                     self.left = c.turn, None if cost is None else max(0, c.energy - cost) + (e.energy if e else 0), len(c.hand) - 1
-                    self.watch.aimed(c, a.target)
+                    self.watch.aimed(c, a.target, card.effects)
                     self.state.save()
                     break
                 self.say(f"  {card.name} did not play (drop {i + 1} of {len(drops)} missed)")
@@ -1746,9 +1795,9 @@ class Bot:
                 self.blocked.add((c.turn, card.name))
                 self.say(f"  {card.name} would not play; leaving it out this turn")
                 self.log(kind="play_failed", card=card.name, turn=c.turn)
-            self.times["play"] = time.time() - t0
+            self.lap("play", time.time() - t0)
             self.say("  time: " + ", ".join(f"{k} {v:.1f}s" for k, v in self.times.items()))
-            self.log(kind="timing", **{k: round(v, 2) for k, v in self.times.items()})
+            self.log(kind="timing", **{k: round(v, 2) for k, v in self.times.items()}, split=self.split)
         else:
             self.end_turn(c)
         return True
@@ -1846,6 +1895,7 @@ class Bot:
             return False
         # Card text is small: read each card's text again at 2x so small numbers are not lost.
         for o in offers:
+            o.name = offered_name(o.name)
             x0, x1 = int((o.x - 0.075) * W), int((o.x + 0.075) * W)
             y0, y1 = int((o.y + 0.15) * H), int((o.y + 0.3) * H)
             y0, y1 = int((o.y + 0.14) * H), int((o.y + 0.27) * H)
@@ -3201,13 +3251,15 @@ class Bot:
         if self.play:
             self.guard()
         t0 = time.time()
+        self.split, self.lap_from = {}, (self.ocr.spent, self.ocr.reads, waits.waited)
         if self.reuse is not None and time.time() - self.reuse[0] < 1.0:
             _, img, lines, W, H = self.reuse  # read just now, right after the card play
         else:
             img = self.settled_frame()
             lines, W, H = self.read(img)
         self.reuse = None
-        self.times = {"read": time.time() - t0}
+        self.times = {}
+        self.lap("read", time.time() - t0)
         # The wares first: the cards for sale carry words that mean other screens.
         kind = "shop" if shopread.wares_open(lines, W, H) else screen_kind(lines, W, H)
         self.watch_progress(lines, H, kind)

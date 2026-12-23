@@ -30,6 +30,14 @@ CARDS = [entry("Body Slam", 1, "attack", "Deal damage equal to your Block."), en
          entry("Barricade", 3, "power", "Block is not removed at the start of your turn."),
          entry("Glaze", 1, "skill", "Draw 1 card.")]
 real = cx._data, cx._build_tiers, cx._pick_rates, cx.find_build, cx.build_cards, cx.build_guide, brain.rules_for, set(ideas.off)
+load, cx._load = cx._load, lambda name: {"tiers": {"S": 7.8, "A": 6.3}, "builds": ["Strike", "Exhaust"], "cards": {"Anger": [8.1, 3.0]}}
+real[1].cache_clear()
+check("the file: one value per build", real[1](), {"Strike": {"Anger": ("S", 8.1)}, "Exhaust": {"Anger": ("D", 3.0)}})
+cx._load = lambda name: {}
+real[1].cache_clear()
+check("no file: no lists", real[1](), {})
+cx._load = load
+real[1].cache_clear()
 cx._data = lambda: ({cx._norm(c["name"]): c for c in CARDS}, {"body_slam": "D", "inflame": "S"}, {}, {}, "")
 cx._pick_rates = dict
 cx.find_build = lambda b: b if b in ("Barricade", "Strength", "Whirlwind") else None

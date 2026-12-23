@@ -85,7 +85,8 @@ The bot writes `what_i_learned.md` and the `learned_rules/` folder there itself 
    Waterfall Giant's explosion and some lasting Powers, but knows no relics.
    **Boss and elite powers** (acts 1 and 2, `turnwatch.traits`): Sandpit and Frantic Escape, Ringing, Plow and Shriek
    (stunned at a number of HP), minions that leave with their leader, Crab Rage and Back Attack, Slow and Infested count in
-   the plan and in the turns ahead. The LLM reads advice for these, and the game's own text for every other power
+   the plan and in the turns ahead. Act 3: the Queen's Bound cards and her Amalgam, the Test Subject's three lives, Aeonglass's
+   Withers, Hex, and Artifact on any enemy. What the monster file lacks is in `stsbot/newer.py`. The LLM reads advice for these, and the game's own text for every other power
    (`context/sts2_monsters.json`).
 6. **Bot** (`stsbot/bot.py`): plays the first card of the best plan by dragging it onto its target,
    reads the screen again, re-plans, and clicks End Turn when nothing is worth playing.
@@ -394,6 +395,7 @@ Every decision is logged to `logs/YYYYMMDD.jsonl` (state, plan, score, card text
 .venv\Scripts\python -m tests.test_potions   # potion rules
 .venv\Scripts\python -m tests.test_ideas     # patterns, looking ahead, boss, upgrades, run record
 .venv\Scripts\python -m tests.test_mechanics # powers of bosses and elites, events and potions
+.venv\Scripts\python -m tests.test_act3     # act 3's bosses and elites
 .venv\Scripts\python -m tests.test_rulecheck # learned rules against the facts
 .venv\Scripts\python -m tests.test_potionplay   # potions in play: a stand-in model and game
 .venv\Scripts\python -m tests.test_shop      # what to buy, on made-up shops

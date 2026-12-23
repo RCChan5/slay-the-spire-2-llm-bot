@@ -24,7 +24,7 @@ from . import giant, ideas, llm
 from .cards import parse
 from .events import curses_in, hidden
 from .lookahead import power_first
-from .planner import BEHIND, Action, Plan, describe, plan_with
+from .planner import BEHIND, WITHER_EVERY, Action, Plan, describe, plan_with
 from .screen import Combat
 from . import shop as sh
 
@@ -229,7 +229,8 @@ def _potion_step(step, potions, c: Combat) -> PotionStep | None:
 # Powers with their own line in _enemy_lines (or its caller), and those that need no explaining
 EXPLAINED = {"Slippery", "Intangible", "Asleep", "Thorns", "Vital Spark", "Skittish", "Reattach", "Hard to Kill", "Hardened Shell",
              "Steam Eruption", "Tender", "Smoggy", "Sloth", "Strength", "Dexterity", "Vulnerable", "Weak", "Frail",
-             "Minion", "Slow", "Crab Rage", "Infested", "Back Attack", "Plow", "Shriek", "Ringing", "Sandpit"}
+             "Minion", "Slow", "Crab Rage", "Infested", "Back Attack", "Plow", "Shriek", "Ringing", "Sandpit",
+             "Artifact", "Enrage", "Adaptable", "Painful Stabs", "Nemesis", "Hex", "Dampen", "Chains of Binding", "Withering Presence"}
 
 
 def _example(text: str) -> str:
@@ -259,6 +260,26 @@ def _power_lines(e, name: str, c: Combat) -> list[str]:
     if s.get("Crab Rage") and sum(o.hp > 0 for o in c.enemies) > 1:
         out.append("   CRAB RAGE: when one of the two dies, the other gains 6 Strength for good and 99 block for this turn. Wear both "
                    "down, and make the killing hit the last attack of a turn.")
+    if s.get("Artifact"):
+        out.append(f"   ARTIFACT {s['Artifact']}: the next {s['Artifact']} debuffs (Vulnerable, Weak, less Strength) do NOTHING to it. Do not "
+                   "count on them; strip it with cheap ones if you hold several.")
+    if s.get("Enrage"):
+        out.append(f"   ENRAGE {s['Enrage']}: every SKILL you play gives it {s['Enrage']} Strength, for this attack and all later ones of this life. "
+                   "Prefer Attacks and Powers; a Skill only if it saves clearly more HP.")
+    if s.get("Adaptable"):
+        out.append(f"   ADAPTABLE: killing it does not end the fight. It comes back {s['Adaptable']} more time(s) with more HP and without its "
+                   "Strength or your debuffs. The kill cancels its attack: afterwards use the energy left for Powers, not for block.")
+    if s.get("Painful Stabs"):
+        out.append("   PAINFUL STABS: each hit that costs you HP shuffles a Wound into your discard pile, and it hits once more every "
+                   "turn. Block fully where you can and end this life fast.")
+    if s.get("Nemesis"):
+        out.append("   NEMESIS: it is Intangible every other turn (all damage is 1 then). Keep big attacks for the turns when it is not, "
+                   "and block or play Powers on the others.")
+    if name == "Magi Knight":
+        out.append("   MAGI KNIGHT: every third turn it throws a Magic Bomb for 35 or more; the turn before it only blocks. Kill it before "
+                   "that or keep block for it. While it lives your cards are downgraded.")
+    if name == "Spectral Knight":
+        out.append("   SPECTRAL KNIGHT: its Hex ends when it dies.")
     if s.get("Back Attack") and sum(o.hp > 0 for o in c.enemies) > 1:
         at = None if c.facing is None else "in FRONT of you" if c.enemies[c.facing] is e else "BEHIND you"
         out.append("   BACK ATTACK: it hits 50% harder from behind. You turn to the enemy your last single-target card was aimed at "
@@ -391,6 +412,16 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
             + ", whatever your HP, and nothing that revives you helps. Each Frantic Escape you play adds 1 turn and then costs 1 more. "
             + ("Play Frantic Escape NOW, before anything else, unless you can kill the boss this turn." if pit == 1 else
                "Play one while it is cheap, and never let this get down to 1 without one in hand."))
+    if c.statuses.get("Chains of Binding"):
+        lines.insert(2, "CHAINS OF BINDING: only ONE of the cards marked BOUND can be played each turn"
+                     + (", and it was played: only the others now." if c.bound_used else ". Choose the best of them; cards drawn later are free."))
+    if c.statuses.get("Hex"):
+        lines.insert(2, "HEX: every card left in your hand at the end of the turn is EXHAUSTED, gone for this fight. Spend all energy, and "
+                        "leave the weakest cards for last. It ends when the Spectral Knight dies.")
+    if c.wither:
+        left = WITHER_EVERY - c.withered
+        lines.insert(2, f"WITHERING PRESENCE: every 6 cards played, over turns too, put a Wither in your hand ({c.wither} damage at the end of "
+                        f"the turn). {left} more card(s) bring the next one: stop before that unless the card is worth it.")
     if c.statuses.get("Ringing"):
         lines.insert(2, "RINGING: you can play only ONE card this turn. Choose the single best one, whatever it costs.")
     if c.tender:
@@ -401,12 +432,12 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
         line = cx.card_line(card.name)
         if cx.card(card.name) is None and card.effects is not None and card.effects.text:
             line = f"{card.name}: (not in the card list; its text read on screen) {card.effects.text}"
-        line += shown_now(card)
+        line += shown_now(card) + (" (BOUND)" if card.bound else "")
         if card.x_cost:
             line += " (X cost: spends ALL energy left; its effect repeats once per energy spent)"
         e = card.effects
         if e is not None and (e.end_loss or e.end_hurt or e.loss_per_card):
-            line += (" (HURTS YOU at the end of the turn while in hand"
+            line += (" (HURTS YOU at the end of the turn while in hand" + (f", {e.end_hurt} damage now" if e.end_hurt else "")
                      + (f"; playing it for {card.cost} energy gets rid of it" if card.cost is not None else "") + ")")
         if e is not None and e.self_loss:
             line += (f" (COSTS {e.self_loss} HP each time: it would KILL you now, never play it)" if e.self_loss >= c.hp else
@@ -465,6 +496,10 @@ def _match_card(name: str, c: Combat, energy: int) -> int | None:
         if not m:
             return None
         i = names.index(m[0])
+    if c.hand[i].bound and c.bound_used:  # another copy may be free
+        i = next((j for j, h in enumerate(c.hand) if h.name == c.hand[i].name and not h.bound), None)
+        if i is None:
+            return None
     card = c.hand[i]
     e = card.effects or parse("", "")
     if e.kind == "Skill" and not c.skills_left:

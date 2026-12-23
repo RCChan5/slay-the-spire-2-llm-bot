@@ -11,7 +11,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
-from . import ideas
+from . import ideas, newer
 
 ROOT = Path(__file__).resolve().parent.parent
 CONTEXT = ROOT / "context"
@@ -33,9 +33,9 @@ def _norm(name: str) -> str:
 def _data():
     cards = _load("sts2_cards.json").get("cards", [])
     tiers = _load("sts2_card_tiers.json")
-    monsters = _load("sts2_monsters.json").get("monsters", [])
+    monsters = newer.update(_load("sts2_monsters.json").get("monsters", []))
     relics = _load("sts2_relics.json").get("relics", [])
-    by_card = {_norm(c["name"]): c for c in cards}
+    by_card = {_norm(c["name"]): c for c in newer.add_cards(cards)}
     tier_by_id = tiers.get("by_id", {})
     by_monster = {_norm(m["name"]): m for m in monsters}
     # Fakes ("Anchor???": 4 Block, the real Anchor: 10) get a key of their own, or they would hide the real ones.
@@ -114,7 +114,10 @@ def pick_rate(name: str) -> tuple[float, float] | None:
 
 @lru_cache(maxsize=1)
 def _build_tiers() -> dict:
-    return _load("ironclad_build_tiers.json").get("builds", {})  # build: {card: [tier, value, ...]}
+    """build: {card: (tier, value)}. The file has one line per card, with its value in each of "builds"."""
+    d = _load("ironclad_build_tiers.json")
+    tier_of = lambda v: next((t for t, low in d["tiers"].items() if v >= low), "D")
+    return {b: {n: (tier_of(v[i]), v[i]) for n, v in d["cards"].items()} for i, b in enumerate(d.get("builds", []))}
 
 
 def tier_list(build: str, committed_at) -> str | None:
@@ -189,7 +192,8 @@ def card_line(name: str, rate: bool = False, build: str | None = None) -> str:
 
 @lru_cache(maxsize=1)
 def _glossary() -> dict:
-    return (_load("sts2_monsters.json").get("meta") or {}).get("power_glossary") or {}
+    known = (_load("sts2_monsters.json").get("meta") or {}).get("power_glossary") or {}
+    return {**newer.POWERS, **known} if known else {}
 
 
 def power_text(name: str) -> str:

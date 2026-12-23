@@ -685,6 +685,42 @@ for p in (pic, pic + 20, pic, changed, changed):
     b7.read_strip(p, 0.2)
 check("status icons are read again only when a number changed", len(reads), 2)
 
+# ---------- reads begun while the screen is read
+import threading
+from stsbot.ahead import Ahead
+
+
+def ahead(on, same=True, fails=False):
+    """The regions read, in which thread, and what a look at the enemies gets."""
+    b, seen, busy = Bot.__new__(Bot), [], threading.Event()
+
+    def read(crop, scale=1.0):
+        seen.append((crop.shape[1], scale, threading.current_thread() is threading.main_thread()))
+        busy.set()
+        if fails and threading.current_thread() is not threading.main_thread():
+            raise RuntimeError("no")
+        return [Line("12", (0, 0, 10, 10), 1.0)]
+    b.ocr, b.ahead = NS(read=read), None
+    (botmod.ideas.off.discard if on else botmod.ideas.off.add)("ahead")
+    first = np.zeros((1080, 1920, 3), np.uint8)
+    c = _C(60, 80, 0, 3, 3, 2, [], [_E(50, 50, 0.7, 0.7)])
+    c.player_x = 0.26
+    b.read_ahead(first, c, True)
+    if on:
+        busy.wait(5)
+    got = b.crop_read(first if same else first.copy(), *botmod.intents_region(c.enemies), 2.0)
+    botmod.ideas.off.add("ahead")
+    if b.ahead:
+        b.ahead.worker.shutdown()
+    return [t for t, _, _ in got], [m for w, s, m in seen if s == 2.0]
+
+
+check("off: read when needed", ahead(False), (["12"], [True]))
+check("on: read once, in the second thread", ahead(True), (["12"], [False]))
+check("another picture is read itself", ahead(True, same=False), (["12"], [False, True]))
+check("a read that failed is done again", ahead(True, fails=True), (["12"], [False, True]))
+check("it is off until it was measured", botmod.ideas.on("ahead"), False)
+
 # ---------- the pointer is not moved to where it is
 b8, moves = Bot.__new__(Bot), []
 b8.win, b8.guard, b8.pointer, b8.remember_pointer = botmod.GameWindow(1, "g", 0, 0, 1920, 1080), lambda: None, lambda: (960, 324), lambda: None
@@ -694,10 +730,9 @@ b8.move(0.5, 0.9)
 botmod.inputs = real_inputs
 check("the pointer moves only when it has to", moves, [(0.5, 0.9)])
 
-# ---------- numbers: narrow crops, and none read twice
+# ---------- numbers: none read twice
 from stsbot import ocr as ocrmod
 from stsbot.ocr import Ocr
-real_width, ocrmod.NUMBER_WIDTH = ocrmod.NUMBER_WIDTH, 96
 o, asked = Ocr("onnx"), []
 
 
@@ -715,15 +750,54 @@ real_mod = sys.modules.get("rapidocr.ch_ppocr_rec.typings")
 sys.modules["rapidocr.ch_ppocr_rec.typings"] = NS(TextRecInput=lambda img, return_word_box: NS(img=img))
 crops = [np.full((28, 22, 3), n, np.uint8) for n in (1, 2, 1)]
 first, second = o._recognize(crops), o._recognize(crops + [np.full((28, 22, 3), 7, np.uint8)])
+check("each crop's own answer", ([t for t, _ in first], [t for t, _ in second]), (["1", "2", "1"], ["1", "2", "1", "7"]))
+check("the same pixels are not read twice, and the model's width stays", asked, [(2, 320), (1, 320)])
+
+many, wrong, real_known = [np.full((8, 8, 3), n, np.uint8) for n in range(60)], [], ocrmod.KNOWN_CROPS
+ocrmod.KNOWN_CROPS = 20  # so that each call also throws old ones away
+
+
+def hammer(first):
+    try:
+        for i in range(300):
+            part = [many[(first + i + k) % 60] for k in range(15)]
+            if [t for t, _ in o._recognize(part)] != [str(int(c[0, 0, 0])) for c in part]:
+                wrong.append("mixed up")
+    except Exception as e:  # noqa: BLE001
+        wrong.append(repr(e))
+
+
+every, _ = sys.getswitchinterval(), sys.setswitchinterval(1e-6)
+crowd = [threading.Thread(target=hammer, args=(n,)) for n in (0, 20, 40)]
+for t in crowd:
+    t.start()
+for t in crowd:
+    t.join()
+sys.setswitchinterval(every)
+check("several threads at once: every crop gets its own answer", (wrong, len(o._known)), ([], 20))
+ocrmod.KNOWN_CROPS = real_known
 if real_mod is None:
     del sys.modules["rapidocr.ch_ppocr_rec.typings"]
 else:
     sys.modules["rapidocr.ch_ppocr_rec.typings"] = real_mod
-ocrmod.NUMBER_WIDTH = real_width
-check("numbers are read at the width that was measured", real_width, 320)
-check("each crop's own answer", ([t for t, _ in first], [t for t, _ in second]), (["1", "2", "1"], ["1", "2", "1", "7"]))
-check("the same pixels are not read twice, and lines of text keep their width",
-      (asked, rec.rec_image_shape[2]), ([(2, 96), (1, 96)], 320))
+
+# ---------- how much of a decision is reading and how much waiting
+from stsbot.pause import pause as real_pause
+b9, o9 = Bot.__new__(Bot), Ocr("onnx")
+o9._read = lambda image, scale: time.sleep(0.05) or []
+b9.ocr, b9.times, b9.split = o9, {}, {}
+b9.lap_from = o9.spent, o9.reads, botmod.waits.waited
+o9.read(None)
+o9.read(None)
+real_pause(0.03)
+b9.lap("details", 0.2)
+other = threading.Thread(target=o9.read, args=(None,))
+other.start()
+other.join()
+b9.lap("think", 0.1)
+reading, count, waiting = b9.split["details"]
+check("the split of a decision's time", (0.1 <= reading < 0.2, count, 0.03 <= waiting < 0.1, b9.times), (True, 2, True, {"details": 0.2, "think": 0.1}))
+check("a read in another thread holds nobody up, and each part starts from zero", b9.split["think"], [0.0, 0, 0.0])
 
 print(f"test_speed: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
