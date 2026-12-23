@@ -15,7 +15,7 @@ import re
 
 from .foresee import comes_back
 from .newer import life
-from .lasting import POWERS
+from .lasting import POWERS, powers_of
 from .planner import CRAB_RAGE, WITHER_EVERY, WITHER_STEP
 from .screen import SLOTH, Combat
 
@@ -52,6 +52,7 @@ class TurnWatch:
         self.gone: list[str] = []  # cards that will not be drawn again this fight: exhausted ones and Powers in play
         self.rage = 0  # Rage: block for each Attack this turn
         self.powers = 0  # Powers played this fight
+        self.fresh: dict[str, tuple] = {}  # a Power just played -> (turn, amount): its icon may not be there at the next look
         self.tender = False
         self.asleep: dict[tuple, tuple] = {}  # (x, max HP) of an enemy -> (turn, Asleep, HP, Plating) as last read
         self.woken: set[tuple] = set()  # those that have slept and woken up
@@ -165,6 +166,9 @@ class TurnWatch:
             if p not in c.statuses and (p in LASTING or turn == c.turn and p in ("Strength", "Dexterity")):
                 c.statuses[p] = n
         self.shown.update({p: (c.turn, n) for p, n in c.statuses.items() if p in LASTING or p in ("Strength", "Dexterity")})
+        for p, (turn, n) in self.fresh.items():  # Cruelty was missing at the look after it was played (run 23)
+            if turn == c.turn and p not in c.statuses:
+                c.statuses[p] = n
         for p, t in self.until.items():
             c.statuses[p] = max(1, t - c.turn)
 
@@ -193,6 +197,8 @@ class TurnWatch:
         if kind in self.kinds:
             self.kinds[kind] += e.plays
         self.powers += kind == "Power"
+        if kind == "Power":
+            self.fresh.update({POWERS[k][1]: (c.turn, n) for k, n in powers_of(e.text)})
         if e is not None:
             self.exhausted |= e.exhaust or bool(e.exhausts_hand) or bool(e.clears_hand and "xhaust" in e.text)
             self.hurt |= bool(e.self_loss)

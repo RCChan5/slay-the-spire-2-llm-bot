@@ -335,6 +335,11 @@ check("a number under the bar is a status, also zoomed out", fight_of(0.68, ("3"
 check("850 is no status (run 21: Strength 850)", fight_of(0.68, ("850", 0.21, 0.717)), (0, []))
 check("one beside the bar is block, both are read", fight_of(0.68, ("8", 0.19, 0.679), ("3", 0.21, 0.717)), (8, [3]))
 check("the block number read twice is no status (run 11)", fight_of(0.733, ("5", 0.196, 0.733), ("5", 0.215, 0.733), ("2", 0.207, 0.758)), (5, [2]))
+FOG = [("70/80", 0.08, 0.03), ("3/3", 0.08, 0.82), ("70/80", 0.25, 0.679), ("61/80", 0.744, 0.67), ("Turn 3", 0.9, 0.8),
+       ("7/7", 0.56, 0.541), ("8", 0.546, 0.367), ("1/2", 0.56, 0.45), ("40/50", 0.56, 0.52)]
+fog = read_combat([Line(t, (int(x * 1920) - 10, int(y * 1080) - 10, 20, 20), 1.0) for t, x, y in FOG], 1920, 1080)
+check("Living Fog's bomb hangs higher than the others (run 23)", sorted((e.hp, e.max_hp, e.intent_damage) for e in fog.enemies),
+      [(7, 7, 8), (61, 80, 0)])
 check("the usual size", fight_of(0.698, ("5", 0.187, 0.697), ("2", 0.207, 0.738)), (5, [2]))
 
 

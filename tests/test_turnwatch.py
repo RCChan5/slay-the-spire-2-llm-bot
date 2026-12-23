@@ -334,6 +334,13 @@ for _ in range(2):
     f.end_turn()
 check("awake again two turns later", f.double_in, 0)
 
+w, cruel = TurnWatch(), card("Cruelty", 1, "Vulnerable enemies take an additional 25% damage.", "Power")
+w.played(fight(3, [cruel]), 0)
+looks = [fight(3), fight(3, statuses={"Cruelty": 50}), fight(4)]
+for x in looks:
+    w.keep_icons(x)
+check("a Power just played counts before its icon is there", [x.statuses.get("Cruelty") for x in looks[:2]], [25, 50])
+
 # Vambrace as well: the same card is doubled twice (run 16: 32 block, read as 2, and Demon Form was left out)
 BOTH = [*LEGION, "Vambrace"]
 w = TurnWatch()

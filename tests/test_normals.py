@@ -256,6 +256,12 @@ check("in the turns ahead too, once", (f.hp, f.gas), (34, 0))
 f = world(one(monster(moves=[(la.BLOAT, 5, [])]), 60))
 f.end_turn()
 check("Bloat brings the next one", f.gas, 8)
+bomb = monster(moves=[(la.EXPLODES, 8, [])])
+f = world(la.Foe(None, 200, 200), one(bomb, 7))
+f.foes[0].asleep = 9
+f.end_turn()
+f.end_turn()
+check("a bomb that was read explodes once", (f.hp, f.foes[1].hp), (42, 0))
 
 print(f"test_normals: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

@@ -67,6 +67,7 @@ BROOD = "Wriggler"  # what comes out of an Infested enemy
 BROOD_HP = 19  # if the monster file does not say
 DIZZY = "DIZZY_MOVE"  # the stunned turn of a Tunneler without block and of a Bowlbug whose attack was blocked
 BLOAT = "BLOAT_MOVE"  # Living Fog brings a Gas Bomb (turnwatch.py)
+EXPLODES = "EXPLODE_MOVE"  # a Gas Bomb is gone with its attack
 BOOT_UP = "BOOT_UP_MOVE"  # what an Axebot does that takes the place of a dead one
 ROBBED = 6  # the HP that a card counts which a Thieving Hopper gets away with
 MAX_HP = 0.6  # the HP that a point of Max HP counts (Paper Cuts)
@@ -770,7 +771,7 @@ class Fight:
                 f.used += any(q.get("grows") for q in effects) or any(_move(f.m, f.state).get(k) for k in ("grows", "damage_growth"))
                 if BURN_BRIGHT in after and len(after) > 1:  # the Queen: it depends on her Amalgam
                     after = {BURN_BRIGHT} if any(o.minion and o.hp > 0 for o in self.foes) else after - {BURN_BRIGHT}
-                if f.state == FLEES:
+                if f.state in (FLEES, EXPLODES):
                     f.hp = 0
                 if f.rampart and after:  # a Living Shield alone attacks harder
                     after = {"SHIELD_SLAM_MOVE" if any(o is not f and o.hp > 0 for o in self.foes) else "SMASH_MOVE"} & set(_states(f.m)) or after

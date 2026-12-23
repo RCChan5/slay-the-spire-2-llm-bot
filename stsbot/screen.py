@@ -223,6 +223,9 @@ def screen_kind(lines: list[Line], W: int, H: int) -> str:
     return "unknown"
 
 
+FLOATING = 10  # a Gas Bomb (7 or 8 HP) hangs in the air: its bar is at 0.541, the others' near 0.67 (Living Fog, run 23)
+
+
 def read_combat(lines: list[Line], W: int, H: int) -> Combat | None:
     hp = max_hp = energy = max_energy = None
     turn = 0
@@ -238,7 +241,7 @@ def read_combat(lines: list[Line], W: int, H: int) -> Combat | None:
                 hp, max_hp = a, b  # top bar
             elif 0.74 < fy < 0.88 and fx < 0.14:
                 energy, max_energy = a, b  # energy orb
-            elif 0.55 < fy < 0.78:
+            elif 0.55 < fy < 0.78 or 0.5 < fy and 0.4 < fx and b <= FLOATING:
                 bars.append((a, b, fx, fy))
             continue
         mt = re.match(r"^(?:End\s*)?Turn\s*(\d+)", t, re.I)
