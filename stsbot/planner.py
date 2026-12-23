@@ -23,6 +23,7 @@ WEAK_VALUE = 1.5
 POWER_VALUE = 7.0
 STRENGTH_VALUE = 3.0
 DRAW_VALUE = 1.5
+WAKE_COST = 15.0  # for each quiet turn that is lost by waking an enemy (Asleep: it wakes when it loses HP)
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,7 @@ class _Foe:
     thorns: int = 0  # damage to the player for every hit of an Attack
     spark: int = 0  # Vital Spark: every Skill played makes each enemy hit this turn deal so much more
     hits: int = 1  # of its attack
+    asleep: int = 0  # Asleep: turns until it wakes by itself
 
     def take(self, hit: int, boot: int = 0) -> None:
         """One hit. boot: attack damage that gets through counts as at least this (The Boot)."""
@@ -103,12 +105,14 @@ def _score(foes: list[_Foe], start: list[_Foe], block: int, strength: int, power
         loss = min(loss, most_loss)
     alive = [f for f in foes if f.hp > 0]
     debuffs = sum(min(f.vuln, 3) * VULN_VALUE + min(f.weak, 3) * WEAK_VALUE for f in alive)
+    woken = sum(s.asleep - 1 for s, f in zip(start, foes) if s.asleep > 1 and 0 < f.hp < s.hp)
     if not alive:
         loss = 0  # the fight ends before they act
         debuffs = 0
     s = dealt + kills * KILL_BONUS - loss * hp_weight + debuffs + powers * power_value \
-        + strength * STRENGTH_VALUE + draws * DRAW_VALUE
-    why = f"deal {dealt}, kill {kills}, take {loss} of {incoming}"
+        + strength * STRENGTH_VALUE + draws * DRAW_VALUE \
+        - woken * WAKE_COST
+    why = f"deal {dealt}, kill {kills}, take {loss} of {incoming}" + (", WAKES a sleeping enemy" if woken else "")
     return s, why
 
 
@@ -120,7 +124,7 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
     start = [_Foe(e.hp, e.incoming, e.statuses.get("Vulnerable", 0), 0, e.block, e.statuses.get("Slippery", 0),
                   0 if ERUPTING in e.statuses else e.statuses.get("Hardened Shell"), "Intangible" in e.statuses,
                   e.statuses.get("Hard to Kill", 0), e.statuses.get("Thorns", 0), e.statuses.get("Vital Spark", 0),
-                  e.intent_hits)
+                  e.intent_hits, e.statuses.get("Asleep", 0))
              for e in c.enemies]
     from .handpick import BAD_CARDS
     bad = [card.name.rstrip("+") in BAD_CARDS or bool(card.effects and card.effects.unplayable) for card in c.hand]
@@ -250,7 +254,7 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
                     continue  # two copies of a card at one target lead to the same states
                 tried.add(sig)
                 nf = [_Foe(f.hp, f.incoming, f.vuln, f.weak, f.block, f.slippery, f.shell, f.ghost,
-                           f.cap, f.thorns, f.spark, f.hits) for f in foes]
+                           f.cap, f.thorns, f.spark, f.hits, f.asleep) for f in foes]
                 hit_targets = [j for j, f in enumerate(nf) if f.hp > 0] if e.all_enemies else ([t] if t is not None else [])
                 left, sting = block, stung
                 if e.damage:

@@ -249,6 +249,22 @@ check("it is gone the next turn", (f.hp, f.taint), (55 - 16, 0))
 f = goes_on(fight7([], mine={"Mind Rot": 1, "Disintegration": 6, "Sloth": 3}), end=True)
 check("a card fewer, 6 damage, and three cards", (len(f.hand), f.hp, f.view().plays_left), (4, 49, 3))
 
+# ---------- run 9: the Lagavulin Matriarch was woken on turn 1
+cx.monster = MONSTERS.get
+CARDS["Inflame"] = (1, "Gain 2 Strength.", "Power")
+check("a sleeping enemy is left alone, Powers are played", plays(fight7(["Strike", "Strike", "Inflame"], Asleep=3)), ["Inflame"])
+check("on its last sleeping turn it is attacked", plays(fight7(["Strike", "Strike", "Inflame"], Asleep=1)), ["Inflame", "Strike", "Strike"])
+check("a kill wakes nobody", plays(fight7(["Strike"], 6, Asleep=3)), ["Strike"])
+told = brain.fight_prompt(fight7(["Strike"], Asleep=3), [], ["Test Ogre"], [])
+check("Qwen4 is told to wait", ("ASLEEP 3" in told, "spend the turn on damage" in told), (True, False))
+f = goes_on(fight7(["Strike"], Asleep=2, Plating=5), end=True)
+check("asleep it does nothing, and its Plating gives block", (f.hp, f.foes[0].asleep, f.foes[0].block, f.attack(f.foes[0])), (55, 1, 5, (0, 1)))
+f.end_turn()
+check("then it wakes by itself", (f.hp, f.foes[0].asleep, f.attack(f.foes[0])[0] > 0), (55, 0, True))
+f = goes_on(fight7(["Strike"], Asleep=3), "Strike", end=True)
+check("a hit wakes it: quiet this turn, awake the next", (f.hp, f.foes[0].asleep, f.attack(f.foes[0])[0] > 0), (55, 0, True))
+cx.monster = real_monster
+
 DEMON = {"name": "Demon", "moves": [move("ponder", 11), move("curse"), move("slap", 17)],
          "state_machine": {"initial": "ponder", "states": {
              "ponder": {"type": "move", "next": "which"}, "which": {"type": "conditional", "branches": [{"to": "curse"}, {"to": "slap"}]},
