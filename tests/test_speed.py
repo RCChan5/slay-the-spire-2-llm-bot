@@ -262,9 +262,9 @@ check("the last campfire: on to the boss", map_choice([fire, Room("rest", 0.4, 0
 check("the boss click did nothing: back to the campfire", map_choice([fire], tries=1), ["back"])
 check("rooms above that cannot be entered: back to the campfire", map_choice([fire, Room("elite", 0.5, 0.4, 0.9)]), ["back"])
 
-def closed_room(failures):
-    """The planned room cannot be entered: (what the map step gets, whether it plans again)."""
-    b, rooms = Bot.__new__(Bot), [Room("elite", 0.6, 0.4, 0.9, reachable=True), Room("enemy", 0.5, 0.4, 0.9)]
+def closed_room(failures, there=True):
+    """The planned room cannot be entered: (what the map step gets, whether it plans again, whether it counts as closed)."""
+    b, rooms = Bot.__new__(Bot), [Room("elite", 0.6, 0.4, 0.9, reachable=True), Room("enemy", 0.5 if there else 0.8, 0.4, 0.9)]
     b.state = NS(route=[{"kind": "enemy", "x": 0.5, "y": 0.4}], route_pos=0, route_map=[], save=lambda: None)
     b.say, b.log, b.move, b.save_shot, b.sync_route = lambda m: None, lambda **k: None, *[lambda *a: None] * 3
     b.frame, b.force_replan, b.route_failures = lambda: None, False, failures
@@ -272,11 +272,14 @@ def closed_room(failures):
     botmod.read_map, botmod.mapfull, botmod.pause = lambda img: NS(rooms=rooms), NS(view_offset=lambda *a: 0.0), lambda s: None
     out = b.walk_route()
     botmod.read_map, botmod.mapfull, botmod.pause = saved
-    return out, b.force_replan
+    return out, b.force_replan, b.room_closed
 
 
 check("a closed room: plan again once, then choose from the screen", [closed_room(0), closed_room(1), closed_room(5)],
-      [(False, True), (None, False), (None, False)])
+      [(False, True, True), (None, False, True), (None, False, True)])
+
+
+check("a room that was not read is not closed", closed_room(0, there=False), (False, True, False))
 
 
 def asks_llm(kind, secs, in_fight=False, thought=0.0):

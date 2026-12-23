@@ -218,6 +218,7 @@ class Bot:
         self.route_line = route_line
         self.use_route = self.mapping != "off"
         self.route_failures = 0
+        self.room_closed = False  # the planned room was read on the map, but could not be entered
         self.force_replan = to_shop  # a route saved earlier was not planned for that
         self.use_llm = use_llm and cx.available()
         self.draw = draw
@@ -2067,7 +2068,7 @@ class Bot:
         else:
             cur = min(range(len(fm.rooms)), key=lambda i: abs(fm.rooms[i].x - here["x"]) + abs(fm.rooms[i].y - here["y"]))
             starts = pp.first_rooms(fm.rows, cur, list(fm.rooms[cur].up),
-                                    [i for i, r in enumerate(fm.rooms) if r.reachable], self.route_failures)
+                                    [i for i, r in enumerate(fm.rooms) if r.reachable], self.room_closed)
         nodes = [pp.Node(r.kind, next(k for k, row in enumerate(fm.rows) if i in row), r.x, list(r.up))
                  for i, r in enumerate(fm.rooms)]
         if self.mapping == "random":
@@ -2170,9 +2171,9 @@ class Bot:
             here = read_map(img)
         nxt = s.route[s.route_pos]
         sy = nxt["y"] + off
-        for look in range(5):  # rooms that can be entered pulse, and one look can miss the planned one
+        for look in range(10):  # rooms that can be entered pulse, and one look can miss the planned one
             near = [r for r in here.rooms if abs(r.x - nxt["x"]) < 0.025 and abs(r.y - sy) < 0.04]
-            if (near and near[0].reachable) or look == 4:
+            if near and (near[0].reachable or look >= 4):  # not read at all: it may be at its largest, so look longer
                 break
             self.move(*shopread.PARK)  # the resting place lies on the map: a room under the mouse is drawn larger
             pause(0.4)
@@ -2182,6 +2183,7 @@ class Bot:
             self.log(kind="route_unreachable", planned=nxt, offset=off,
                      rooms=[(r.kind, round(r.x, 3), round(r.y, 3), round(r.dark, 2), r.reachable) for r in here.rooms])
             self.say(f"  the planned {nxt['kind']} is not reachable on screen; planning again")
+            self.room_closed = bool(near)
             self.route_failures += 1
             self.force_replan = self.route_failures < 2
             if not self.force_replan:
@@ -2189,7 +2191,7 @@ class Bot:
                 s.route_pos = len(s.route)
             s.save()
             return False if self.force_replan else None
-        self.route_failures = 0
+        self.route_failures, self.room_closed = 0, False
         r = near[0]
         self.say(f"route: next {nxt['kind']} (room {s.route_pos + 1} of {len(s.route)})")
         self.last_room = r.kind
