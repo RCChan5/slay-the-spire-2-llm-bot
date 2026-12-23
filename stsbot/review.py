@@ -40,9 +40,10 @@ RULES_OPTIONS = {**llm.OPTIONS, "num_predict": 1800}  # two lists of rules
 STATE = re.compile(r"turn (\d+)\s+HP (\d+)/(\d+) block (\d+)")
 ENEMIES = re.compile(r"enemies \[(.*)\]")
 TAKE = re.compile(r"take (\d+) of (\d+)")
-# Records that belong to a fight; anything else between two combat records means a new fight.
-FIGHT_KINDS = {"combat", "llm_fight", "timing", "play_failed", "potion", "hand_prompt", "pause", "resume", "stop",
-               "note", "upgrade"}
+# Records from outside a fight: the next combat record after one is a new fight. All others may come in the middle of one
+# (a list of those that may was forgotten when new kinds were logged, and run 22's 20 fights were told as 162).
+BETWEEN_KINDS = {"new_run", "neow", "ancient", "map", "route", "boss", "drawing", "event", "shop", "bought", "remove", "treasure",
+                 "card_choice", "llm_pick", "campfire", "potion_swap", "game_over"}
 
 
 # ---------- reading the log
@@ -86,22 +87,26 @@ class Fight:
 def split_fights(run: list[dict]) -> list[Fight]:
     fights: list[Fight] = []
     current: Fight | None = None
+    turn = 0
     for r in run:
         k = r.get("kind")
         if k == "combat":
+            m = STATE.search(r.get("state", ""))
+            before, turn = turn, int(m.group(1)) if m else turn
+            if turn < before:
+                current = None
             if current is None:
                 current = Fight(floor=r.get("floor"))
                 m = ENEMIES.search(r.get("state", ""))
                 current.enemies = m.group(1) if m else ""
                 fights.append(current)
             current.records.append(r)
-        elif k in FIGHT_KINDS:
-            if current is not None:
-                current.records.append(r)
-                if k == "llm_fight" and r.get("enemies") and not current.names:
-                    current.names = [n for n in r["enemies"] if n]
-        else:
+        elif k in BETWEEN_KINDS:
             current = None
+        elif current is not None:
+            current.records.append(r)
+            if k == "llm_fight" and r.get("enemies") and not current.names:
+                current.names = [n for n in r["enemies"] if n]
     return fights
 
 
@@ -217,6 +222,8 @@ def run_story(run: list[dict], deck: list[str] | None = None, build: str = "", w
            + (f", ascension {asc}" if asc not in (None, "?") else "") + (f". Build: {build}." if build else ".")]
     if deck:
         out.append("Final deck: " + ", ".join(sorted(deck)))
+    gone = [str(r.get("card")) for r in run if r.get("kind") == "remove"]
+    out.append(f"Cards removed: {', '.join(gone) or 'none'}")  # up here, where the story is never cut
     fights, in_event = split_fights(run), event_death(run)
     fight_ids = {id(r): (i, f) for i, f in enumerate(fights) for r in f.records}
     told = set()

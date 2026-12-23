@@ -50,6 +50,10 @@ check("the last run starts at its new_run record", run[0]["kind"], "new_run")
 check("the last run ends at its game over", run[-1]["kind"], "game_over")
 fights = review.split_fights(run)
 check("two fights found", len(fights), 2)
+busy = [combat(1, 80, "20/20 intent 6", ""), {"kind": "turn_over"}, {"kind": "a kind of record added later"}, combat(2, 78, "14/20 intent 6", ""),
+        {"kind": "look_again"}, combat(1, 78, "30/30 intent 9", ""), {"kind": "remove", "card": "Strike"}, combat(2, 70, "9/9 intent 3", "")]
+check("what is logged in a fight does not split it, a new turn 1 does", [len(review._turns(f)) for f in review.split_fights(busy)], [2, 1, 1])
+check("removed cards are in the story's head", review.run_story(busy).splitlines()[1], "Cards removed: Strike")
 check("enemy names come from the LLM records", fights[0].names, ["Shrinker Beetle"])
 
 story = review.run_story(run, ["Strike", "Body Slam"], "")
