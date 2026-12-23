@@ -14,6 +14,7 @@ import os
 import re
 import sys
 import threading
+import time
 from dataclasses import dataclass
 
 import cv2
@@ -69,6 +70,7 @@ class Ocr:
         self.models = models
         self._ocr = None
         self._rec = None
+        self.spent, self.reads = 0.0, 0  # seconds and number of reads that the bot waited for
         self._known: dict[tuple, tuple[str, float]] = {}  # (shape, pixels) of a number's crop -> what it says
         self._known_lock = threading.Lock()
 
@@ -138,6 +140,15 @@ class Ocr:
 
     def read(self, image: np.ndarray, scale: float = 1.0) -> list[Line]:
         """Detect and read every text line. `scale` > 1 enlarges small crops first."""
+        start = time.perf_counter()
+        try:
+            return self._read(image, scale)
+        finally:
+            if threading.current_thread() is threading.main_thread():  # what ahead.py reads holds nobody up
+                self.spent += time.perf_counter() - start
+                self.reads += 1
+
+    def _read(self, image: np.ndarray, scale: float) -> list[Line]:
         if self._ocr is None:
             self._load()
         img = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC) if scale != 1 else image

@@ -33,6 +33,7 @@ from .ocr import Ocr
 from .draft import choose
 from .mapdraw import IMAGES, draw_on_map, pick_picture
 from .mapread import ancient_point, find_rooms, boss_point, read_map
+from . import pause as waits
 from .pause import pause
 from .planner import Action, describe, hp_cost, plan_turn
 from .potions import (belt_slots, belt_visible, choose_potion, filled_slots, from_tooltip, make_potion, slot_x,
@@ -332,6 +333,8 @@ class Bot:
         self.intent_read: tuple | None = None  # (key, digits) of the last intents read
         self.intent_retry: int | None = None  # the turn whose missing intents were looked at again
         self.reuse: tuple | None = None  # (time, img, lines, W, H) read right after a card play
+        self.split: dict[str, list] = {}  # and how much of it was reading and waiting (see lap)
+        self.lap_from = 0.0, 0, 0.0
         self.times: dict[str, float] = {}  # seconds spent on this decision, for the log
         self.blocked: set[tuple[int, str]] = set()
         self.belt: dict[int, object] | None = None  # slot -> Potion, read at the start of a fight; None: not read yet
@@ -497,6 +500,14 @@ class Bot:
         self.log(kind="resume")
         set_state("playing")
         self.same_since, self.dinged = time.time(), False
+
+    def lap(self, what: str, seconds: float) -> None:
+        """A part of a decision is done: note its time, and in `split` [seconds of reading, reads, seconds of waiting in
+        pause()] within it. The rest is the LLM, screenshots and the bot's own arithmetic."""
+        self.times[what] = seconds
+        now = self.ocr.spent, self.ocr.reads, waits.waited
+        self.split[what] = [round(b - a, 2) for a, b in zip(self.lap_from, now)]
+        self.lap_from = now
 
     def remember_pointer(self):
         self.last_pointer = self.pointer()
@@ -1641,7 +1652,7 @@ class Bot:
         if self.play and c.hand:
             self.move(*REST)
             pause(0.1)
-        self.times["details"] = time.time() - t0
+        self.lap("details", time.time() - t0)
         options: list = []
         plan = plan_turn(c, options)
         self.say(c.summary())
@@ -1752,7 +1763,7 @@ class Bot:
             self.log(kind="llm_fight", choice=what, reason=ch.reason, source=ch.source, enemies=list(self.name_cache.values()),
                      seconds=round(llm.last["seconds"], 2), error=llm.last["error"],
                      thinking=llm.last["think"], gave_up=llm.last["gave_up"], prompt_tokens=llm.last["tokens"])
-        self.times["think"] = time.time() - t0
+        self.lap("think", time.time() - t0)
         t0 = time.time()
         if first is not None:
             a = first
@@ -1784,9 +1795,9 @@ class Bot:
                 self.blocked.add((c.turn, card.name))
                 self.say(f"  {card.name} would not play; leaving it out this turn")
                 self.log(kind="play_failed", card=card.name, turn=c.turn)
-            self.times["play"] = time.time() - t0
+            self.lap("play", time.time() - t0)
             self.say("  time: " + ", ".join(f"{k} {v:.1f}s" for k, v in self.times.items()))
-            self.log(kind="timing", **{k: round(v, 2) for k, v in self.times.items()})
+            self.log(kind="timing", **{k: round(v, 2) for k, v in self.times.items()}, split=self.split)
         else:
             self.end_turn(c)
         return True
@@ -3239,13 +3250,15 @@ class Bot:
         if self.play:
             self.guard()
         t0 = time.time()
+        self.split, self.lap_from = {}, (self.ocr.spent, self.ocr.reads, waits.waited)
         if self.reuse is not None and time.time() - self.reuse[0] < 1.0:
             _, img, lines, W, H = self.reuse  # read just now, right after the card play
         else:
             img = self.settled_frame()
             lines, W, H = self.read(img)
         self.reuse = None
-        self.times = {"read": time.time() - t0}
+        self.times = {}
+        self.lap("read", time.time() - t0)
         # The wares first: the cards for sale carry words that mean other screens.
         kind = "shop" if shopread.wares_open(lines, W, H) else screen_kind(lines, W, H)
         self.watch_progress(lines, H, kind)
