@@ -62,6 +62,30 @@ check("back at the start of the circle", look(4, hp=40), {})
 check("the tooltip says no attack: no doubt", look(5, sure_no=True, hp=40), {})
 check("unknown enemies are left alone", Foresight(MONSTERS.get).look(1, [Seen("Nobody", 30, 30)], 70, 0), {})
 
+# Byrdonis: 17, 19 (Strength 2) and 21 (Strength 4) were read as 7, 9 and 1 in nearly every fight
+BYRDONIS = {"name": "Byrdonis", "moves": [move("swoop", 17), move("peck", 3, 3)], "state_machine": machine(["swoop", "peck"])}
+SCROLL = {"name": "Scroll", "moves": [move("chomp", 14), move("teeth"), move("chew", 5, 2)],
+          "state_machine": machine(["chomp", "teeth", "chew"]), "pattern": ["Chomp -> More Teeth. Each scroll starts at a different move."]}
+birds = Foresight({"Byrdonis": BYRDONIS, "Scroll": SCROLL}.get)
+
+
+def bird(turn, damage, hits=1, strength=0):
+    return [(d.damage, d.hits, d.source) for d in birds.look(turn, [Seen("Byrdonis", 81, 81, damage, hits, strength)], 60, 0).values()]
+
+
+check("a lost first digit is put back by the order of moves",
+      [bird(1, 7), bird(1, 7), bird(2, 3, 3), bird(3, 9, strength=2), bird(4, 5, 3, 2), bird(5, 1, strength=4)],
+      [[(17, 1, "digit")]] * 2 + [[], [(19, 1, "digit")], [], [(21, 1, "digit")]])
+check("a right number stays, plain or weakened, and a weakened one gets its digit back", [bird(1, 17), bird(1, 12), bird(1, 2)],
+      [[], [], [(12, 1, "digit")]])
+check("enemies that each start with another move: no attack is made up on turn 1",
+      birds.look(1, [Seen("Scroll", 32, 32)], 73, 0), {})
+check("and what one is read to do sets its order", (birds.look(1, [Seen("Scroll", 32, 32, 14)], 73, 0),
+                                                   birds.look(2, [Seen("Scroll", 32, 32)], 59, 0)), ({}, {}))
+from stsbot.bot import lost_digit  # noqa: E402
+check("a tooltip cut off at its left edge", [lost_digit(*p) for p in ((7, 17), (9, 19), (17, 17), (12, 17), (17, 7), (0, 10))],
+      [True, True, False, False, False, False])
+
 # Aeonglass, run 21: Whispering Earring played turn 1, and turn 4's attack was not read
 for what, first in (("turn 1 never looked at", 2), ("nor turn 2", 3)):
     fs = Foresight(MONSTERS.get)
@@ -460,6 +484,8 @@ def first_look(number, on, played=0, turn=2, tooltip="intends to Attack for 20 d
 check("the expected attack needs no tooltip", first_look(20, True), (0, 0, 20, [{"what": "attack", "used": True}]))
 check("switched off: the tooltip is read, and the log compares", first_look(20, False),
       (1, 0, 20, [{"what": "attack", "used": False, "tooltip": (True, 20, 1)}]))
+check("a tooltip that lost a digit does not replace the number", first_look(26, True, tooltip="6 damage. Aggressive This enemy intends to Attack for 6 damage"),
+      (1, 0, 26, [{}]))
 check("another number is hovered", first_look(26, True), (1, 0, 20, []))
 check("so is every number after a card was played", first_look(20, True, played=1), (1, 0, 20, []))
 check("no attack expected, none read: no second look", first_look(0, True, turn=1), (0, 0, 0, [{"what": "quiet", "used": True}]))

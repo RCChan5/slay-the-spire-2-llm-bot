@@ -191,6 +191,11 @@ class Stuck(Exception):
     """Something the bot cannot get past by itself; it stops so the user can look."""
 
 
+def lost_digit(tooltip: int, number: int) -> bool:
+    """Whether the tooltip's number is the one on the screen without its first digit."""
+    return 0 < tooltip < number and str(number).endswith(str(tooltip))
+
+
 def around_intent(nx: float, ny: float) -> tuple[float, float, float, float]:
     """Where the tooltip of an intent number is, on both sides of it. At the left edge (Crusher) it is wide and low."""
     return (nx - 0.3, nx + 0.3, ny - 0.15, ny + 0.2) if nx > 0.35 else (nx - 0.3, nx + 0.37, ny - 0.15, ny + 0.26)
@@ -888,7 +893,11 @@ class Bot:
                 self.intent_cache[key] = (attack, dmg, hits)
             else:
                 e.intent_attack, dmg, hits = red_icon(img, nx, ny), 0, 1
-            if e.intent_attack and dmg:
+            if e.intent_attack and lost_digit(dmg, e.intent_damage):  # "17 damage" cut off to "7 damage"
+                self.log(kind="lost_digit", where="tooltip", turn=c.turn, read=dmg, counted=e.intent_damage, text=e.intent_text[:120])
+                self.intent_cache[key] = (True, e.intent_damage, hits)
+                e.intent_hits = hits
+            elif e.intent_attack and dmg:
                 e.intent_damage, e.intent_hits = dmg, hits
             if e.intent_attack:
                 self.clear_intents[who] = (e.intent_damage, e.intent_hits)
@@ -1580,6 +1589,14 @@ class Bot:
             if e.intent_pos is not None and e.incoming:
                 self.intent_places[(round(e.x, 2), e.max_hp)] = e.intent_pos
         doubts = self.foresight.look(c.turn, seen(), c.hp, c.block)
+        for i, d in doubts.items():
+            e = c.enemies[i]
+            if d.source == "digit":
+                self.say(f"  {names[i]}: {e.intent_damage} was read, but its move shows {d.damage}: a digit was lost")
+                self.log(kind="lost_digit", where="moves", turn=c.turn, enemy=names[i], read=e.intent_damage, counted=d.damage,
+                         text=e.intent_text[:120])
+                e.intent_damage = d.damage
+        doubts = {i: d for i, d in doubts.items() if d.source != "digit"}
         fresh = [i for i in doubts if (c.turn, round(c.enemies[i].x, 2)) not in self.doubts_checked]
         for i in fresh:
             e, d = c.enemies[i], doubts[i]
