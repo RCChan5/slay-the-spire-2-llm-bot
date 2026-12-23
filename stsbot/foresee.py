@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from .newer import life
+
 
 @dataclass
 class Seen:
@@ -26,6 +28,7 @@ class Seen:
     strength: int = 0
     sure_no: bool = False  # the tooltip said that it does something else
     x: float = 0.0  # where it stands: two enemies can have the same name and HP
+    stunned: bool = False  # stunned this turn by falling to a number of HP (Plow, Shriek)
 
     @property
     def attacks(self) -> bool:
@@ -48,10 +51,35 @@ class _Track:
     read: Seen | None = None  # the best look this turn
     odd: bool = False  # a number read this turn fits none of its moves: the reading cannot be trusted
     did: set = field(default_factory=set)  # the moves it may have made last turn
+    at: int = 0  # the turn it was last seen in
+
+
+# Orders of moves that the file leaves out, as seen in real fights (Decimillipede: runs 6, 11 and 13; each part starts
+# somewhere else in the circle, and again when it comes back).
+ORDERS = {"decimillipede_segment": {"initial": "START", "states": {
+    "START": {"type": "random", "branches": [{"to": i} for i in ("WRITHE_MOVE", "CONSTRICT_MOVE", "BULK_MOVE")]},
+    "WRITHE_MOVE": {"type": "move", "next": "CONSTRICT_MOVE"},
+    "CONSTRICT_MOVE": {"type": "move", "next": "BULK_MOVE"},
+    "BULK_MOVE": {"type": "move", "next": "WRITHE_MOVE"}}}}
+
+
+WAKES_WITH = {"lagavulin_matriarch": "SLASH_MOVE"}  # its first move once awake (runs 3, 9, 11 and 14)
+
+
+STUN = "STUN_MOVE"  # what an enemy does after it was stunned by falling to a number of HP
+
+
+def _order(m: dict) -> dict:
+    return m.get("state_machine") or ORDERS.get(m.get("id"), {})
 
 
 def _states(m: dict) -> dict:
-    return (m.get("state_machine") or {}).get("states") or {}
+    return _order(m).get("states") or {}
+
+
+def comes_back(m: dict | None) -> int:
+    """Reattach: the HP a killed part comes back with while another one lives, else 0."""
+    return next((p.get("amount") or 0 for p in (m or {}).get("starting_powers") or [] if p.get("power") == "Reattach"), 0)
 
 
 def _move(m: dict, i: str) -> dict:
@@ -99,7 +127,8 @@ def _fits(m: dict, i: str, s: Seen) -> bool:
         return True
     low = int(x["damage"] * 0.7) - 1
     high = max(x["damage"], x.get("damage_asc") or 0) + s.strength
-    return (x.get("hits") or 1) == s.hits and low <= s.damage <= int((high + 2) * 1.5)
+    same = s.hits >= x["hits"] if x.get("grows") else (x.get("hits") or 1) == s.hits
+    return same and low <= s.damage and (bool(x.get("damage_growth")) or s.damage <= int((high + 2) * 1.5))
 
 
 def _all_that_fit(m: dict, s: Seen) -> set:
@@ -127,8 +156,9 @@ class Foresight:
 
     def _begin(self, s: Seen, turn: int) -> _Track:
         m = self.monster(s.name) or {}
-        start = (m.get("state_machine") or {}).get("initial")
-        opts = _enter(m, start) if turn == 1 else set()
+        fresh = life(m, s.max_hp)[1]  # its next life has moves of its own
+        start = fresh or _order(m).get("initial")
+        opts = _enter(m, start) if turn == 1 or fresh or comes_back(m) else set()  # a part that came back starts anew
         return _Track(opts, s, sure=bool(opts))
 
     def _close(self, t: _Track, lost_more: bool | None) -> None:
@@ -152,8 +182,13 @@ class Foresight:
     def _track(self, s: Seen, turn: int) -> _Track:
         for t in self.tracks:
             if t.first.max_hp == s.max_hp and t.first.name == s.name and abs(t.first.x - s.x) < 0.04:
+                if turn - t.at > 1 and comes_back(self.monster(s.name)):  # it was dead: its order starts anew
+                    self.tracks.remove(t)
+                    break
+                t.at = turn
                 return t
         t = self._begin(s, turn)
+        t.at = turn
         self.tracks.append(t)
         return t
 
@@ -182,6 +217,9 @@ class Foresight:
                 continue
             t = self.now[i] = self._track(s, turn)
             m = self.monster(s.name)
+            if s.stunned and not s.attacks and m and STUN in _states(m):
+                t.options, t.sure, t.read, t.odd = {STUN}, True, s, False  # not the attack shown before it was hit
+                continue
             if s.attacks or s.sure_no:
                 t.odd |= bool(s.attacks and m and t.sure and t.options and not any(_fits(m, k, s) for k in t.options))
                 t.read = s
@@ -230,6 +268,12 @@ class Foresight:
             return []
         return [(q["power"], q.get("amount") or 0) for q in _move(m, next(iter(did))).get("effects") or []
                 if q.get("type") == "apply_power" and q.get("target") == "self" and q.get("power")]
+
+    def given(self) -> list[tuple[str, int]]:
+        """The powers (name, amount) that the enemies' last moves put on the player, where the move is known."""
+        return [(q["power"], q.get("amount") or 0) for t in self.now.values() if t.sure and len(t.did) == 1
+                for q in _move(self.monster(t.first.name) or {}, next(iter(t.did))).get("effects") or []
+                if q.get("type") == "apply_power" and q.get("target") == "player" and q.get("power")]
 
     def coming(self, i: int) -> str:
         t = self.now.get(i)

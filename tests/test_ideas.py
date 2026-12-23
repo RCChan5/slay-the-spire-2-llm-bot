@@ -249,6 +249,98 @@ check("it is gone the next turn", (f.hp, f.taint), (55 - 16, 0))
 f = goes_on(fight7([], mine={"Mind Rot": 1, "Disintegration": 6, "Sloth": 3}), end=True)
 check("a card fewer, 6 damage, and three cards", (len(f.hand), f.hp, f.view().plays_left), (4, 49, 3))
 
+# ---------- run 9: the Lagavulin Matriarch was woken on turn 1
+cx.monster = MONSTERS.get
+CARDS["Inflame"] = (1, "Gain 2 Strength.", "Power")
+check("a sleeping enemy is left alone, Powers are played", plays(fight7(["Strike", "Strike", "Inflame"], Asleep=3)), ["Inflame"])
+check("on its last sleeping turn it is attacked", plays(fight7(["Strike", "Strike", "Inflame"], Asleep=1)), ["Inflame", "Strike", "Strike"])
+check("a kill wakes nobody", plays(fight7(["Strike"], 6, Asleep=3)), ["Strike"])
+told = brain.fight_prompt(fight7(["Strike"], Asleep=3), [], ["Test Ogre"], [])
+check("Qwen4 is told to wait", ("ASLEEP 3" in told, "spend the turn on damage" in told), (True, False))
+f = goes_on(fight7(["Strike"], Asleep=2, Plating=5), end=True)
+check("asleep it does nothing, and its Plating gives block", (f.hp, f.foes[0].asleep, f.foes[0].block, f.attack(f.foes[0])), (55, 1, 4, (0, 1)))
+f.end_turn()
+check("then it wakes by itself", (f.hp, f.foes[0].asleep, f.attack(f.foes[0])[0] > 0), (55, 0, True))
+f = goes_on(fight7(["Strike"], Asleep=3), "Strike", end=True)
+check("a hit wakes it: quiet this turn, awake the next", (f.hp, f.foes[0].asleep, f.attack(f.foes[0])[0] > 0), (55, 0, True))
+f = goes_on(fight7(["Twin Strike", "Strike"], Personal_Hive=1), "Twin Strike")
+check("Personal Hive: a Dazed in the draw pile for each hit", (f.draw.count("Dazed"), f.view().enemies[0].statuses["Personal Hive"]), (2, 1))
+f.draw = ["Dazed"] * 9
+f.end_turn()
+check("a drawn Dazed cannot be played and is gone after the turn", (f.hand, plan_turn(f.view()).actions), (["Dazed"] * 5, []))
+f.end_turn()
+check("it does not come back", "Dazed" in f.discard, False)
+cx.monster = real_monster
+from stsbot.turnwatch import TurnWatch  # noqa: E402
+
+w = TurnWatch()
+
+
+def sleeps(turn, foe_hp=60, damage=0, **its):
+    c = fight7(["Strike"], foe_hp, damage, **its)
+    c.turn = turn
+    w.sleepers(c)
+    return c.enemies[0].statuses
+
+
+check("Asleep and Plating go on when their icons are not read", [sleeps(1, Asleep=3, Plating=12), sleeps(2), sleeps(3), sleeps(4)],
+      [{"Asleep": 3, "Plating": 12}, {"Asleep": 2, "Plating": 12}, {"Asleep": 1, "Plating": 11}, {}])
+sleeps(1, Asleep=3)
+check("not after it lost HP, or when it attacks", (sleeps(2, 50), sleeps(1, Asleep=3), sleeps(2, damage=19)), ({}, {"Asleep": 3}, {}))
+c = fight7(["Strike"], 40, 5)
+c.enemies.append(Enemy(42, 42, 0.85, 0.7, 5, 1))
+parts = ["Decimillipede", "Decimillipede"]
+check("a part that comes back", (brain.fight_prompt(c, [], parts, []).count("REATTACH"), c.enemies.pop() and
+      brain.fight_prompt(c, [], parts[:1], []).count("REATTACH")), (2, 0))
+PART = {"id": "decimillipede_segment", "name": "Decimillipede", "starting_powers": [{"power": "Reattach", "amount": 25}],
+        "moves": [move("WRITHE_MOVE", 5, 2), move("CONSTRICT_MOVE", 8), move("BULK_MOVE", 6)]}
+parts_seen = TurnWatch()
+
+
+def left_of(turn, *alive):
+    c = fight7(["Strike"], alive[0], 5)
+    c.enemies = [Enemy(n, 44, 0.5 + i / 10, 0.7, 6, 1) for i, n in enumerate(alive)]
+    c.turn = turn
+    parts_seen.reattach(c, [PART] * len(alive))
+    return c
+
+
+check("killed on turn 1, back on turn 3", [left_of(1, 44, 44, 44).down, left_of(1, 44, 44).down, left_of(2, 44, 44).down,
+                                          left_of(3, 44, 44, 25).down], [[], [2], [1], []])
+check("killed with the last card of turn 3, another on turn 4", [left_of(4, 44, 25).down, left_of(4, 25).down], [[1], [1, 2]])
+check("a part that one look missed", [left_of(6, 44, 25, 25).down, left_of(6, 44, 25).down, left_of(6, 44, 25, 25).down],
+      [[], [2], []])
+c = left_of(6, 20)
+check("Qwen4 is told that the last one wins the fight", "WINS the fight" in brain.fight_prompt(c, [], parts[:1], []), True)
+real_monster, cx.monster = cx.monster, lambda name: PART
+f = la.from_screen(c, [], [{"BULK_MOVE"}], ["Decimillipede"], random.Random(1))
+check("dead parts are played on", [(x.hp, x.gone) for x in f.foes], [(20, 0), (0, 2), (0, 2)])
+f.end_turn()
+check("not back yet", [x.hp for x in f.foes], [20, 0, 0])
+f.end_turn()
+check("back with 25 HP, and they attack", ([x.hp for x in f.foes], all(f.attack(x)[0] for x in f.foes)), ([20, 25, 25], True))
+f.hurt(f.foes[0], 99)
+f.hurt(f.foes[1], 99)
+check("not won while one lives", f.over, False)
+f.hurt(f.foes[2], 99)
+check("won once all are dead", f.over, True)
+cx.monster = real_monster
+fs4 = Foresight({"Decimillipede": PART}.get)
+
+
+def part_look(turn, damage, hits=1):
+    fs4.look(turn, [Seen("Decimillipede", 44, 44, damage, hits)] if damage else [], 70, 0)
+    return fs4.states(0) if damage else None
+
+
+check("its order of moves, new after it was dead", [part_look(1, 5, 2), part_look(2, 8), part_look(3, 0), part_look(4, 0),
+                                                 part_look(5, 5, 2)],
+      [{"WRITHE_MOVE"}, {"CONSTRICT_MOVE"}, None, None, {"WRITHE_MOVE"}])
+c = fight7(["Strike"], 60, 19)
+c.turn = 3
+w.sleepers(c)
+check("Qwen4 is told that it is awake", "AWAKE" in brain.fight_prompt(c, [], ["Matriarch"], []), True)
+
 DEMON = {"name": "Demon", "moves": [move("ponder", 11), move("curse"), move("slap", 17)],
          "state_machine": {"initial": "ponder", "states": {
              "ponder": {"type": "move", "next": "which"}, "which": {"type": "conditional", "branches": [{"to": "curse"}, {"to": "slap"}]},

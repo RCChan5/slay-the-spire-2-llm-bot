@@ -57,5 +57,23 @@ check("real deck view: names", sorted(set(got)),
 check("one card read two ways counts once",
       len(merge_pages([row(["Eastent", "Strike"], 0.3), row(["Fastent", "Strike"], 0.3)])), 2)
 
+# Run 16: three misread names were tracked as cards of their own.
+from stsbot.deckview import KNOWN_NAMES, misread, settle_name  # noqa: E402
+
+KNOWN_NAMES.add("Breakthrough")  # not in the tier list; the card file has it
+
+TRACKED = ["Strike", "Breakthrough", "Blood Wall", "Battle Trance+"]
+check("a misread name is the card in the deck", [settle_name(n, TRACKED) for n in (
+    "Breakumough", "Bloca Wall", "Battre Trance", "Breakumough+")], ["Breakthrough", "Blood Wall", "Battle Trance", "Breakthrough+"])
+check("another real card is itself, also beside a similar one", [settle_name(n, TRACKED) for n in ("Defend", "Bloodletting", "Bash+")],
+      ["Defend", "Bloodletting", "Bash+"])
+check("which tracked names are misread copies", misread([*TRACKED, "Bloca Wall", "Battre Trance", "Defend"]), ["Bloca Wall", "Battre Trance"])
+check("a misread name whose card is not in the deck stays", misread(["Strike", "Bloca Wall"]), [])
+
+from stsbot.bot import offered_name  # noqa: E402
+
+check("a reward's name with the + read as t", [offered_name(n) for n in ("Pommel Striket", "Tremble+", "Headbutt")],
+      ["Pommel Strike+", "Tremble+", "Headbutt"])
+
 print(f"test_deckview: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

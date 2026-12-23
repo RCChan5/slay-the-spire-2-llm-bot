@@ -246,6 +246,29 @@ check("Dexterity -4: Defend shows 1", is_minus(4, [(1, 5), (4, 8)]), True)
 check("Dexterity +4: Defend shows 9", is_minus(4, [(9, 5)]), False)
 check("with Frail: 5 + 4 gives 6", is_minus(4, [(6, 5)], 0.75), False)
 check("a card whose number was not read says nothing", is_minus(4, [(5, 5)]), None)
+# Body Slam, Entrench and Barricade: the bot knew the build, but its simulator left these cards out
+SLAM = "Deal damage equal to your Block."
+
+
+def block_deck(block, *cards, energy=3, damage=0, **statuses):
+    kinds = {"Body Slam": ("Attack", SLAM, 1), "Entrench": ("Skill", "Double your Block.", 2), "Defend": ("Skill", "Gain 5 Block.", 1),
+             "Barricade": ("Power", "Block is not removed at the start of your turn.", 3), "Strike": ("Attack", "Deal 6 damage.", 1)}
+    hand = [Card(n, kinds[n][2], 0.4, 0.82, effects_for(n, kinds[n][1], kinds[n][0])) for n in cards]
+    return Combat(60, 80, block, energy, 3, 2, hand, [Enemy(150, 150, 0.7, 0.7, damage, 1)], statuses=statuses)
+
+
+def order(c):
+    return [c.hand[a.card].name for a in plan_turn(c).actions]
+
+
+check("Body Slam hits for the block", plan_turn(block_deck(20, "Body Slam")).why, "deal 20, kill 0, take 0 of 0")
+check("with Strength 3 and Weak", plan_turn(block_deck(21, "Body Slam", Strength=3, Weak=1)).why, "deal 18, kill 0, take 0 of 0")
+check("block first, then Body Slam", order(block_deck(0, "Body Slam", "Defend", "Defend"))[-1], "Body Slam")
+check("Entrench before Body Slam", (order(block_deck(20, "Body Slam", "Entrench")), plan_turn(block_deck(20, "Body Slam", "Entrench")).block_after),
+      (["Entrench", "Body Slam"], 40))
+check("with Barricade block is worth having when nothing attacks", order(block_deck(0, "Defend", Barricade=1)), ["Defend"])
+check("without it, it is not", order(block_deck(0, "Defend")), [])
+
 from stsbot.cards import doubled_digit  # noqa: E402
 
 check("Strength 13 when the attacks show +3", doubled_digit(13, [(9, 6), (11, 8)]), 3)
@@ -310,7 +333,21 @@ def fight_of(bar_y, *numbers):
 
 check("a number under the bar is a status, also zoomed out", fight_of(0.68, ("3", 0.21, 0.717)), (0, [3]))
 check("one beside the bar is block, both are read", fight_of(0.68, ("8", 0.19, 0.679), ("3", 0.21, 0.717)), (8, [3]))
+check("the block number read twice is no status (run 11)", fight_of(0.733, ("5", 0.196, 0.733), ("5", 0.215, 0.733), ("2", 0.207, 0.758)), (5, [2]))
 check("the usual size", fight_of(0.698, ("5", 0.187, 0.697), ("2", 0.207, 0.738)), (5, [2]))
+
+
+
+def between(own="37/80"):
+    """The player stands between two enemies (Crusher and Rocket, run 16)."""
+    c = read_combat([Line(t, (int(x * 1920) - 10, int(y * 1080) - 10, 20, 20), 1.0) for t, x, y in (
+        ("37/80", 0.08, 0.03), ("3/3", 0.08, 0.82), ("150/209", 0.2, 0.7), (own, 0.45, 0.7), ("180/199", 0.75, 0.7),
+        ("Turn 2", 0.9, 0.8))], 1920, 1080)
+    return round(c.player_x, 2), [e.hp for e in c.enemies]
+
+
+check("run 16: the left bar is an enemy's, the player's is the one with their HP", (between(), between("87/80")),
+      ((0.45, [150, 180]), (0.45, [150, 180])))
 
 # Cards whose effect depends on the hand or on what was played before (run 7: Second Wind).
 SW = ("Second Wind", 1, "Exhaust all non-Attack cards in your Hand. Gain 5 Block for each card Exhausted.", "Skill")
@@ -337,10 +374,73 @@ check("Rage gives block for the Attacks after it", (played([S, RAGE, S], 2)[0][0
 check("Rage alone gives none", played([RAGE], 0)[1].block_after, 0)
 EXPECT = ("Expect a Fight", 2, "Gain 1 Energy for each Attack in your Hand.", "Skill")
 check("Expect a Fight", "deal 18" in played([EXPECT, S, S, S], 2, 0)[1].why, True)
+# the same names in version 0.111.1
+EXPECT = ("Expect a Fight", 3, "Gain 15 Block. Gains 5 additional Block for each Strength you have.", "Skill")
+FLEX = ("Flex", 0, "Gain 2 Strength.", "Skill")
+check("Expect a Fight: 5 more block for each Strength gained before it",
+      [played([EXPECT, *more], 3)[1].block_after for more in ((), (FLEX,))], [15, 25])
+SPITE = ("Spite", 0, "Deal 5 damage. If you lost HP this turn, hits 2 times.", "Attack")
+check("Spite hits twice once HP was lost", ["deal 10" in played([SPITE], 0, 0, hurt=x)[1].why for x in (False, True)], [False, True])
+HEMO = ("Hemokinesis", 1, "Lose 2 HP. Deal 15 damage.", "Attack")
+check("so it comes after the card that costs HP", played([SPITE, HEMO], 1, 9, foe=25)[0], ["Hemokinesis", "Spite"])
+PACT = ("Pact's End", 0, "If you have 3 or more cards in your Exhaust Pile, deal 18 damage to ALL enemies.", "Attack")
+check("Pact's End waits for three exhausted cards", [played([PACT], 0, 0, ashes=n)[0] for n in (2, 3)], [[], ["Pact's End"]])
+DRUM = ("Drum of Battle", 1, "Draw 2 cards. When this card is Exhausted, gain 2 Energy.", "Skill")
+check("Drum of Battle gives no energy when played", len(played([DRUM, S, S], 1, 0)[0]), 1)
+check("but when Second Wind exhausts it", played([DRUM, SW, S, S], 1, 0)[0], ["Second Wind", "Strike", "Strike"])
+check("Conflagration hits four times", parse("Deal 2 damage to ALL enemies 4 times.", "Attack").hits, 4)
+check("Stoke gives a card for each one exhausted",
+      parse("Exhaust your Hand. Add 1 random Upgraded card into your Hand for each card Exhausted.", "Skill").draw, 1)
+SHOCK = parse("Apply 3 Weak and Vulnerable to ALL enemies.", "Skill")
+check("Shockwave", (SHOCK.weak, SHOCK.vulnerable, SHOCK.all_enemies), (3, 3, True))
+TREMBLE = ("Tremble", 1, "Apply 3 Vulnerable.", "Skill")
+COL = ("Colossus", 1, "Gain 4 Block. You receive 50% less damage from Vulnerable enemies this turn.", "Skill")
+check("Colossus halves the attack of a Vulnerable enemy", "take 11 of 15" in played([COL, TREMBLE], 2)[1].why, True)
+check("not of another one", "take 26 of 30" in played([COL], 1)[1].why, True)
+BARRIER = ("Flame Barrier", 2, "Gain 12 Block. Whenever you are attacked this turn, deal 4 damage back.", "Skill")
+check("Flame Barrier hits back", (parse(BARRIER[2], "Skill").reflect, parse(BARRIER[2], "Skill").damage), (4, 0))
+FREE = ("Unrelenting", 2, "Deal 14 damage. The next Attack you play costs 0 Energy.", "Attack")
+HEAVY = ("Bludgeon", 3, "Deal 32 damage.", "Attack")
+check("Unrelenting makes the next Attack free", played([HEAVY, FREE, S], 2, 0)[0], ["Unrelenting", "Bludgeon"])
+TWICE = ("One-Two Punch", 1, "This turn, your next Attack is played an extra time.", "Skill")
+check("One-Two Punch: the biggest Attack after it", ("deal 70" in played([S, TWICE, HEAVY], 5, 0)[1].why, played([S, TWICE, HEAVY], 4, 0)[0]),
+      (True, ["One-Two Punch", "Bludgeon"]))
+BOMB = ("The Bomb", 2, "At the end of 3 turns, deal 40 damage to ALL enemies.", "Skill")
+check("The Bomb does nothing now", (parse(BOMB[2], "Skill").damage, parse(BOMB[2], "Skill").bomb), (0, 40))
+check("but is worth it in a long fight", played([BOMB, S], 2, 0)[0], ["The Bomb"])
+check("not in a short one", played([BOMB, S], 2, 0, foe=20)[0], ["Strike"])
+NOT_YET = ("Not Yet", 2, "Heal 10 HP. Exhaust.", "Skill")
+check("Not Yet when nothing attacks", played([NOT_YET, S], 2, 0)[0], ["Not Yet"])
+check("block for a big attack comes first", played([NOT_YET, D, D, D], 3, 30)[0], ["Defend"] * 3)
+check("Infernal Blade is played", played([("Infernal Blade", 1, "Add a random Attack into your Hand. It's free to play this turn.", "Skill")], 1, 0)[0],
+      ["Infernal Blade"])
 DIS = ("Dismantle", 1, "Deal 8 damage. If the enemy is Vulnerable, hits twice.", "Attack")
 check("Dismantle after Bash", played([DIS, ("Bash", 2, "Deal 8 damage. Apply 2 Vulnerable.", "Attack")], 3, 0)[1].why[:7], "deal 32")
 FLAME = parse("Gain 12 Block. Whenever you are attacked this turn, deal 4 damage back.", "Skill")
 check("Flame Barrier needs no target", (FLAME.block, FLAME.damage, FLAME.needs_target), (12, 0, False))
+
+# ---------- a big turn: a full hand, much energy and three enemies took minutes
+import time  # noqa: E402
+
+BIG = [("Dismantle", 1, "Deal 8 damage. If the enemy is Vulnerable, hits twice.", "Attack"), ("Inflame", 1, "Gain 3 Strength.", "Power"),
+       ("Offering", 0, "Lose 6 HP. Gain 2 Energy. Draw 3 cards. Exhaust.", "Skill"), ("Taunt", 1, "Gain 7 Block. Apply 2 Vulnerable.", "Skill"),
+       ("Bash", 2, "Deal 10 damage. Apply 3 Vulnerable.", "Attack"), ("Pommel Strike", 1, "Deal 10 damage. Draw 2 cards.", "Attack"),
+       ("Thunderclap", 1, "Deal 7 damage. Apply 1 Vulnerable to ALL enemies.", "Attack"), ("Strike", 1, "Deal 9 damage.", "Attack"),
+       ("Bully", 0, "Deal 4 damage.", "Attack"), ("Uppercut", 2, "Deal 13 damage. Apply 1 Weak. Apply 1 Vulnerable.", "Attack")]
+t0 = time.time()
+p = plan_turn(Combat(60, 80, 0, 6, 6, 3, hand(*BIG), [Enemy(100, 100, x, 0.7, 12, 1) for x in (0.6, 0.7, 0.8)]))
+check("a full hand against three enemies is planned in seconds", (time.time() - t0 < 15, len(p.actions) >= 5), (True, True))
+KILL = [("Pommel Strike", 1, "Deal 10 damage. Draw 2 cards.", "Attack"), ("Inflame", 1, "Gain 3 Strength.", "Power"),
+        ("Tremble", 1, "Apply 3 Vulnerable. Exhaust.", "Skill"), ("Bully", 0, "Deal 4 damage.", "Attack"),
+        ("Thunderclap", 1, "Deal 7 damage. Apply 1 Vulnerable to ALL enemies.", "Attack"),
+        ("Uppercut", 2, "Deal 13 damage. Apply 1 Weak. Apply 1 Vulnerable.", "Attack"), ("Defend", 1, "Gain 5 Block.", "Skill")]
+import stsbot.planner as planner  # noqa: E402
+
+usual, scores = planner.WIDTH, []
+for planner.WIDTH in (usual, 10 ** 9):
+    scores.append(plan_turn(Combat(60, 80, 0, 4, 4, 3, hand(*KILL), [Enemy(56, 90, 0.6, 0.7, 18, 1), Enemy(34, 90, 0.8, 0.7, 1, 1)])).score)
+planner.WIDTH = usual
+check("a kill that takes several cards is still found", scores[0], scores[1])
 
 print(f"test_planner: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

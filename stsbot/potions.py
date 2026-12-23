@@ -30,6 +30,7 @@ SLOT_DX = 0.0325  # from one slot to the next
 MAX_SLOTS = 6
 SLOT_Y = 0.0356
 MENU_FIRST_DY = 0.14  # the menu's first button (Throw / Drink) sits this far below the slot
+OUT_OF_HAND = re.compile(r"\b(exhaust|discard)\b.{0,20}\bcards?\s*(in|from)\s*your\s*hand", re.I)  # Ashwater: Withers and Burns go
 AUTOMATIC = re.compile(r"\bwould die\b|\bwhen you die\b", re.I)  # works by itself: not one to drink
 CARD_CHOICE = re.compile(r"choose\s*(1|one)\s*of", re.I)  # Power Potion: "Choose 1 of 3 random Power cards ..."
 
@@ -121,10 +122,35 @@ def from_tooltip(slot: int, text: str) -> Potion:
     words = text.split()
     # The name is the leading words up to the first effect verb.
     verbs = {"deal", "gain", "apply", "draw", "heal", "add", "upgrade", "lose", "play", "choose", "at", "the", "your",
-             "exhaust", "discard", "put", "when", "whenever", "double", "obtain", "increase"}
+             "exhaust", "discard", "put", "when", "whenever", "double", "obtain", "increase", "triple", "all", "this", "take"}
     cut = next((k for k, w in enumerate(words) if w.lower() in verbs), len(words))
     name, effect = " ".join(words[:cut]), " ".join(words[cut:])
     return make_potion(slot, name, effect)
+
+
+def lasting_value(text: str, incoming: int, block: int, hp: int, foes_alive: int, passing: bool) -> float:
+    """What a potion does beyond the effects of cards, in HP saved, roughly. Wordings differ between sources: only the part
+    that names the effect is looked for."""
+    def num(pat: str) -> int:
+        m = re.search(pat, text, re.I)
+        return int(m.group(1)) if m else 0
+
+    through = max(0, incoming - block)  # what still comes in this turn
+    v = (1.0 if passing else 3) * num(r"(\d+)\s*Dexterity")
+    v += 2.5 * num(r"(\d+)\s*Plating")
+    v += 2 * num(r"Gain\s*(\d+)\s*Regen")
+    v += 2.5 * num(r"Gain\s*(\d+)\s*Thorns")
+    v += 6 * num(r"(\d+)\s*Ritual")
+    v += 1.0 * num(r"Gain\s*(\d+)\s*Max HP")
+    v += 0.5 * num(r"next turn,? gain\s*(\d+)\s*Block")
+    v += 3 * 0.8 * num(r"loses?\s*(\d+)\s*HP at the end of")  # Powdered Demise, over about three turns
+    v += 1.4 * min(through, num(r"enem\w* loses?\s*(\d+)\s*Strength") * (foes_alive if re.search(r"\bALL\b", text) else 1))
+    v += 1.4 * min(through, 2 * block) * bool(re.search(r"\bTriple your Block", text, re.I))
+    v += 1.4 * through * bool(re.search(r"\d\s*(Buffer|Intangible)\b", text, re.I)) * 0.8
+    share = num(r"(\d+)%\s*less damage")
+    v += share / 100 * (1.4 * through + 25)  # Beetle Juice: this turn and the next three
+    v += 10 * bool(re.search(r"next Attack deals (?:triple|3)|next card[^.]*(?:extra|additional) time|extra turn", text, re.I))
+    return v
 
 
 def potion_value(p: Potion, incoming: int, block: int, hp: int, max_hp: int, foes_alive: int,
@@ -141,11 +167,15 @@ def potion_value(p: Potion, incoming: int, block: int, hp: int, max_hp: int, foe
             v += 8  # finishes an enemy
     if e.block:
         v += min(e.block, max(0, incoming - block)) * 1.4
-    v += 4 * e.strength + 2 * e.vulnerable + 2 * e.weak + 1.5 * e.draw + 3 * e.energy
-    m = re.search(r"Heal\s*(\d+)", p.text, re.I)
+    passing = re.search(r"\blose\s*\d+\s*(Strength|Dexterity)", p.text, re.I)  # Flex, Speed Potion: gone after this turn
+    v += (1.5 if passing else 4) * e.strength + 2 * e.vulnerable + 2 * e.weak + 1.5 * e.draw + 3 * e.energy
+    m = re.search(r"Heal\s*(\d+)\s*(%)?", p.text, re.I)
     if m:
-        heal = min(int(m.group(1)), max_hp - hp)
+        heal = min(int(m.group(1)) * (max_hp / 100 if m.group(2) else 1), max_hp - hp)
         v += heal * (1.2 if hp < 0.5 * max_hp else 0.3)
+    v += lasting_value(p.text, incoming, block, hp, foes_alive, bool(passing))
+    if e.self_loss:  # Foul Potion hits the player too
+        v -= 1000 if e.self_loss >= hp else e.self_loss
     return v
 
 
@@ -169,17 +199,19 @@ def spend_reason(fight: str, held: int, slots: int, taken: int, hp: int) -> str:
 
 
 def choose_potion(potions: list[Potion], reason: str, incoming: int, block_after: int, hp: int, max_hp: int,
-                  enemies_hp: list[int]) -> PotionChoice:
+                  enemies_hp: list[int], cards_hurt: int = 0) -> PotionChoice:
     """The rules' choice of a potion to use now, if any. reason: from spend_reason. block_after: block once the
-    planned cards are played."""
+    planned cards are played. cards_hurt: what curses and status cards in hand will do to the player this turn."""
     alive = [i for i, h in enumerate(enemies_hp) if h > 0]
     potions = [p for p in potions if p.usable]
     if not potions or not reason or not alive:
         return PotionChoice(None, None, "")
     lowest = min(alive, key=lambda i: enemies_hp[i])
+    through = min(cards_hurt, max(0, incoming + cards_hurt - block_after))
 
     def worth(p: Potion) -> float:
         v = potion_value(p, incoming, block_after, hp, max_hp, len(alive), enemies_hp[lowest])
+        v += 1.4 * through * bool(OUT_OF_HAND.search(p.text))
         return max(v, 3.0) if p.opens_choice and reason != "emergency" else v
 
     best = max(potions, key=worth)

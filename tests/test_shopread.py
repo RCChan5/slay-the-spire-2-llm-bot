@@ -186,6 +186,24 @@ check("three things bought, gold and shop agree", (g.gold, b.state.gold, sorted(
 check("the deck: one card in, one Strike out", (sum(c.name == "True Grit" for c in b.state.deck.cards),
                                                 sum(c.name == "Strike" for c in b.state.deck.cards)), (1, 4))
 g = Game()
+real_see, looks = Bot.see_wares, []
+
+
+def misread(self):
+    """The second and third look read a card's name wrongly."""
+    wares, gold, img = real_see(self)
+    looks.append(1)
+    if len(looks) in (2, 3):
+        for w in wares:
+            w.name = "Tru Gri" if w.name == "True Grit" else w.name
+    return wares, gold, img
+
+
+Bot.see_wares = misread
+b = visit(g, pick("True Grit"))
+Bot.see_wares = real_see
+check("a card misread before the purchase is looked at again", (g.gold < 154, sum(c.name == "True Grit" for c in b.state.deck.cards)), (True, 1))
+g = Game()
 b = visit(g, pick())
 check("nothing to buy: out again", (g.gold, b.done, len(b.state.deck.cards)), (154, True, 10))
 g = Game(stuck=True)
@@ -379,6 +397,18 @@ b.read_relics(dark)
 hovered.clear()
 b.read_relics(dark)
 check("a dark map: no look at all while the count stays", (hovered, len(b.relics)), ([], 4))
+b.relics.append("Lantern")  # bought: known, before its place in the bar is read
+b.relic_end += 1
+bar[4:5] = ["Lantern Gain 1 Energy.", "x"]
+cx.relic_in, lantern = (lambda text, old=cx.relic_in: {"name": "Lantern"} if text.startswith("Lantern") else old(text)), cx.relic_in
+b.relic_slots = -1
+b.read_relics(bright)
+check("run 16: a bought relic counts once", b.relics.count("Lantern"), 1)
+b.relic_slots, b.relic_end = botmod.RELIC_MAX, 4
+b.read_relics(bright)
+check("also when its place is read later", b.relics.count("Lantern"), 1)
+cx.relic_in = lantern
+bar[4:5] = []
 bar[1] = ""
 b.relic_slots = -1
 b.read_relics(bright)

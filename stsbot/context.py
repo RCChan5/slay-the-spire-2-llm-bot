@@ -11,6 +11,8 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
+from . import newer
+
 ROOT = Path(__file__).resolve().parent.parent
 CONTEXT = ROOT / "context"
 
@@ -31,9 +33,9 @@ def _norm(name: str) -> str:
 def _data():
     cards = _load("sts2_cards.json").get("cards", [])
     tiers = _load("sts2_card_tiers.json")
-    monsters = _load("sts2_monsters.json").get("monsters", [])
+    monsters = newer.update(_load("sts2_monsters.json").get("monsters", []))
     relics = _load("sts2_relics.json").get("relics", [])
-    by_card = {_norm(c["name"]): c for c in cards}
+    by_card = {_norm(c["name"]): c for c in newer.add_cards(cards)}
     tier_by_id = tiers.get("by_id", {})
     by_monster = {_norm(m["name"]): m for m in monsters}
     # Fakes ("Anchor???": 4 Block, the real Anchor: 10) get a key of their own, or they would hide the real ones.
@@ -59,11 +61,26 @@ def card(name: str) -> dict | None:
     return _find(_data()[0], name)
 
 
+def is_new(name: str, text: str) -> bool:
+    """A card on offer that the card list does not have (a game update). text: as read on screen; it tells a new card from a
+    known one whose name was only misread, when the names are close."""
+    if not available():
+        return False
+    c = card(name)
+    if c is None or _norm(c["name"]) in (_norm(name), _norm(name[:-1])):
+        return c is None
+    like = [difflib.SequenceMatcher(None, _norm(text), _norm(c.get(k) or "")).ratio() for k in ("text", "text_upgraded")]
+    return len(_norm(text)) > 8 and max(like) < 0.6
+
+
 def proper_name(name: str) -> str:
     """The card's real name from an OCR read: "Body Slami" -> "Body Slam+" (the "+" is often read as t, i,
     l, f or 1), "Forgotten Ritu" -> "Forgotten Ritual". Unknown names come back unchanged."""
     name = name.strip()
     table = _data()[0]
+    if more := re.search(r"\+\d+$", name):  # upgraded more than once (Wither+2): each step is a card of its own
+        c = card(name[:more.start()])
+        return (c["name"] if c else name[:more.start()]) + more[0]
     if _norm(name) in table:
         c = table[_norm(name)]
         return c["name"] + ("+" if name.endswith("+") else "")
@@ -76,6 +93,18 @@ def proper_name(name: str) -> str:
 def tier(name: str) -> str | None:
     c = card(name)
     return _data()[1].get(c["id"]) if c else None
+
+
+@lru_cache(maxsize=1)
+def _win_rates() -> dict:
+    return _load("ironclad_win_rates.json")  # {"average": 25.6, "cards": {name: percent}}
+
+
+def win_rate(name: str) -> tuple[float, float] | None:
+    """(how many percent of real players' Ironclad runs with this card were won, the same for the middle card)"""
+    c, d = card(name), _win_rates()
+    rate = d.get("cards", {}).get(c["name"]) if c else None
+    return (rate, d["average"]) if rate is not None else None
 
 
 def monster(name: str) -> dict | None:
@@ -125,6 +154,17 @@ def card_line(name: str) -> str:
     text = " ".join(text.split())  # one line: a two-line card text read as two prompt lines
     return (f"{name}: cost {cost if cost is not None else 'unplayable'}, {c.get('type', '?')}"
             + (f", tier {t}" if t else "") + f". {text}")
+
+
+@lru_cache(maxsize=1)
+def _glossary() -> dict:
+    known = (_load("sts2_monsters.json").get("meta") or {}).get("power_glossary") or {}
+    return {**newer.POWERS, **known} if known else {}
+
+
+def power_text(name: str) -> str:
+    """What a power does, in one line ("" if the file does not say). A number in it is an example, not this enemy's."""
+    return " ".join(str(_glossary().get(name, "")).split())
 
 
 @lru_cache(maxsize=1)

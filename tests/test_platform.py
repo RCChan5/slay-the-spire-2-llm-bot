@@ -107,6 +107,41 @@ c = read_combat(add_numbers(recognize, fight, list(texts)), 2560, 1440)
 check("a cost found by the second look goes to its card", [(k.name, k.cost) for k in c.hand], [("Strike", 1)])
 c = read_combat(add_numbers(lambda crops: [("7", 0.5)] * len(crops), fight, list(texts)), 2560, 1440)
 check("an unsure digit is left out", [k.cost for k in c.hand], [None])
+
+# The shield: the narrow crop cuts 32 and reads a clean 2, surer than the wide one (run 16)
+fight[985:1035, 440:520] = (0, 0, 255)
+hp = ocr.Line("64/80", (570, 990, 140, 36), 1.0)
+
+
+def shield(crops):
+    return [("7", 0.5) if c.max(2).mean() < 200 else ("32", 0.95) if c.shape[1] > 45 else ("2", 0.999) for c in crops]
+
+
+c = read_combat(add_numbers(shield, fight, [*texts, hp]), 2560, 1440)
+check("both digits of the block", c.block, 32)
+
+# The same picture's crops as the reader saw them on the Mac: (width, height) as shares, text, confidence
+W2, H2 = 2560, 1440
+
+
+def as_seen(*readings):
+    def recognize(crops):
+        out = []
+        for c in crops:
+            d, r = min((abs(c.shape[1] / W2 - w) + abs(c.shape[0] / H2 - h), (t, s)) for w, h, t, s in readings)
+            out.append(r if d < 0.0016 and c.max(2).mean() > 200 else ("", 0.0))
+        return out
+    return read_combat(add_numbers(recognize, fight, [*texts, hp]), W2, H2).block
+
+
+check("sure at one zoom, cut at another", as_seen((0.014, 0.026, "32", 1.0), (0.022, 0.026, "32", 0.999), (0.0129, 0.0238, "2", 1.0),
+                                                  (0.0202, 0.0238, "32", 0.904), (0.0182, 0.0219, "2", 0.999)), 32)
+check("a whole number less sure than its cut", as_seen((0.014, 0.026, "2", 1.0), (0.022, 0.026, "32", 0.904)), 32)
+check("10, never quite sure", as_seen((0.014, 0.026, "5", 0.542), (0.022, 0.026, "1", 0.901), (0.0202, 0.0238, "10", 0.871)), 10)
+check("one digit stays one digit", as_seen((0.014, 0.026, "8", 0.999), (0.022, 0.026, "8", 0.95), (0.0202, 0.0238, "18", 0.6)), 8)
+c = read_combat(add_numbers(lambda crops: [("2", 0.999) if t == "2" else ("7", 0.5) for t, _ in shield(crops)], fight,
+                            [*texts, hp, ocr.Line("32", (460, 995, 45, 30), 1.0)]), 2560, 1440)
+check("a crop's 2 does not replace the whole picture's 32", c.block, 32)
 asked.clear()
 check("no energy count: not a fight, no second look", (add_numbers(recognize, fight, texts[2:]), asked), (texts[2:], []))
 
