@@ -25,7 +25,9 @@ KNOWN = ["Vulnerable", "Weak", "Strength", "Dexterity", "Frail", "Artifact", "Ri
          "Rupture", "Demon Form", "Feel No Pain", "Dark Embrace", "Corruption", "Juggernaut", "Flame Barrier",
          "Crimson Mantle", "Aggression", "Hellraiser", "Juggling", "Inferno", "Pyre", "Stampede", "Unmovable",
          "Vicious", "Cruelty", "Plating",
-         "Plow"]
+         "Plow",
+         # Given to the player by monsters; most of them are missing in the monster list.
+         "Tainted", "Mind Rot", "Sloth", "Disintegration", "Tangled", "No Block", "Vital Spark", "Skittish"]
 
 # Icon position relative to its stack number, and sizes, as fractions of the window.
 ICON_DX, ICON_DY = -0.009, -0.012

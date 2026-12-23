@@ -119,8 +119,8 @@ def _rules(names: tuple[str, ...]) -> Rules:
     return Rules(**out) if out else NONE
 
 
-def after_card(r: Rules, kind: str, cost: int, exhausts: bool, attacks: int, skills: int, powers: int) -> Gain | None:
-    """attacks, skills: played this turn, with this card; powers: this fight. None: nothing happens."""
+def after_card(r: Rules, kind: str, cost: int, exhausted: int, attacks: int, skills: int, powers: int) -> Gain | None:
+    """exhausted: how many cards it exhausts, itself too. attacks, skills: played this turn, with this card; powers: this fight. None: nothing happens."""
     if r is NONE:
         return None
     g = Gain()
@@ -142,10 +142,9 @@ def after_card(r: Rules, kind: str, cost: int, exhausts: bool, attacks: int, ski
         g.block += r.power_block if powers == 1 else 0
     if cost >= 2:
         g.block += r.dear_block
-    if exhausts:
-        g.all += r.exhaust_all
-        if r.exhaust_one:
-            g.one.append(r.exhaust_one)
+    g.all += r.exhaust_all * exhausted
+    if r.exhaust_one:
+        g.one += [r.exhaust_one] * exhausted
     return g
 
 

@@ -46,6 +46,7 @@ class _Track:
     first: Seen
     sure: bool = False  # what was read has agreed with the pattern at least once, or the fight just began
     read: Seen | None = None  # the best look this turn
+    odd: bool = False  # a number read this turn fits none of its moves: the reading cannot be trusted
     did: set = field(default_factory=set)  # the moves it may have made last turn
 
 
@@ -146,7 +147,7 @@ class Foresight:
                 t.options = quiet
         t.did = t.options if t.sure else set()
         t.options = _after(m, t.options)
-        t.read = None
+        t.read, t.odd = None, False
 
     def _track(self, s: Seen, turn: int) -> _Track:
         for t in self.tracks:
@@ -180,14 +181,18 @@ class Foresight:
             if s.hp <= 0 or not s.name:
                 continue
             t = self.now[i] = self._track(s, turn)
+            m = self.monster(s.name)
             if s.attacks or s.sure_no:
+                t.odd |= bool(s.attacks and m and t.sure and t.options and not any(_fits(m, k, s) for k in t.options))
                 t.read = s
                 continue
-            m = self.monster(s.name)
             if t.read is not None and t.read.attacks:
                 # The number of the bot's own hit, floating over the enemy, has been read as an attack too: only a
                 # number that one of the moves it may be making explains is kept.
-                if m and any(_fits(m, k, t.read) for k in t.options):
+                # One that fits is not believed either after one that cannot be, if a move without an attack is possible
+                # (Knowledge Demon, run 7: 82, then 15, then nothing; it did not attack).
+                quiet = t.odd and any(not is_attack(_move(m, k)) for k in t.options) if m else False
+                if m and not quiet and any(_fits(m, k, t.read) for k in t.options):
                     out[i] = Doubt(t.read.damage, t.read.hits, "the number read earlier this turn", "turn")
                 continue
             t.read = t.read or s

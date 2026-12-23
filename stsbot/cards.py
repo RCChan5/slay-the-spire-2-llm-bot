@@ -39,6 +39,13 @@ class Effects:
     upgrades_hand: bool = False  # "Upgrade a card in your Hand" (Armaments)
     clears_hand: int = 0  # how many cards from the hand it discards or exhausts ("Exhaust 1 card", ...)
     cheaper: int = 0  # "Costs N less for each Attack played this turn" (Stomp)
+    exhausts_hand: str = ""  # "other": every card in hand but Attacks is exhausted (Second Wind); "all" (Fiend Fire, Stoke)
+    per_exhausted: bool = False  # its block, hits or draws count once for each of them
+    spent_block: int = 0  # more block and energy if a card was exhausted this turn (Evil Eye, Forgotten Ritual)
+    spent_energy: int = 0
+    attack_energy: int = 0  # energy for each Attack in hand (Expect a Fight)
+    rage: int = 0  # block for each Attack played after it this turn (Rage)
+    twice_vulnerable: bool = False  # hits twice if the enemy is Vulnerable (Dismantle)
     unplayable: bool = False
     known: bool = False  # text was read and at least one effect understood
     text: str = ""
@@ -75,6 +82,20 @@ def parse(text: str, kind: str = "") -> Effects:
     if kind == "Power":  # what it does on later turns or on a trigger does not happen when it is played
         t = re.sub(r"(At the (start|end) of (your|each) turn|Whenever|The first time)\b[^.]*\.?|"
                    r"[^.]*at the start of (each|your) turn\.?", "", t, flags=re.I)
+    else:  # sentences that act only later or under a condition are read on their own
+        m = re.search(r"Exhaust (all non-?\s?Attack cards in )?your Hand|Exhaust all non-?\s?Attack", t, re.I)
+        if m:
+            e.exhausts_hand = "other" if "non" in m.group(0).lower() else "all"
+            e.per_exhausted = bool(re.search(r"for each (card )?Exhausted|for each card", t, re.I))
+        ritual = r"[^.]*\bif you(?: have)? Exhausted a card this turn[^.]*\.?"
+        for part in re.findall(ritual, t, re.I):
+            e.spent_block += _num(r"gain (?:another )?(\d+) Block", part)
+            e.spent_energy += _num(r"gain (\d+) Energy", part)
+        e.attack_energy = _num(r"Gain\s*(\d+)\s*Energy for each Attack in your Hand", t)
+        e.rage = _num(r"Whenever you play an Attack this turn, gain (\d+) Block", t)
+        e.twice_vulnerable = bool(re.search(r"If the enemy is Vulnerable, hits twice", t, re.I))
+        t = re.sub(ritual + r"|Whenever you (?:are attacked|play an Attack|gain Block) this turn[^.]*\.?|"
+                   r"If you lost HP this turn[^.]*\.?|Gain\s*\d+\s*Energy for each Attack in your Hand\.?", "", t, flags=re.I)
     e.damage = _num(r"Deal\s*(\d+)\s*damage", t)
     e.hits = _num(r"(\d+)\s*times", t) or (2 if re.search(r"damage twice", t, re.I) else 1)
     e.all_enemies = bool(re.search(r"ALL enem", t, re.I))
@@ -103,7 +124,8 @@ def parse(text: str, kind: str = "") -> Effects:
     e.condition = m.group(1).strip() if m else ""
     e.unplayable = bool(re.search(r"Unplayable", t, re.I)) or kind in ("Curse", "Status")
     e.known = e.unplayable or any((e.damage, e.block, e.vulnerable, e.weak, e.strength, e.draw, e.energy,
-                                   e.upgrades_hand, e.clears_hand))
+                                   e.upgrades_hand, e.clears_hand, e.exhausts_hand, e.spent_block,
+                                   e.spent_energy, e.attack_energy, e.rage))
     if kind == "Power":
         e.known = True  # powers are valued as a whole by the planner
     return e

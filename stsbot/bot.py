@@ -1392,6 +1392,7 @@ class Bot:
             c.relics = relic_rules(self.relics)
         c.attacks, c.skills = self.watch.kinds["Attack"], self.watch.kinds["Skill"]
         c.played, c.powers = self.watch.cards, self.watch.powers
+        c.exhausted, c.rage = self.watch.exhausted, self.watch.rage
         if self.play and c.hand:
             self.move(*REST)
             pause(0.1)

@@ -242,6 +242,14 @@ def _enemy_lines(c: Combat, names: list[str]) -> list[str]:
         if "Intangible" in e.statuses:
             out.append("   INTANGIBLE: every hit on it deals only 1 damage this turn. Spend the energy on block, Powers and "
                        "getting rid of bad cards; keep big attacks for later.")
+        thorns = e.statuses.get("Thorns", 0)
+        if thorns:
+            out.append(f"   THORNS {thorns}: every hit of an Attack on it costs you {thorns} HP, the killing one too, and a "
+                       "multi-hit attack pays for each hit. Attack with few big hits, or spend the turn on block and Powers.")
+        spark = e.statuses.get("Vital Spark", 0)
+        if spark:
+            out.append(f"   VITAL SPARK {spark}: every Skill you play makes each enemy hit this turn deal {spark} more. "
+                       "Against a multi-hit attack a small block card can cost more than it blocks.")
         cap = e.statuses.get("Hard to Kill", 0)
         if cap:
             out.append(f"   HARD TO KILL {cap}: no single hit takes more than {cap} HP. Big hits (Bash, Ultimate Strike) "
@@ -286,6 +294,8 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
     if c.double_in == 0:
         lines.insert(2, "The FIRST block card you play now gives DOUBLE its block (a relic), the others do not: play the one "
                         "with the most block first.")
+    if c.plays_left < 99:
+        lines.insert(2, f"You can play only {c.plays_left} more card(s) this turn: choose the ones that matter most.")
     if c.tender:
         lines.insert(2, "TENDER: each card you play lowers your Strength and Dexterity by 1 until the end of the turn. The first "
                         "card counts in full, the second gives 1 less damage per hit and 1 less block, the third 2 less. Play "
@@ -347,6 +357,8 @@ class FightChoice:
 
 
 def _match_card(name: str, c: Combat, energy: int) -> int | None:
+    if not c.plays_left:
+        return None  # Sloth, or Velvet Choker
     names = [h.name for h in c.hand]
     if name in names:
         i = names.index(name)

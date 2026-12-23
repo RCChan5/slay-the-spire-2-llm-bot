@@ -55,6 +55,10 @@ POWERS = {"strength": (r"start of your turn, gain (\d+) Strength", "Demon Form")
           "jugger": (r"Whenever you gain Block, deal (\d+) damage", "Juggernaut")}
 
 
+# What monsters put on the player for the rest of the fight
+CURSES = ("Mind Rot", "Sloth", "Disintegration", "No Block")
+
+
 def powers_of(text: str) -> tuple:
     found = ((k, re.search(rx, text, re.I)) for k, (rx, _) in POWERS.items())
     return tuple((k, int(m.group(1)) if m.group(1).isdigit() else 1) for k, m in found if m)
@@ -78,13 +82,16 @@ def card_rule(name: str, saved: tuple[str, str] | None = None) -> CardRule | Non
 
 
 class Foe:
-    __slots__ = ("m", "hp", "max_hp", "block", "strength", "vuln", "weak", "state", "shown", "steam", "fuse", "ghost")
+    __slots__ = ("m", "hp", "max_hp", "block", "strength", "vuln", "weak", "state", "shown", "steam", "fuse", "ghost",
+                 "thorns", "spark")
 
     def __init__(self, m: dict | None, hp: int, max_hp: int, state: str | None = None):
         self.m, self.hp, self.max_hp, self.state = m, hp, max_hp, state
         self.block = self.strength = self.vuln = self.weak = 0
         self.steam = 0  # Steam Eruption: it explodes for this a turn after it falls (giant.py)
         self.ghost = 0  # Intangible: turns in which every hit on it deals 1
+        self.thorns = 0  # damage to the player for every hit of an Attack
+        self.spark = 0  # Vital Spark: what a Skill adds to every enemy hit this turn
         self.fuse = 0  # fallen: the player's turns until it explodes
         self.shown: tuple[int, int] | None = None  # this turn's attack as read on screen: (damage, hits)
 
@@ -114,11 +121,15 @@ class Fight:
         self.double_every = 0
         self.relics = NONE
         self.skills = self.played = 0  # this turn, as attacks
+        self.spent = False  # a card was exhausted this turn
+        self.rage = 0  # Rage: block for each Attack this turn
         self.power_cards = 0  # Powers played this fight
         self.flower = 0  # Happy Flower: turns since its last energy
         self.puzzle = True  # Centennial Puzzle has not acted yet
         self.clay = 0  # Self-Forming Clay: block for the next turn
         self.next_energy = self.next_draw = 0  # what this turn earned for the next one
+        self.taint = 0  # Tainted since the intents were read
+        self.curses: dict[str, int] = {}  # CURSES the player has
         self.turn = 0
 
     def fork(self, rng: random.Random) -> "Fight":
@@ -149,7 +160,8 @@ class Fight:
         self.energy = self.max_energy + self.powers.get("energy", 0) + self.next_energy + (self.energy if r.keeps_energy and t > 1 else 0)
         self.strength += self.powers.get("strength", 0)
         self.doubled = False
-        self.attacks = self.skills = self.played = 0
+        self.attacks = self.skills = self.played = self.rage = 0
+        self.spent = False
         self.strength += self.tendered
         self.dexterity += self.tendered
         self.tendered = 0
@@ -160,7 +172,7 @@ class Fight:
         if self.powers.get("mantle"):
             self.hp -= 1
             self.gain_block(self.powers["mantle"])
-        cards = 5 + self.next_draw
+        cards = 5 + self.next_draw - self.curses.get("Mind Rot", 0)
         self.next_energy = self.next_draw = 0
         if r is not NONE:
             cards += r.each_draw + (r.early_draw if t <= 3 else 0) + (r.fourth_draw if t % 4 == 0 else 0)
@@ -222,10 +234,16 @@ class Fight:
             self.relics.upgraded_damage if name.endswith("+") and e.kind == "Attack" else 0)
         damage = max(0, e.damage + self.strength + more) if e.damage else 0
         block = max(0, e.block + self.dexterity) if e.block else 0
+        more = max(0, e.spent_block + self.dexterity) if e.spent_block else 0
         return replace(e, damage=int(damage * 0.75) if self.weak else damage,
-                       block=int(block * 0.75) if self.frail else block)
+                       block=int(block * 0.75) if self.frail else block,
+                       spent_block=int(more * 0.75) if self.frail else more)
 
     def attack(self, f: Foe) -> tuple[int, int]:
+        damage, hits = self._attack(f)
+        return damage + self.taint if damage else 0, hits
+
+    def _attack(self, f: Foe) -> tuple[int, int]:
         if f.shown is not None:
             return f.shown
         more = (0.75 if f.weak else 1.0) * (1.5 if self.vuln else 1.0)
@@ -254,10 +272,12 @@ class Fight:
                 foes.append(Enemy(giant.STAND_IN_HP, giant.STAND_IN_HP, 0.0, 0.0, now, 1, statuses={giant.ERUPTING: now}))
                 continue
             foes.append(Enemy(max(0, f.hp), f.max_hp, 0.0, 0.0, damage, hits, block=f.block,
-                              statuses={k: n for k, n in (("Vulnerable", f.vuln), ("Intangible", f.ghost)) if n}))
+                              statuses={k: n for k, n in (("Vulnerable", f.vuln), ("Intangible", f.ghost),
+                                                        ("Thorns", f.thorns), ("Vital Spark", f.spark)) if n}))
         return Combat(self.hp, self.max_hp, self.block, self.energy, self.max_energy, self.turn, hand, foes,
-                      tender=self.tender, double_in=self.double_in, double_every=self.double_every, relics=self.relics,
-                      attacks=self.attacks, skills=self.skills, played=self.played, powers=self.power_cards)
+                      statuses=dict(self.curses), tender=self.tender, double_in=self.double_in,
+                      double_every=self.double_every, relics=self.relics, attacks=self.attacks, skills=self.skills,
+                      played=self.played, powers=self.power_cards, exhausted=self.spent, rage=self.rage)
 
     def play(self, i: int, target: int | None) -> bool:
         """One card. True if it drew cards."""
@@ -269,6 +289,15 @@ class Fight:
             hits, self.energy = max(1, e.hits) * self.energy, 0
         else:
             self.energy -= cost
+        gone = [n for n in self.hand if e.exhausts_hand == "all" or self.rules[n].effects.kind != "Attack"] if e.exhausts_hand else []
+        for n in gone:
+            self.hand.remove(n)
+        times = len(gone) if e.per_exhausted else 1
+        hits = hits * times if e.damage else hits
+        gives = e.energy + (e.spent_energy if self.spent else 0) + e.attack_energy * sum(
+            self.rules[n].effects.kind == "Attack" for n in self.hand)
+        shield = e.block * times + (e.spent_block if self.spent else 0)
+        self.spent |= bool(gone) or r.exhausts
         self.attacks += e.kind == "Attack"
         self.skills += e.kind == "Skill"
         self.power_cards += e.kind == "Power"
@@ -276,17 +305,27 @@ class Fight:
         self.hp -= e.self_loss
         hit = [f for f in self.foes if f.hp > 0] if e.all_enemies else [self.foes[target]] if target is not None else []
         for f in hit:
-            for _ in range(hits if e.damage else 0):
+            twice = 2 if e.twice_vulnerable and f.vuln else 1
+            for _ in range(hits * twice if e.damage else 0):
                 if f.hp > 0:
                     d = int(e.damage * (1.5 + self.relics.vulnerable)) if f.vuln else e.damage
                     self.hurt(f, max(d, f.block + self.relics.boot) if d > f.block else d)
+                    if f.thorns and e.kind != "Potion":
+                        soak = min(self.block, f.thorns)
+                        self.block -= soak
+                        self.lost(f.thorns - soak)
             f.vuln += e.vulnerable
             f.weak += e.weak
-        self.gain_block(e.block, card=True)
+        self.gain_block(0 if self.curses.get("No Block") else shield, card=True)
+        if e.kind == "Skill":
+            self.taint += sum(f.spark for f in self.foes if f.hp > 0)
+        if e.kind == "Attack":
+            self.gain_block(self.rage)
+        self.rage += e.rage
         self.strength += e.strength
         for k, n in r.powers:
             self.powers[k] = self.powers.get(k, 0) + n
-        self.energy += e.energy
+        self.energy += gives
         self.keeps_block |= name.startswith("Barricade")
         if name.startswith("Anger"):
             self.discard.append(name)
@@ -294,15 +333,17 @@ class Fight:
             self.discard.append(name)
         elif r.exhausts and self.powers.get("ash"):
             self.gain_block(self.powers["ash"])
+        if gone and self.powers.get("ash"):
+            self.gain_block(self.powers["ash"] * len(gone))
         if self.tender:
             self.strength, self.dexterity, self.tendered = self.strength - 1, self.dexterity - 1, self.tendered + 1
-        g = after_card(self.relics, e.kind, hits if r.x_cost else cost, r.exhausts, self.attacks, self.skills, self.power_cards)
+        g = after_card(self.relics, e.kind, hits if r.x_cost else cost, len(gone) + r.exhausts, self.attacks, self.skills, self.power_cards)
         if g:
             self.gain_block(g.block)
             self.strength += g.strength
             self.dexterity += g.dexterity
             self.relic_hits(g)
-        draw = 0 if self.relics.no_draw else e.draw + (g.draw if g else 0)
+        draw = 0 if self.relics.no_draw else e.draw * times + (g.draw if g else 0)
         self.pull(draw)
         return bool(draw)
 
@@ -323,6 +364,11 @@ class Fight:
         if self.powers.get("plating"):
             self.gain_block(self.powers["plating"])
             self.powers["plating"] -= 1
+        self.taint = 0
+        if burn := self.curses.get("Disintegration", 0):
+            soak = min(self.block, burn)
+            self.block -= soak
+            self.lost(burn - soak)
         for f in self.foes:
             f.fuse -= f.fuse > 0
             if f.steam and f.hp <= 0 and not f.fuse:  # it explodes now
@@ -356,6 +402,8 @@ class Fight:
                 f.steam += n
             elif on == "self" and power == "Intangible":
                 f.ghost = max(1, n - 1)  # the turn it is gained in counts, and it covers the player's next one
+            elif on == "self" and power == "Thorns":
+                f.thorns = max(0, f.thorns + n)
             elif on == "player" and power == "Tender":
                 self.tender = True
             elif on == "self" and power in ("Strength", "Ritual"):
@@ -427,6 +475,7 @@ def from_screen(c: Combat, deck, states: list[set], names: list[str], rng: rando
         f.block, f.strength = e.block, e.statuses.get("Strength", 0)
         f.vuln, f.weak = e.statuses.get("Vulnerable", 0), e.statuses.get("Weak", 0)
         f.ghost = e.statuses.get("Intangible", 0)
+        f.thorns, f.spark = e.statuses.get("Thorns", 0), e.statuses.get("Vital Spark", 0)
         f.steam = e.statuses.get(giant.POWER, 0) or (giant.Eruption.expected(c.turn) if name == giant.NAME else 0)
         f.shown = (e.intent_damage if e.incoming else 0, e.intent_hits)
         foes.append(f)
@@ -439,8 +488,10 @@ def from_screen(c: Combat, deck, states: list[set], names: list[str], rng: rando
     f.vuln, f.weak, f.frail = s.get("Vulnerable", 0), s.get("Weak", 0), s.get("Frail", 0)
     f.powers = {k: s[shown] or 1 for k, (_, shown) in POWERS.items() if shown in s}
     f.keeps_block = "Barricade" in s
+    f.curses = {k: s[k] for k in CURSES if s.get(k)}
     f.hand = [h.name for h in c.hand]
     f.relics, f.skills, f.played, f.power_cards = c.relics, c.skills, c.played, c.powers
+    f.spent, f.rage = c.exhausted, c.rage
     f.flower = rng.randrange(max(1, c.relics.third_energy))  # its count is not read
     f.puzzle = c.turn <= 2  # most likely it has acted by then
     f.attacks = max([c.attacks] + [(r.cost - h.cost) // r.effects.cheaper for h in c.hand

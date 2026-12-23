@@ -310,5 +310,35 @@ check("a number under the bar is a status, also zoomed out", fight_of(0.68, ("3"
 check("one beside the bar is block, both are read", fight_of(0.68, ("8", 0.19, 0.679), ("3", 0.21, 0.717)), (8, [3]))
 check("the usual size", fight_of(0.698, ("5", 0.187, 0.697), ("2", 0.207, 0.738)), (5, [2]))
 
+# Cards whose effect depends on the hand or on what was played before (run 7: Second Wind).
+SW = ("Second Wind", 1, "Exhaust all non-Attack cards in your Hand. Gain 5 Block for each card Exhausted.", "Skill")
+
+
+def played(cards, energy, damage=30, foe=99, **more):
+    c = Combat(50, 80, 0, energy, 3, 3, hand(*cards), [Enemy(foe, 99, 0.75, 0.7, damage, 1)], **more)
+    p = plan_turn(c)
+    return [c.hand[a.card].name for a in p.actions], p
+
+
+check("Second Wind with two block cards", played([SW, D, D], 1)[1].block_after, 10)
+check("only Attacks in hand: it gives nothing", played([SW, S], 1)[0], ["Strike"])
+check("what it exhausts cannot be played any more", len(played([SW, D], 3, 0)[0]) < 2 or played([SW, D], 3)[0] == ["Defend"], True)
+FF = ("Fiend Fire", 2, "Exhaust your Hand. Deal 7 damage for each card Exhausted.", "Attack")
+check("Fiend Fire hits once for each card", "deal 21" in played([FF, S, S, D], 2, 0)[1].why, True)
+RITUAL = ("Forgotten Ritual", 1, "If you Exhausted a card this turn, gain 3 Energy.", "Skill")
+check("no energy without an exhausted card", played([RITUAL, S, S], 1, 0)[0], ["Strike"])
+check("energy after one", len(played([RITUAL, S, S], 1, 0, exhausted=True)[0]), 3)
+EYE = ("Evil Eye", 1, "Gain 8 Block. Gain another 8 Block if you have Exhausted a card this turn.", "Skill")
+check("Evil Eye", [played([EYE], 1, exhausted=x)[1].block_after for x in (False, True)], [8, 16])
+RAGE = ("Rage", 0, "Whenever you play an Attack this turn, gain 3 Block.", "Skill")
+check("Rage gives block for the Attacks after it", (played([S, RAGE, S], 2)[0][0], played([S, RAGE, S], 2)[1].block_after), ("Rage", 6))
+check("Rage alone gives none", played([RAGE], 0)[1].block_after, 0)
+EXPECT = ("Expect a Fight", 2, "Gain 1 Energy for each Attack in your Hand.", "Skill")
+check("Expect a Fight", "deal 18" in played([EXPECT, S, S, S], 2, 0)[1].why, True)
+DIS = ("Dismantle", 1, "Deal 8 damage. If the enemy is Vulnerable, hits twice.", "Attack")
+check("Dismantle after Bash", played([DIS, ("Bash", 2, "Deal 8 damage. Apply 2 Vulnerable.", "Attack")], 3, 0)[1].why[:7], "deal 32")
+FLAME = parse("Gain 12 Block. Whenever you are attacked this turn, deal 4 damage back.", "Skill")
+check("Flame Barrier needs no target", (FLAME.block, FLAME.damage, FLAME.needs_target), (12, 0, False))
+
 print(f"test_planner: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
