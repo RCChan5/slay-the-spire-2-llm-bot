@@ -27,6 +27,7 @@ import numpy as np
 from . import inputs
 from . import now as doing
 from .cards import doubled_digit, effects_for, fill_from_known
+from .cardtext import derive
 from .ocr import Ocr
 from .draft import choose
 from .mapdraw import IMAGES, draw_on_map, pick_picture
@@ -251,6 +252,8 @@ class Bot:
         self.ocr = Ocr()
         self.win: GameWindow | None = None
         self.text_cache: dict[tuple[int, str], tuple[str, str]] = {}
+        self.text_last: dict[str, tuple] = {}  # card name -> (its key, kind, text) as last hovered
+        self.text_proof: dict[tuple, dict[str, bool]] = {}  # statuses -> do worked-out "damage", "block" fit a hovered card?
         self.text_turn: int | None = None  # the turn whose card texts were checked (see recheck_texts)
         self.last_pointer: tuple[int, int] | None = None
         self.turns_played = 0
@@ -455,7 +458,7 @@ class Bot:
         self.remember_pointer()
         self.solo.doubt(time.time())  # or have opened another run
         self.single = False
-        self.text_cache.clear()  # the user may have played cards meanwhile
+        self.forget_texts()  # the user may have played cards meanwhile
         self.watch.turn = self.watch.ended = None  # or turns
         self.intent_cache.clear()
         self.clear_intents.clear()
@@ -530,6 +533,24 @@ class Bot:
                 (c.double_in == 0) + (self.watch.unmovable and not self.watch.guarded))
         return card.name, tuple(sorted((k, v) for k, v in c.statuses.items() if k in TEXT_STATUSES)), more
 
+    def forget_texts(self) -> None:
+        self.text_cache.clear()
+        self.text_last.clear()
+        self.text_proof.clear()
+
+    def derived_text(self, card: Card, key: tuple) -> tuple[str, str, set[str]] | None:
+        """The card's (kind, text, kinds of numbers) worked out from its last read, when only Strength, Dexterity, Weak or
+        Frail changed since (cardtext.py). None: hover it."""
+        last = self.text_last.get(card.name)
+        known = cx.card(card.name) if last and cx.available() else None
+        if not known or cx.proper_name(card.name) != card.name or last[0][2] != key[2] or self.watch.tender or key[2][1]:
+            return None
+        before, now = dict(last[0][1]), dict(key[1])
+        if {*before, *now} - {"Strength", "Dexterity", "Weak", "Frail"}:
+            return None
+        got = derive(last[1], last[2], before, now, known.get("text_upgraded" if card.name.endswith("+") else "text") or "")
+        return (last[1], *got) if got else None
+
     def recheck_texts(self, c: Combat) -> None:
         """Once a turn, read one attack again: a status drawn without a number (Shrink: 30% less damage) is not
         noticed otherwise, and the card texts kept from the turn before would promise too much damage."""
@@ -543,13 +564,14 @@ class Bot:
             if not before:
                 continue
             del self.text_cache[key]
+            self.text_last.pop(card.name, None)  # really hover it
             new = self.card_text(c, card)
             now = re.findall(r"(\d+)\s*damage", new[1], re.I)
             if not now:  # not read this time
                 self.text_cache[key] = old
             elif now != before:
                 self.say(f"  {card.name} now does {now[0]} damage instead of {before[0]}: reading the cards again")
-                self.text_cache.clear()
+                self.forget_texts()
                 self.text_cache[key] = new
             return
 
@@ -561,6 +583,11 @@ class Bot:
         if not self.play:
             # Advise mode never moves the mouse; known starter text is used instead.
             return "", ""
+        worked_out = self.derived_text(card, key)
+        proof = self.text_proof.setdefault(key[1:], {})
+        if worked_out and all(proof.get(what) for what in worked_out[2]):  # one of each kind was hovered and fitted
+            self.text_cache[key] = worked_out[:2]
+            return worked_out[:2]
         self.move(card.x, 0.9)
         img = self.hover_wait((max(0, card.x - 0.11), min(1, card.x + 0.11), 0.6, 0.975), timeout=0.7)
         H, W = img.shape[:2]
@@ -579,6 +606,12 @@ class Bot:
         # scrambled: "end your the of At turn, ... take 3 inyour damage").
         out = (kind, join_text(parts, img.shape[0]))
         self.text_cache[key] = out
+        if out[1]:
+            self.text_last[card.name] = key, *out
+            if worked_out:
+                fits = re.findall(r"\d+", out[1]) == re.findall(r"\d+", worked_out[1])
+                for what in worked_out[2]:
+                    proof[what] = fits and proof.get(what, True)
         return out
 
     # ---------- combat details: small numbers, intents, statuses
@@ -3109,7 +3142,7 @@ class Bot:
             self.doubts_checked.clear()
             self.statuses.unknown.clear()
             self.slot_cache.clear()
-            self.text_cache.clear()
+            self.forget_texts()
         if note and note != self.last_note:
             self.say("note: " + note)
             self.log(kind="note", note=note)

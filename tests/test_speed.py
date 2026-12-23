@@ -65,6 +65,7 @@ b4 = Bot.__new__(Bot)
 b4.watch = botmod.TurnWatch()
 b4.play, b4.text_turn, b4.say, damage, hovers = True, 1, lambda m: None, 6, []
 b4.text_cache = {("Strike", (), ((), False)): ("Attack", "Deal 6 damage."), ("Bash", (), ((), False)): ("Attack", "Deal 8 damage. Apply 2 Vulnerable.")}
+b4.text_last, b4.text_proof = {}, {}
 def hover(c, card):
     hovers.append(card.name)
     b4.text_cache[b4.text_key(c, card)] = ("Attack", f"Deal {damage} damage.")
@@ -78,6 +79,54 @@ b4.recheck_texts(NS(turn=2, hand=hand, statuses={}, double_in=None))
 check("checked once a turn", len(hovers), 1)
 b4.recheck_texts(NS(turn=3, hand=hand, statuses={}, double_in=None))
 check("Shrink: less damage, so every card is read again", list(b4.text_cache.values()), [("Attack", "Deal 4 damage.")])
+
+# Texts after Strength changed: one card is hovered as proof, the others are worked out (run 16 hovered the whole hand).
+from stsbot.cardtext import derive, shown  # noqa: E402
+from stsbot.ocr import Line  # noqa: E402
+
+check("numbers on cards", [shown(6, 2, False), shown(6, 2, True), shown(5, -7, False)], [8, 6, 0])
+check("Strength and Weak on an attack that also blocks", derive("Attack", "Gain 5 Block. Deal 5 damage.", {}, {"Strength": 3, "Weak": 1, "Frail": 2},
+                                                                "Gain 5 Block.\nDeal 5 damage."), ("Gain 3 Block. Deal 6 damage.", {"damage", "block"}))
+check("no numbers that change", derive("Power", "Gain 2 Strength.", {}, {"Strength": 3}, "Gain 2 Strength."), ("Gain 2 Strength.", set()))
+check("these are hovered", [derive(k, t, b, {"Strength": 3}, p) for k, t, b, p in (
+    ("Attack", "Deal 14 damage. Strength affects this card 3 times.", {}, "Deal 14 damage. Strength affects this card 3 times."),
+    ("Attack", "Deal 9 damage.", {}, "Deal 6 damage."), ("Attack", "", {}, "Deal 6 damage."),
+    ("Attack", "Deal damage equal to your Block. (Deals 7 damage)", {}, "Deal damage equal to your Block."))], [None] * 4)
+
+TEXTS = {"Strike": ("Attack", "Deal {} damage.", 6), "Anger": ("Attack", "Deal {} damage. Add a copy of this card into your Discard Pile.", 6),
+         "Defend": ("Skill", "Gain {} Block.", 5), "Inflame": ("Power", "Gain 2 Strength.", 0)}
+
+
+def looks(*strengths, really=None):
+    """The cards hovered at each look at the hand, and the last texts. really: the Strength the game counts, if the one read
+    is wrong (a minus that is not seen)."""
+    b, out = Bot.__new__(Bot), []
+    b.play, b.watch, b.text_cache, b.text_last, b.text_proof = True, botmod.TurnWatch(), {}, {}, {}
+    b.move = lambda x, y: out[-1].append(names[round(x * 10)])
+    b.hover_wait = lambda *a, **k: np.zeros((100, 100, 3), np.uint8)
+    names, strength = list(TEXTS), 0
+
+    def read(crop):
+        kind, text, base = TEXTS[out[-1][-1]]
+        n = base + (strength if kind == "Attack" else 0)
+        return [Line(kind, (40, 0, 20, 5), 1.0), Line(text.format(n), (10, 8, 80, 5), 1.0)]
+    b.ocr = NS(read=read)
+    real = botmod.cx.available, botmod.cx.card, botmod.cx.proper_name
+    botmod.cx.available, botmod.cx.proper_name = lambda: True, lambda n: n
+    botmod.cx.card = lambda n: {"name": n, "type": TEXTS[n][0], "text": TEXTS[n][1].format(TEXTS[n][2])}
+    for s in strengths:
+        out.append([])
+        strength = s if really is None or not s else really
+        c = NS(statuses={"Strength": s} if s else {}, double_in=None)
+        texts = [b.card_text(c, NS(name=n, x=i / 10, y=0.8))[1] for i, n in enumerate(names)]
+    botmod.cx.available, botmod.cx.card, botmod.cx.proper_name = real
+    return out, texts[:2]
+
+
+check("Strength 1, then 3: one attack is hovered each time", looks(0, 1, 3),
+      ([["Strike", "Anger", "Defend", "Inflame"], ["Strike"], ["Strike"]],
+       ["Deal 9 damage.", "Deal 9 damage. Add a copy of this card into your Discard Pile."]))
+check("the proof does not fit: every attack is hovered", looks(0, 2, really=-2)[0][1], ["Strike", "Anger"])
 
 botmod.find_game = lambda: botmod.GameWindow(1, "g", 0, 0, 1920, 1080)
 botmod.set_state = lambda *a: None
