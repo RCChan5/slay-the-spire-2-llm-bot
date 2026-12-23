@@ -6,16 +6,23 @@ the best answer with it, 8.67 without) and the choice of the upgrade (4.81 again
 "ahead" (two reads of the same picture at once, ahead.py) is off until its speed and memory are measured on the Mac
 (python -m tools.speedcheck --ahead).
 "digits" (the digit matcher reads along and is compared, shadow.py) changes nothing the bot does; it is for measuring.
+"intents" (no tooltip for an attack number that is exactly what the enemy's order of moves says, and no second look at an enemy
+that by its order does not attack) is off until the logs show how often that is right: the bot notes it in every run
+(python -m tools.intentreport).
+"order" (what stays the same in a fight comes first in Qwen4's question, so that Ollama can keep it from the question before)
+is off until its time and answers are measured (python -m tools.ideasbench --order).
 "readers" (one model reads several groups of crops at once, ocr.py) is off until the Mac shows what it gains
 (python -m tools.speedcheck --readers).
+"trust" (no question to Qwen4 where the simulator's first plan is clearly the best, brain.simulator_sure) is off until
+tools/ideasbench.py and the logs (python -m tools.thinkreport --agree) show that nothing is lost.
 The environment variables STSBOT_OFF and STSBOT_ON switch by name, for example STSBOT_OFF=lookahead STSBOT_ON=boss."""
 
 from __future__ import annotations
 
 import os
 
-NAMES = ("patterns", "lookahead", "boss", "rules", "campfire", "relics", "winrates", "ahead", "digits", "readers")
-DEFAULT_OFF = {"boss", "campfire", "winrates", "ahead", "digits", "readers"}
+NAMES = ("patterns", "lookahead", "boss", "rules", "campfire", "relics", "winrates", "ahead", "digits", "readers", "trust", "intents", "order")
+DEFAULT_OFF = {"boss", "campfire", "winrates", "ahead", "digits", "readers", "trust", "intents", "order"}
 
 
 def _named(var: str) -> set[str]:

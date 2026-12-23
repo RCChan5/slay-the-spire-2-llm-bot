@@ -2,6 +2,8 @@
 
     python -m tools.ideasbench --make             # makes the questions, no model; minutes of processor time
     python -m tools.ideasbench [--minutes 9]      # asks the model each question without and with the help
+    python -m tools.ideasbench --settings         # the fights only, with other settings of the model
+    python -m tools.ideasbench --order            # the fights only, with and without "order": quality, seconds to the first word
 
 The questions come from made-up fights of the simulator (lookahead.Fight: the game's cards and monsters from context/, no
 relics, few powers). Each answer is scored by playing on: what it costs in HP, or in chances to finish the act, compared
@@ -167,7 +169,7 @@ def make(args):
 
 
 # ---------- asking
-def ask_fight(q, on):
+def ask_fight(q, on, build_plan=""):
     f, fs = rebuild(q)
     c, names = f.view(), q["foes"]
     for i, e in enumerate(c.enemies):
@@ -178,9 +180,9 @@ def ask_fight(q, on):
         options = la.ranked(c, options, tracked(q["deck"]).cards, [fs.states(i) for i in range(len(names))], names, 7)
         best = options[0]
     costs = [cost(f, p) for p in la.choices(f.view(), options_of(f)[1])]
-    if "simulator" in on:  # what is played when Qwen4 does not answer in time
+    if "simulator" in on or "trust" in on and brain.simulator_sure(c, options):  # what is played when Qwen4 is not asked, or gives no answer
         return max(0.0, cost(f, best) - min(costs)), " > ".join(c.hand[a.card].name for a in best.actions) or "end turn"
-    ch = brain.decide_fight(c, options, names, [], best)
+    ch = brain.decide_fight(c, options, names, [], best, build_plan=build_plan)
     if ch.source != "llm":
         return None
     actions, hand = [] if ch.action is None else [ch.action], [h.name for h in c.hand]
@@ -224,9 +226,65 @@ def ask_camp(q, on):
 
 SETS = {"fights": (ask_fight, [("none", ()), ("lookahead", ("patterns", "lookahead")),
                                ("lookahead+rules", ("patterns", "lookahead", "rules")),
-                               ("no Qwen4", ("patterns", "lookahead", "simulator"))]),
+                               ("no Qwen4", ("patterns", "lookahead", "simulator")),
+                               ("Qwen4 if close", ("patterns", "lookahead", "rules", "trust"))]),
         "picks": (ask_pick, [("none", ()), ("boss", ("boss",)), ("rules", ("rules",))]),
         "camps": (ask_camp, [("fixed order", ()), ("Qwen4", ("campfire", "boss", "rules"))])}
+
+
+HELP = ("patterns", "lookahead", "rules")
+# What is tried with --settings: (options, thinking). Qwen4's makers recommend the second for thinking
+# and the last for no thinking (recipes.vllm.ai/Qwen/Qwen4-35B-A3B).
+SETTINGS = {"as now": ({}, None),
+            "recommended": ({"temperature": 1.0, "top_p": 0.95, "top_k": 20}, None),
+            "no thinking": ({"temperature": 0.7, "top_p": 0.8, "top_k": 20, "presence_penalty": 1.5}, False)}
+
+
+def use(setting: str, options: dict, think: dict):
+    """Ask with one of SETTINGS from now on. options, think: what the bot uses."""
+    more, thinking = SETTINGS[setting]
+    llm.OPTIONS = {**options, **more}
+    llm.THINK = think if thinking is None else {m: thinking for m in think}
+
+
+def order_test(questions, end):
+    """Each fight question as the bot asks it and with "order", and then the question of the turn after, whose start Ollama may
+    still have from the one before. The seconds to the first word tell whether it does."""
+    plan = next((p for b in brain.builds() if (p := cx.build_section(b, "In fights"))), "")
+    arms, rows = {"as now": HELP, "order": (*HELP, "order")}, []
+    try:
+        for n, q in enumerate(questions):
+            row = {}
+            for arm in sorted(arms, reverse=bool(n % 2)):  # in turns, so that neither gains from being second
+                if time.time() + 3 * llm.TIMEOUT > end:
+                    raise TimeoutError
+                ideas.off = {i for i in ideas.NAMES if i not in arms[arm]}
+                got = ask_fight(q, arms[arm], plan)
+                r = {"seed": q["seed"], "arm": arm, "lost": got and round(got[0], 1), "seconds": llm.last["seconds"],
+                     "first": llm.last["first"]}
+                f, fs = rebuild(q)
+                f.follow(options_of(f)[0])
+                if got is None or f.over:
+                    break
+                c, (best, options) = f.view(), options_of(f)
+                brain.decide_fight(c, options, q["foes"], [], best, build_plan=plan)
+                if llm.last["error"] or not llm.last["first"]:
+                    break
+                row[arm] = {**r, "next_first": llm.last["first"], "next_seconds": llm.last["seconds"]}
+                print(f"{q['seed']} {arm:7s} worse than best by {r['lost']}, first word {r['first']:.2f} s, "
+                      f"a turn later {llm.last['first']:.2f} s", flush=True)
+            if len(row) == len(arms):
+                rows += row.values()
+    except (KeyboardInterrupt, TimeoutError) as e:
+        print("stopped early" if isinstance(e, KeyboardInterrupt) else "time is up", flush=True)
+    for arm in arms:
+        rs = [r for r in rows if r["arm"] == arm]
+        if rs:
+            mean = {k: sum(r[k] for r in rs) / len(rs) for k in ("lost", "first", "next_first", "seconds", "next_seconds")}
+            print(f"{arm:7s} {len(rs)} questions: worse than the best answer by {mean['lost']:.2f}; first word after {mean['first']:.2f} s, "
+                  f"a turn later {mean['next_first']:.2f} s; whole answers {mean['seconds']:.1f} and {mean['next_seconds']:.1f} s")
+    DATA.mkdir(exist_ok=True)
+    (DATA / "orderbench.json").write_text(json.dumps(rows, indent=1), encoding="utf-8")
 
 
 def stop(*_):
@@ -240,7 +298,12 @@ def main():
     ap.add_argument("--fights", type=int, default=30)
     ap.add_argument("--camps", type=int, default=16)
     ap.add_argument("--picks", type=int, default=18)
+    ap.add_argument("--settings", action="store_true", help="the fights only, with other settings of the model")
+    ap.add_argument("--order", action="store_true", help="the fights only, with the unchanging part of the question first")
     args = ap.parse_args()
+    if args.settings:
+        SETS.clear()
+        SETS["fights"] = (ask_fight, [(name, HELP) for name in SETTINGS])
     if args.make:
         return make(args)
     signal.signal(signal.SIGTERM, stop)
@@ -250,32 +313,38 @@ def main():
     llm.LIVE_FILE, llm.HISTORY_FILE = llm.DATA / "live.json", llm.DATA / "history.jsonl"
     end = time.time() + args.minutes * 60
     llm.warm_up()
-    ask, results, took = llm.ask, [], []
+    if args.order:
+        return order_test(json.loads(FILE.read_text(encoding="utf-8"))["fights"], end)
+    ask, results, took, wrote = llm.ask, [], [], []
+    options, think = llm.OPTIONS, llm.THINK
 
     def light(*a, **k):  # every question with the same short thinking, so that only the help differs
         ans = ask(*a, **{**k, "careful": False})
         took.append(llm.last["seconds"])
+        wrote.append(llm.last["wrote"])
         return ans
     llm.ask = light
-    data = json.loads(FILE.read_text(encoding="utf-8"))
+    data = {k: v for k, v in json.loads(FILE.read_text(encoding="utf-8")).items() if k in SETS}
     # mixed, so that a run that ends early still says something about each
     order, rest = [], {k: list(v) for k, v in data.items()}
     while any(rest.values()):
         for s, n in (("fights", 2), ("picks", 1), ("camps", 1)):
-            order += [(s, rest[s].pop(0)) for _ in range(min(n, len(rest[s])))]
+            order += [(s, rest[s].pop(0)) for _ in range(min(n, len(rest.get(s, []))))]
     try:
         for s, q in order:
             fn, arms = SETS[s]
             for arm, on in arms:
-                if time.time() + 45 > end:
+                if time.time() + 2 * llm.TIMEOUT > end:
                     raise TimeoutError
                 ideas.off = {n for n in ideas.NAMES if n not in on}
-                took.clear()
+                took.clear(), wrote.clear()
+                if args.settings:
+                    use(arm, options, think)
                 got = fn(q, on)
                 results.append({"set": s, "seed": q["seed"], "arm": arm, "lost": None if got is None else round(got[0], 1),
-                                "said": got and got[1], "seconds": round(sum(took), 1)})
+                                "said": got and got[1], "seconds": round(sum(took), 1), "wrote": sum(wrote)})
                 r = results[-1]
-                print(f"{s:6s} {q['seed']} {arm:16s} {r['seconds']:5.1f}s  worse than best by {r['lost']}  {r['said']}",
+                print(f"{s:6s} {q['seed']} {arm:16s} {r['seconds']:5.1f}s {r['wrote']:5} tokens  worse than best by {r['lost']}  {r['said']}",
                       flush=True)
     except (KeyboardInterrupt, TimeoutError) as e:
         print("stopped early" if isinstance(e, KeyboardInterrupt) else "time is up", flush=True)
@@ -288,9 +357,9 @@ def main():
             if rs:
                 print(f"{s:6s} {a:16s} {len(rs)} questions: worse than the best answer by {sum(r['lost'] for r in rs) / len(rs):.2f} on "
                       f"average, best or close {sum(r['lost'] < 1 for r in rs)}, "
-                      f"{sum(r['seconds'] for r in rs) / len(rs):.1f} s each; no answer {sum(r['lost'] is None for r in by[a].values())}")
+                      f"{sum(r['seconds'] for r in rs) / len(rs):.1f} s and {sum(r['wrote'] for r in rs) / len(rs):.0f} tokens each; no answer {sum(r['lost'] is None for r in by[a].values())}")
     DATA.mkdir(exist_ok=True)
-    (DATA / "ideasbench.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
+    (DATA / ("settingsbench.json" if args.settings else "ideasbench.json")).write_text(json.dumps(results, indent=1), encoding="utf-8")
 
 
 if __name__ == "__main__":

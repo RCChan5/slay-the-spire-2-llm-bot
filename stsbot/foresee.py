@@ -13,7 +13,9 @@ attack that did not come (a stun, a new phase).
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import copy
+import re
+from dataclasses import dataclass, field, replace
 
 from .newer import life
 
@@ -40,7 +42,7 @@ class Doubt:
     damage: int  # per hit, the least the possible moves deal
     hits: int
     move: str  # what the pattern says, for the log and the prompt
-    source: str  # "turn": a number read earlier this turn; "pattern": the order of its moves
+    source: str  # "turn": a number read earlier this turn; "pattern": the order of its moves; "digit": a lost first digit
 
 
 @dataclass
@@ -108,6 +110,14 @@ def _enter(m: dict, state: str | None, before: str | None = None, seen: tuple = 
     return out
 
 
+def _starts(m: dict) -> set:
+    """The moves of the first turn. Scrolls of Biting each begin with another one, which only the text says (runs 19, 21
+    and 22: an attack for 14 was counted that did not come)."""
+    if re.search(r"starts at a different move", " ".join(m.get("pattern") or []), re.I):
+        return {i for i, v in _states(m).items() if v.get("type") == "move" and i != STUN}
+    return _enter(m, _order(m).get("initial"))
+
+
 def _after(m: dict, options: set) -> set:
     out = set()
     for i in options:
@@ -129,6 +139,28 @@ def _fits(m: dict, i: str, s: Seen) -> bool:
     high = max(x["damage"], x.get("damage_asc") or 0) + s.strength
     same = s.hits >= x["hits"] if x.get("grows") else (x.get("hits") or 1) == s.hits
     return same and low <= s.damage and (bool(x.get("damage_growth")) or s.damage <= int((high + 2) * 1.5))
+
+
+def _exactly(m: dict, i: str, damage: int, hits: int) -> bool:
+    """Whether a number is just what this move shows, plain or changed by Vulnerable and Weak. Strength is not looked at:
+    with it the number differs, and a tooltip tells."""
+    x = _move(m, i)
+    if not is_attack(x) or not x.get("damage") or x.get("grows") or x.get("damage_growth") or (x.get("hits") or 1) != hits:
+        return False
+    return any(damage == int(d * k) for d in (x["damage"], x.get("damage_asc") or x["damage"]) for k in (1, 1.5, 0.75, 1.125))
+
+
+def whole_number(m: dict, options: set, s: Seen) -> int:
+    """The number an attack must show if what was read is the end of it, or 0. Byrdonis' 17 and 19 were read as 7 and 9 in
+    nearly every fight, and the bot blocked for that."""
+    if not 0 < s.damage < 10 or any(_fits(m, i, s) for i in options):
+        return 0
+    fit = [n for n in range(10 + s.damage, 100, 10) if any(_fits(m, i, replace(s, damage=n)) for i in options)]
+    shown = {(_move(m, i).get("damage") or 0) + s.strength for i in options}
+    if any(n in shown for n in fit):
+        return next(n for n in fit if n in shown)
+    # Changed by Weak, or by Strength that was not read: only if it attacks for sure.
+    return fit[0] if fit and all(is_attack(_move(m, i)) for i in options) else 0
 
 
 def _all_that_fit(m: dict, s: Seen) -> set:
@@ -157,10 +189,10 @@ class Foresight:
     def _begin(self, s: Seen, turn: int, missed: bool = False) -> _Track:
         m = self.monster(s.name) or {}
         fresh = life(m, s.max_hp)[1]  # its next life has moves of its own
-        start = fresh or _order(m).get("initial")
-        opts = _enter(m, start) if turn == 1 or fresh or comes_back(m) else set()  # a part that came back starts anew
+        start = _enter(m, fresh) if fresh else _starts(m)
+        opts = start if turn == 1 or fresh or comes_back(m) else set()  # a part that came back starts anew
         if missed and not opts:  # Whispering Earring plays turn 1 by itself: one move further
-            opts = _after(m, _enter(m, start))
+            opts = _after(m, start)
         return _Track(opts, s, sure=bool(opts))
 
     def _close(self, t: _Track, lost_more: bool | None) -> None:
@@ -224,6 +256,10 @@ class Foresight:
             if s.stunned and not s.attacks and m and STUN in _states(m):
                 t.options, t.sure, t.read, t.odd = {STUN}, True, s, False  # not the attack shown before it was hit
                 continue
+            whole = whole_number(m, t.options, s) if m and t.sure and s.attacks else 0
+            if whole:
+                out[i] = Doubt(whole, s.hits, "a number that ends in what was read", "digit")
+                s = seen[i] = replace(s, damage=whole)
             if s.attacks or s.sure_no:
                 t.odd |= bool(s.attacks and m and t.sure and t.options and not any(_fits(m, k, s) for k in t.options))
                 t.read = s
@@ -242,8 +278,27 @@ class Foresight:
             if want:
                 out[i] = Doubt(*want, "pattern")
         read = sum(s.damage * s.hits for s in seen if s.hp > 0)
-        self.last = (hp, block, read, read + sum(d.damage * d.hits for d in out.values()))
+        self.last = (hp, block, read, read + sum(d.damage * d.hits for d in out.values() if d.source != "digit"))
         return out
+
+    def peek(self, turn: int, seen: list[Seen], hp: int, block: int) -> "Foresight":
+        """What look() would make of this, in a copy: nothing is remembered."""
+        f = copy.copy(self)
+        f.tracks = copy.deepcopy(self.tracks)
+        f.look(turn, seen, hp, block)
+        return f
+
+    def shows(self, i: int, damage: int, hits: int) -> bool:
+        """Whether this enemy's order of moves, which has fitted so far, has an attack now that shows just this number."""
+        t = self.now.get(i)
+        m = self.monster(t.first.name) if t else None
+        return bool(m and t.sure and any(_exactly(m, k, damage, hits) for k in t.options))
+
+    def quiet(self, i: int) -> bool:
+        """Whether no move it may be making now is an attack, by an order of moves that has fitted so far."""
+        t = self.now.get(i)
+        m = self.monster(t.first.name) if t else None
+        return bool(m and t.sure and t.options and not any(is_attack(_move(m, k)) for k in t.options))
 
     def states(self, i: int) -> set:
         """The moves this enemy may be making now; empty if unknown."""

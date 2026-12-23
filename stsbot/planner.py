@@ -58,6 +58,9 @@ class Plan:
     why: str = ""
     ahead: str = ""  # how it compares over the next turns (lookahead.py)
     block_after: int = 0  # block once the plan is played (for the potion emergency check)
+    behind: float | None = None  # HP it costs more than the first plan over the next turns (lookahead.py; None: not compared)
+    lead: float | None = None  # only of the first plan: HP the next best one costs more
+    tries: int = 0  # how often the next turns were played
 
 
 @dataclass

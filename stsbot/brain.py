@@ -486,13 +486,16 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
     lines += _my_power_lines(c)
     lines += ["", "Enemies:"] + _enemy_lines(c, names)
     lines += potion_info
+    same = []  # what stays the same for the whole fight
     if relics:
-        lines += ["", "Relics: " + "; ".join(cx.relic_line(r) or r for r in relics)]
+        same += ["", "Relics: " + "; ".join(cx.relic_line(r) or r for r in relics)]
     if build_plan:
-        lines += ["", "The deck's build, how to play it in fights:", build_plan]
+        same += ["", "The deck's build, how to play it in fights:", build_plan]
     rules = learned_rules(build, "fight", names)
     if rules:
-        lines += ["", "Rules learned from past runs (follow them):"] + [f"- {r}" for r in rules]
+        same += ["", "Rules learned from past runs (follow them):"] + [f"- {r}" for r in rules]
+    # Ollama keeps a question only as far as the next one begins with the same words.
+    lines = same[1:] + [""] * bool(same) + lines if ideas.on("order") else lines + same
     at = len(lines)
     for p in options if incoming else []:
         d = describe(c, p)
@@ -620,6 +623,43 @@ def _wasted_block(c: Combat, e) -> bool:
                and (h.cost if h.cost is not None else 99) <= c.energy for h in c.hand)
 
 
+TRUST_LEAD = 3.0  # HP over the next turns
+TRUST_TRIES = 5  # of lookahead.SAMPLES
+
+
+def simulator_sure(c: Combat, options: list[Plan], potions=()) -> bool:
+    """Whether the simulator's first plan is so clearly the best that Qwen4 need not be asked (switch "trust", off until
+    tools/ideasbench and the logs show that nothing is lost). Never with potions to decide on or a card it does not know."""
+    best = options[0] if options else None
+    return (best is not None and bool(best.actions) and best.lead is not None and best.lead >= TRUST_LEAD
+            and best.tries >= TRUST_TRIES and not potions and all(h.effects and h.effects.known for h in c.hand))
+
+
+def simulator_choice(c: Combat, plan: Plan, reason: str) -> FightChoice:
+    """The simulator's whole plan as the choice."""
+    return FightChoice(plan.actions[0] if plan.actions else None, reason, "simulator",
+                       [(c.hand[s.card].name, s.target) for s in plan.actions[1:]])
+
+
+def compared(c: Combat, options: list[Plan], ch: FightChoice) -> dict:
+    """For the log: the simulator's first plan beside Qwen4's. same: the same cards at the same targets, in any order;
+    behind: HP Qwen4's plan costs more by the simulator's count, if the simulator had that plan too."""
+    def key(steps):
+        return sorted((n.rstrip("+"), -1 if t is None else t) for n, t in steps)
+
+    def cards(p):
+        return [(c.hand[a.card].name, a.target) for a in p.actions]
+    aimed = {h.name.rstrip("+") for h in c.hand if h.effects and h.effects.needs_target}
+    said = ([] if ch.action is None else [(c.hand[ch.action.card].name, ch.action.target)]) + [
+        (s[0], s[1] if s[0].rstrip("+") in aimed else None) for s in ch.rest if not isinstance(s, PotionStep)]
+    keys = [key(cards(p)) for p in options]
+    if not keys:
+        return {}
+    at = next((p for p, k in zip(options, keys) if k == key(said)), None)
+    return {"sim": describe(c, options[0]), "same": keys[0] == key(said), "lead": options[0].lead, "tries": options[0].tries,
+            "behind": None if at is None else at.behind, "potion": ch.potion is not None}
+
+
 def decide_fight(c: Combat, options: list[Plan], names: list[str], relics: list[str], fallback: Plan,
                  new_cards: list[str] = (), build_plan: str = "", potions=(), reason: str = "", slots: int = 3,
                  held: int = 0, nudge: bool = False, notes=(), build: str | None = None,
@@ -656,9 +696,7 @@ def decide_fight(c: Combat, options: list[Plan], names: list[str], relics: list[
     if kept is not None:
         return kept
     # The whole plan of the simulator, not only its first card: each card asked again, and could wait for the limit again.
-    a = fallback.actions[0] if fallback.actions else None
-    return FightChoice(a, "simulator (the LLM gave no legal play)", "simulator",
-                       [(c.hand[s.card].name, s.target) for s in fallback.actions[1:]])
+    return simulator_choice(c, fallback, "simulator (the LLM gave no legal play)")
 
 
 def _fight_answer(c: Combat, ans, fallback: Plan, attempt: int, potions) -> tuple[FightChoice | None, str]:

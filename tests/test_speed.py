@@ -360,6 +360,7 @@ def incoming_of(red, *texts, later=()):
     b, answers = Bot.__new__(Bot), list(texts)
     b.play, b.intent_cache, b.intent_seen, b.say, b.log = True, {}, {}, lambda m: None, lambda **k: None
     b.clear_intents, b.intent_read = {}, None
+    b.watch = NS(cards=1)  # in the middle of a turn
     b.tooltip = lambda *a: answers.pop(0)
     b.move, b.frame, b.crop_read = lambda *a: None, lambda: None, lambda *a: list(later)
     botmod.red_icon = lambda *a: red
@@ -384,6 +385,7 @@ def after_popup(later, sure=None):
     b = Bot.__new__(Bot)
     b.play, b.intent_cache, b.intent_seen, b.say, b.log, b.move = True, {}, {}, lambda m: None, lambda **k: None, lambda *a: None
     b.clear_intents, b.intent_read = ({(1, 0.48): sure} if sure else {}), None
+    b.watch = NS(cards=1)  # in the middle of a turn
     b.tooltip, b.frame, b.crop_read = lambda *a: "Z Z", lambda: None, lambda *a: later
     botmod.red_icon = lambda img, nx, ny: abs(ny - 0.528) < 0.001 and nx > 0.48
     real_pause, botmod.pause = botmod.pause, lambda s: None

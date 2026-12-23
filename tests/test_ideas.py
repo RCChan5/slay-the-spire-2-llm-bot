@@ -62,6 +62,30 @@ check("back at the start of the circle", look(4, hp=40), {})
 check("the tooltip says no attack: no doubt", look(5, sure_no=True, hp=40), {})
 check("unknown enemies are left alone", Foresight(MONSTERS.get).look(1, [Seen("Nobody", 30, 30)], 70, 0), {})
 
+# Byrdonis: 17, 19 (Strength 2) and 21 (Strength 4) were read as 7, 9 and 1 in nearly every fight
+BYRDONIS = {"name": "Byrdonis", "moves": [move("swoop", 17), move("peck", 3, 3)], "state_machine": machine(["swoop", "peck"])}
+SCROLL = {"name": "Scroll", "moves": [move("chomp", 14), move("teeth"), move("chew", 5, 2)],
+          "state_machine": machine(["chomp", "teeth", "chew"]), "pattern": ["Chomp -> More Teeth. Each scroll starts at a different move."]}
+birds = Foresight({"Byrdonis": BYRDONIS, "Scroll": SCROLL}.get)
+
+
+def bird(turn, damage, hits=1, strength=0):
+    return [(d.damage, d.hits, d.source) for d in birds.look(turn, [Seen("Byrdonis", 81, 81, damage, hits, strength)], 60, 0).values()]
+
+
+check("a lost first digit is put back by the order of moves",
+      [bird(1, 7), bird(1, 7), bird(2, 3, 3), bird(3, 9, strength=2), bird(4, 5, 3, 2), bird(5, 1, strength=4)],
+      [[(17, 1, "digit")]] * 2 + [[], [(19, 1, "digit")], [], [(21, 1, "digit")]])
+check("a right number stays, plain or weakened, and a weakened one gets its digit back", [bird(1, 17), bird(1, 12), bird(1, 2)],
+      [[], [], [(12, 1, "digit")]])
+check("enemies that each start with another move: no attack is made up on turn 1",
+      birds.look(1, [Seen("Scroll", 32, 32)], 73, 0), {})
+check("and what one is read to do sets its order", (birds.look(1, [Seen("Scroll", 32, 32, 14)], 73, 0),
+                                                   birds.look(2, [Seen("Scroll", 32, 32)], 59, 0)), ({}, {}))
+from stsbot.bot import lost_digit  # noqa: E402
+check("a tooltip cut off at its left edge", [lost_digit(*p) for p in ((7, 17), (9, 19), (17, 17), (12, 17), (17, 7), (0, 10))],
+      [True, True, False, False, False, False])
+
 # Aeonglass, run 21: Whispering Earring played turn 1, and turn 4's attack was not read
 for what, first in (("turn 1 never looked at", 2), ("nor turn 2", 3)):
     fs = Foresight(MONSTERS.get)
@@ -112,6 +136,7 @@ c = combat(["Strike", "Strike", "Defend", "Defend", "Bash"], 60, 20)
 options = []
 plan_turn(c, options)
 plans = la.ranked(c, options, deck, [{"smash"}], ["Test Ogre"], 1)
+check("the first plan knows its lead over the next best", (plans[0].behind, plans[0].tries > 0, plans[0].lead), (0.0, True, min(p.behind for p in plans[1:] if p.behind is not None)))
 check("different turns are compared", len(plans) >= 2 and plans[0].ahead.startswith("costs least"), True)
 check("the same question gives the same answer",
       [p.actions for p in la.ranked(c, options, deck, [{"smash"}], ["Test Ogre"], 1)], [p.actions for p in plans])
@@ -413,6 +438,80 @@ else:
     check("the boss's name from a tooltip", [boss_name(t, 1) for t in ("TEST OGRE awaits", "Test 0gre", "Map")],
           ["Test Ogre", "Test Ogre", ""])
     botmod.cx = real_cx
+
+# ---------- numbers and quiet enemies that need no second look (switch "intents")
+fs = Foresight(MONSTERS.get)
+kept = []
+for turn, damage, hits in ((1, 0, 1), (2, 20, 1), (3, 5, 2)):
+    f = fs.peek(turn, [Seen("Test Ogre", 60, 60, damage, hits)], 70, 0)
+    kept.append((f.quiet(0), f.shows(0, 20, 1), f.shows(0, 5, 2), f.shows(0, 26, 1), f.shows(0, 30, 1)))
+    before = fs.turn
+    look(turn, damage, hits, hp=70 if turn < 3 else 50)
+    kept.append(before)
+check("turn 1 quiet, turn 2 smash (30 when Vulnerable, never a misread 26), turn 3 jabs; peeking changes nothing", kept,
+      [(True, False, False, False, False), 0, (False, True, False, False, True), 1, (False, False, True, False, False), 2])
+check("an enemy without a known order is never trusted", (Foresight(MONSTERS.get).peek(4, [Seen("Test Ogre", 60, 60, 20)], 70, 0).shows(0, 20, 1),
+                                                         Foresight(MONSTERS.get).peek(1, [Seen("Nobody", 60, 60)], 70, 0).quiet(0)), (False, False))
+
+
+def first_look(number, on, played=0, turn=2, tooltip="intends to Attack for 20 damage"):
+    """The first look at a turn on which the Ogre should smash (turn 1: roar): tooltips asked for, waits, what is counted, the log."""
+    from stsbot import bot as botmod
+    b = botmod.Bot.__new__(botmod.Bot)
+    asked, waits, logged = [], [], []
+    b.play, b.intent_cache, b.intent_seen, b.clear_intents, b.intent_read, b.intent_retry = True, {}, {}, {}, None, 0
+    b.name_cache, b.watch = {(0.7, 60): "Test Ogre"}, types.SimpleNamespace(cards=played)
+    b.foresight = Foresight(MONSTERS.get)
+    if turn == 2:
+        b.foresight.look(1, [Seen("Test Ogre", 60, 60, x=0.7)], 70, 0)
+    b.say, b.log = lambda m: None, lambda **k: logged.append({k2: v for k2, v in k.items() if k2 in ("what", "used", "tooltip", "found")})
+    b.tooltip = lambda *a: asked.append(1) or tooltip
+    b.move, b.frame, b.crop_read = lambda *a: None, lambda: None, lambda *a: []
+    saved = botmod.red_icon, botmod.pause, botmod.cx, ideas.off
+    botmod.red_icon, botmod.pause = lambda *a: True, lambda s: waits.append(s)
+    botmod.cx = types.SimpleNamespace(available=lambda: True, monster=MONSTERS.get)
+    ideas.off = set() if on else {"intents"}
+    foe = Enemy(60, 60, 0.7, 0.7, number, 1, intent_pos=(0.7, 0.4) if number else None)
+    c = Combat(70, 80, 0, 3, 3, turn, [], [foe])
+    try:
+        b.intent_details(None, c)
+        b.reread_intents(c)
+    finally:
+        botmod.red_icon, botmod.pause, botmod.cx, ideas.off = saved
+    return len(asked), len(waits), foe.incoming, logged
+
+
+check("the expected attack needs no tooltip", first_look(20, True), (0, 0, 20, [{"what": "attack", "used": True}]))
+check("switched off: the tooltip is read, and the log compares", first_look(20, False),
+      (1, 0, 20, [{"what": "attack", "used": False, "tooltip": (True, 20, 1)}]))
+check("a tooltip that lost a digit does not replace the number", first_look(26, True, tooltip="6 damage. Aggressive This enemy intends to Attack for 6 damage"),
+      (1, 0, 26, [{}]))
+check("another number is hovered", first_look(26, True), (1, 0, 20, []))
+check("so is every number after a card was played", first_look(20, True, played=1), (1, 0, 20, []))
+check("no attack expected, none read: no second look", first_look(0, True, turn=1), (0, 0, 0, [{"what": "quiet", "used": True}]))
+check("switched off: looked at again, and logged", first_look(0, False, turn=1), (0, 1, 0, [{"what": "quiet", "used": False, "found": []}]))
+check("an attack expected and none read: looked at again", first_look(0, True), (0, 1, 0, []))
+
+from tools import intentreport  # noqa: E402
+check("the report's verdicts", [intentreport.verdict(r) for r in (
+    {"what": "attack", "number": [20, 1], "tooltip": [True, 20, 1]}, {"what": "attack", "number": [20, 1], "tooltip": [True, 26, 1]},
+    {"what": "attack", "number": [20, 1], "tooltip": [None, 0, 1]}, {"what": "quiet", "found": []}, {"what": "quiet", "found": [12]})],
+    ["right", "wrong", "unread", "right", "wrong"])
+
+# ---------- the unchanging part of Qwen4's question first (switch "order")
+asked, was = {}, ideas.off
+c = Combat(50, 80, 0, 3, 3, 2, [Card("Strike", 1, 0.5, 0.9)], [Enemy(60, 60, 0.7, 0.7, 20, 1)])
+for name in ("now", "order"):
+    ideas.off = {"order"} if name == "now" else set()
+    asked[name] = brain.fight_prompt(c, [], ["Test Ogre"], ["Anchor"], build_plan="Strength first.", notes=["This run: 2 fights."])
+ideas.off = was
+check("the order changes, not the words", sorted(l for l in asked["now"].splitlines() if l), sorted(l for l in asked["order"].splitlines() if l))
+check("the relics come first, then HP; as now HP is first", [asked[k].splitlines()[0][:7] for k in ("now", "order")], ["Turn 2.", "Relics:"])
+at = asked["order"].index("Turn 2.")
+c.hp, c.turn = 31, 3
+ideas.off = set()
+check("all before HP is the same a turn later", brain.fight_prompt(c, [], ["Test Ogre"], ["Anchor"], build_plan="Strength first.")[:at], asked["order"][:at])
+ideas.off = was
 
 print(f"test_ideas: {passed} passed, {failed} failed")
 raise SystemExit(1 if failed else 0)

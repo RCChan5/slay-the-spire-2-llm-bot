@@ -18,7 +18,7 @@ FIGHTS_SHOWN = 3
 PICKS_SHOWN = 3
 CHOICES_SHOWN = 2
 # The most the notes may add to a question. Kept small: a longer question makes the model think longer, and 5 of 53
-# fight questions already ran into the 20 s limit (measured on the Mac, 2026-12-22, before there were notes).
+# fight questions already ran into the limit, 20 s then (measured on the Mac, 2026-12-22, before there were notes).
 RUN_CHARS = 700
 FIGHT_CHARS = 700
 
