@@ -75,7 +75,10 @@ def card_rule(name: str, saved: tuple[str, str] | None = None) -> CardRule | Non
         (kind, text), cost, words = saved or KNOWN_TEXT[name.rstrip("+")], 2 if name.startswith("Bash") else 1, []
     else:
         return None
-    e = parse(" ".join(text.split()), kind)
+    text = " ".join(text.split())
+    if saved and (replay := re.search(r"(?:^|\.\s*)(Replay\s*\d*)\s*(?:\.|$)", saved[1])) and "Replay" not in text:
+        text += f" {replay.group(1)}."  # an enchantment: only this copy has it, not the card's own data
+    e = parse(text, kind)
     is_x = str(cost).upper() == "X"
     return CardRule(e, cost if isinstance(cost, int) else None, is_x, e.exhaust or "Exhaust" in words,
                     powers_of(e.text) if e.kind == "Power" else ())
@@ -308,13 +311,14 @@ class Fight:
             self.rules[n].effects.kind == "Attack" for n in self.hand)
         shield = e.block * times + (e.spent_block if self.spent else 0)
         self.spent |= bool(gone) or r.exhausts
-        self.attacks += e.kind == "Attack"
-        self.skills += e.kind == "Skill"
+        attacks, skills = self.attacks, self.skills  # before this card
+        self.attacks += e.plays * (e.kind == "Attack")
+        self.skills += e.plays * (e.kind == "Skill")
         self.power_cards += e.kind == "Power"
         self.played += 1
         self.hp -= e.self_loss
         hit = [f for f in self.foes if f.hp > 0] if e.all_enemies else [self.foes[target]] if target is not None else []
-        for f in hit:
+        for f in hit * e.plays:
             twice = 2 if e.twice_vulnerable and f.vuln else 1
             for _ in range(hits * twice if e.damage else 0):
                 if f.hp > 0:
@@ -326,11 +330,12 @@ class Fight:
                         self.lost(f.thorns - soak)
             f.vuln += e.vulnerable
             f.weak += e.weak
-        self.gain_block(0 if self.curses.get("No Block") else shield, card=True)
-        if e.kind == "Skill":
-            self.taint += sum(f.spark for f in self.foes if f.hp > 0)
-        if e.kind == "Attack":
-            self.gain_block(self.rage)
+        for _ in range(e.plays):
+            self.gain_block(0 if self.curses.get("No Block") else shield, card=True)
+            if e.kind == "Skill":
+                self.taint += sum(f.spark for f in self.foes if f.hp > 0)
+            if e.kind == "Attack":
+                self.gain_block(self.rage)
         self.rage += e.rage
         self.strength += e.strength
         for k, n in r.powers:
@@ -347,13 +352,17 @@ class Fight:
             self.gain_block(self.powers["ash"] * len(gone))
         if self.tender:
             self.strength, self.dexterity, self.tendered = self.strength - 1, self.dexterity - 1, self.tendered + 1
-        g = after_card(self.relics, e.kind, hits if r.x_cost else cost, len(gone) + r.exhausts, self.attacks, self.skills, self.power_cards)
-        if g:
-            self.gain_block(g.block)
-            self.strength += g.strength
-            self.dexterity += g.dexterity
-            self.relic_hits(g)
-        draw = 0 if self.relics.no_draw else e.draw * times + (g.draw if g else 0)
+        more = 0  # cards drawn by relics
+        for n in range(1, e.plays + 1):
+            g = after_card(self.relics, e.kind, hits if r.x_cost else cost, len(gone) + r.exhausts if n == 1 else 0,
+                           attacks + n, skills + n, self.power_cards)
+            if g:
+                self.gain_block(g.block)
+                self.strength += g.strength
+                self.dexterity += g.dexterity
+                self.relic_hits(g)
+                more += g.draw
+        draw = 0 if self.relics.no_draw else e.draw * times + more
         self.pull(draw)
         return bool(draw)
 
@@ -474,6 +483,8 @@ def from_screen(c: Combat, deck, states: list[set], names: list[str], rng: rando
     for d in deck:
         rules.setdefault(d.name, card_rule(d.name, (d.kind, d.text)))
     for h in c.hand:
+        if rules.get(h.name) is not None and h.effects is not None and h.effects.replay != rules[h.name].effects.replay:
+            rules[h.name] = card_rule(h.name, (h.effects.kind, h.effects.text)) or rules[h.name]
         if rules.get(h.name) is None:
             if h.effects is None:
                 return None

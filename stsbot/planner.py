@@ -214,11 +214,12 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
                 continue  # it would kill the player
             cost = card.cost if card.cost is not None else 99
             if e.cheaper:  # the cost read already counts the Attacks played before this plan
-                cost = max(0, cost - e.cheaper * sum(1 for j in used if hand[j].effects and hand[j].effects.kind == "Attack"))
+                cost = max(0, cost - e.cheaper * sum(hand[j].effects.plays for j in used if hand[j].effects and hand[j].effects.kind == "Attack"))
             hits = e.hits
             gone = [hand[j].effects for j in used if hand[j].effects and hand[j].effects.kind != "Potion"]
             less = len(gone) if c.tender and e.kind != "Potion" else 0  # Tender: 1 less for each card before it
-            attacks = c.attacks + sum(g.kind == "Attack" for g in gone) + (e.kind == "Attack")
+            attacks = c.attacks + sum(g.plays for g in gone if g.kind == "Attack")  # before this card
+            skills = c.skills + sum(g.plays for g in gone if g.kind == "Skill")
             rest = [j for j in range(len(hand)) if j != i and j not in used and j not in out]
             gone_now = [j for j in rest if (e.exhausts_hand == "all" or not _is_attack(hand[j]))
                         and not (hand[j].effects and hand[j].effects.kind == "Potion")] if e.exhausts_hand else []
@@ -227,10 +228,11 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
             if e.damage:
                 hits *= times
             gives = e.energy + (e.spent_energy if spent else 0) + e.attack_energy * sum(_is_attack(hand[j]) for j in rest)
-            agile = (attacks - (e.kind == "Attack")) // 3 - c.attacks // 3 if "dexterity" in relics.third_attack else 0
+            agile = attacks // 3 - c.attacks // 3 if "dexterity" in relics.third_attack else 0
             gain = max(0, e.block - less + agile) * times if e.block else 0
             if e.spent_block and spent:
                 gain += max(0, e.spent_block - less + agile)
+            again = gain * e.replay
             if gain and e.kind != "Potion" and not given:  # only the first block card is doubled
                 if c.double_in == 0:
                     gain *= 2
@@ -238,9 +240,10 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
                     gain *= 2
             now_given = given or bool(gain) and e.kind != "Potion"
             if c.statuses.get("No Block") and e.kind != "Potion":
-                gain = 0
+                gain = again = 0
+            gain += again
             if e.kind == "Attack":
-                gain += c.rage + sum(g.rage for g in gone)
+                gain += (c.rage + sum(g.rage for g in gone)) * e.plays
             if card.x_cost:  # X: all the energy left, once per energy
                 if energy < 1:
                     continue
@@ -257,8 +260,8 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
                            f.cap, f.thorns, f.spark, f.hits, f.asleep) for f in foes]
                 hit_targets = [j for j, f in enumerate(nf) if f.hp > 0] if e.all_enemies else ([t] if t is not None else [])
                 left, sting = block, stung
-                if e.damage:
-                    for j in hit_targets:
+                for j in hit_targets * e.plays:
+                    if e.damage:
                         potion = e.kind == "Potion"  # Strength and Vulnerable do not change a potion's damage
                         per = e.damage if potion else max(0, e.damage + strength - less)
                         if nf[j].vuln and not potion:
@@ -268,21 +271,21 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
                                 soak = min(left, nf[j].thorns)
                                 left, sting = left - soak, sting + nf[j].thorns - soak
                             nf[j].take(per, 0 if potion else relics.boot)
-                if sting > stung and sting + sum(hand[j].effects.self_loss for j in used | {i} if hand[j].effects) >= c.hp:
-                    continue  # it would kill the player
-                for j in hit_targets:
                     nf[j].vuln += e.vulnerable
                     nf[j].weak += e.weak
-                more = None if e.kind == "Potion" else after_card(
-                    relics, e.kind, cost, len(gone_now) + e.exhaust, attacks, c.skills + sum(g.kind == "Skill" for g in gone) + (e.kind == "Skill"),
-                    c.powers + sum(g.kind == "Power" for g in gone) + (e.kind == "Power"))
-                if more:
-                    _relic_hits(nf, more)
-                more = more or Gain()
+                if sting > stung and sting + sum(hand[j].effects.self_loss for j in used | {i} if hand[j].effects) >= c.hp:
+                    continue  # it would kill the player
+                more = Gain()
+                for n in range(1, e.plays + 1) if e.kind != "Potion" else ():
+                    g = after_card(relics, e.kind, cost, len(gone_now) + e.exhaust if n == 1 else 0, attacks + n, skills + n,
+                                   c.powers + sum(g.kind == "Power" for g in gone) + n)
+                    if g:
+                        _relic_hits(nf, g)
+                        more.block, more.strength, more.draw = more.block + g.block, more.strength + g.strength, more.draw + g.draw
                 go(used | {i}, out | set(gone_now), energy - cost + gives, nf, left + gain + more.block,
                    strength + e.strength + more.strength, powers + (1 if e.kind == "Power" else 0),
                    draws + (0 if relics.no_draw else e.draw * times + more.draw), actions + [Action(i, t)],
-                   taint + (sum(f.spark for f in foes if f.hp > 0) if e.kind == "Skill" else 0), sting, now_given)
+                   taint + (sum(f.spark for f in foes if f.hp > 0) if e.kind == "Skill" else 0) * e.plays, sting, now_given)
 
     go(frozenset(), frozenset(), c.energy, start, c.block, 0, 0, 0, [])
     if options is not None:

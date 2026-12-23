@@ -4,7 +4,8 @@ import random
 
 from stsbot import context as cx, lookahead as la
 from stsbot.brain import fight_prompt
-from stsbot.cards import effects_for
+from stsbot.cards import effects_for, parse
+from stsbot.draft import DeckCard
 from stsbot.planner import plan_turn
 from stsbot.screen import Card, Combat, Enemy
 from stsbot.status import name_from_tooltip
@@ -186,6 +187,31 @@ f.foes[0].shown = (30, 1)
 check("and count it once", plan_turn(f.view()).block_after, 15)
 f.play(0, None)
 check("then no more", (f.block, plan_turn(f.view()).block_after), (10, 15))
+
+# ---------- Replay (run 9): Strike+ with Replay 1 did 9 damage twice and gave Rage's block twice
+strike = card("Strike+", 1, "Deal 9 damage. Replay 1.", "Attack")
+check("Replay is read", (strike.effects.replay, parse("Add Replay to a card in your Hand.", "Skill").replay,
+                         parse("A random card in your Draw Pile gains Replay 2.", "Skill").replay), (1, 0, 0))
+c = fight(2, [strike], 128, 9, energy=1)
+c.rage, c.block = 3, 5
+p = plan_turn(c)
+check("damage and Rage's block count twice", ("deal 18" in p.why, p.block_after), (True, 11))
+c = fight(2, [card("Twin Strike", 1, "Deal 5 damage twice.", "Attack")], 183, 12, energy=1)
+c.rage, c.block = 3, 8
+check("Rage counts once for a card that hits twice", plan_turn(c).block_after, 11)
+c = fight(2, [card("Bash", 2, "Deal 8 damage. Apply 2 Vulnerable. Replay 1.", "Attack")], 90, 0, energy=2)
+check("the second play meets Vulnerable: 8 + 12", "deal 20" in plan_turn(c).why, True)
+c = fight(2, [defend(), card("Defend+", 1, "Gain 8 Block. Replay 1.", "Skill")], 90, 60)
+c.unmovable = True
+check("only its first play is doubled: 16 + 8, then 5", plan_turn(c).block_after, 29)
+f = la.Fight({"Strike+": la.CardRule(strike.effects, 1, False, False)}, [la.Foe(None, 60, 60)], random.Random(1), 60, 80, [])
+f.hand, f.rage = ["Strike+"], 3
+f.play(0, 0)
+check("the turns played ahead: the same", (f.foes[0].hp, f.block, f.attacks), (42, 6, 2))
+c = fight(2, [strike], 128, 9, energy=1)
+f = la.from_screen(c, [DeckCard("Strike+", "Attack", "Deal 9 damage.", None)], [set()], [""], random.Random(1))
+check("they know it from the hand", f.rules["Strike+"].effects.replay, 1)
+check("or from the deck", la.card_rule("Strike+", ("Attack", "Deal 9 damage. Replay 1.")).effects.replay, 1)
 
 # ---------- relics and their fakes
 real_data = cx._data

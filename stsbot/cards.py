@@ -46,10 +46,15 @@ class Effects:
     attack_energy: int = 0  # energy for each Attack in hand (Expect a Fight)
     rage: int = 0  # block for each Attack played after it this turn (Rage)
     twice_vulnerable: bool = False  # hits twice if the enemy is Vulnerable (Dismantle)
+    replay: int = 0  # how often it is played again at once ("Replay 1."): all it does happens once more
     unplayable: bool = False
     known: bool = False  # text was read and at least one effect understood
     text: str = ""
     notes: list[str] = field(default_factory=list)
+
+    @property
+    def plays(self) -> int:
+        return 1 + self.replay
 
     @property
     def needs_target(self) -> bool:
@@ -126,6 +131,11 @@ def parse(text: str, kind: str = "") -> Effects:
     e.known = e.unplayable or any((e.damage, e.block, e.vulnerable, e.weak, e.strength, e.draw, e.energy,
                                    e.upgrades_hand, e.clears_hand, e.exhausts_hand, e.spent_block,
                                    e.spent_energy, e.attack_energy, e.rage))
+    m = re.search(r"(?:^|\.\s*)Replay\s*(\d*)\s*(?:\.|$)", t, re.I)  # not "gains Replay 2": that is another card
+    if m and not e.per_exhausted:  # (played again, such a card finds nothing left to exhaust)
+        e.replay = min(int(m.group(1) or 1), 9)
+        for what in ("self_loss", "energy", "spent_energy", "attack_energy", "draw", "strength", "enemy_strength", "rage"):
+            setattr(e, what, getattr(e, what) * e.plays)  # damage, block and debuffs are counted play by play
     if kind == "Power":
         e.known = True  # powers are valued as a whole by the planner
     return e
