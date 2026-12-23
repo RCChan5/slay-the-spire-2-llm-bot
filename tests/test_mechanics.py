@@ -115,6 +115,11 @@ check("turns ahead: the card adds a turn and gets dearer", (w.sandpit, [w.rules[
 w.end_turn()
 check("turns ahead: then the player lives", w.hp, 60)
 
+some = [la.from_screen(fight([strike()] + [escape(2)] * n, foe(200), statuses={"Sandpit": 3}),
+                       [type("D", (), {"name": "Strike", "kind": "Attack", "text": "Deal 6 damage."})()] * 5, [set()], [""], random.Random(1))
+        for n in (0, 1, 2)]
+check("six escapes in all, however many are in hand", [sum(n.startswith(la.ESCAPE) for n in f.hand + f.draw) for f in some], [6, 6, 6])
+
 # ---------- Ringing: one card a turn
 check("Ringing: one card", len(played(fight([strike(), defend(), defend()], foe(100, 17), statuses={"Ringing": 1}))), 1)
 CRY = monster("cry", moves=[gives("CRY", "Ringing", 1, "player"), {"id": "HIT", "damage": 15, "intents": ["SingleAttack"]}],

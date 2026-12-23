@@ -695,7 +695,7 @@ def from_screen(c: Combat, deck, states: list[set], names: list[str], rng: rando
             if h.effects and h.effects.escape:
                 f.hand[i] = f"{ESCAPE} {i}"
                 f.rules = {**f.rules, f.hand[i]: CardRule(h.effects, h.cost)}
-        if all(n in rules for n in f.hand):
+        if all(n in f.rules for n in f.hand):
             f.add_escapes(max(0, 2 * ESCAPES - sum(n.startswith(ESCAPE) for n in f.hand)), f.draw)
     f.facing = f.foes[c.facing] if c.facing is not None else None
     f.relics, f.skills, f.played, f.power_cards = c.relics, c.skills, c.played, c.powers
