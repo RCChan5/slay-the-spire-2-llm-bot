@@ -68,6 +68,10 @@ check("a turn worse than predicted is called out", "turn 3: lost 20 HP" in story
 check("the scaling enemy shows at the end", "Strength 15" in story, True)
 check("the death is marked", "DIED here" in story, True)
 check("card picks with reasons", "took Body Slam" in story, True)
+late = [combat(1, 80, "20/20 intent 6", "")] + [{"kind": "llm_fight", "source": "simulator", "error": e} for e in
+                                                ("no answer: took too long", "not JSON: Expecting value", "")]
+check("a late answer is not told as an illegal play", [x.strip().split(";")[0] for x in review.run_story(late).splitlines() if "LLM" in x],
+      ["the LLM's answer took too long or did not come 2 time(s)", "the LLM gave no legal play 1 time(s)"])
 check("simulator fallbacks are counted", "simulator played instead" in story, True)
 
 tmp = Path(tempfile.mkdtemp())

@@ -39,6 +39,7 @@ RULES_OPTIONS = {**llm.OPTIONS, "num_predict": 1800}  # two lists of rules
 
 STATE = re.compile(r"turn (\d+)\s+HP (\d+)/(\d+) block (\d+)")
 ENEMIES = re.compile(r"enemies \[(.*)\]")
+NO_ANSWER = re.compile(r"^(no answer|not JSON)")
 TAKE = re.compile(r"take (\d+) of (\d+)")
 # Records from outside a fight: the next combat record after one is a new fight. All others may come in the middle of one
 # (a list of those that may was forgotten when new kinds were logged, and run 22's 20 fights were told as 162).
@@ -160,9 +161,12 @@ def fight_story(f: Fight, n: int, final_hp: int | None, is_last: bool) -> str:
                          + (f" (the plan predicted {predicted})" if predicted is not None else "")
                          + f". Last plan: {plan[:160]}")
     plays = [r for r in f.records if r.get("kind") == "llm_fight"]
-    sim = sum(1 for r in plays if r.get("source") == "simulator")
-    if sim:
-        lines.append(f"  the LLM gave no legal play {sim} time(s); the simulator played instead")
+    sim = [str(r.get("error") or "") for r in plays if r.get("source") == "simulator"]
+    slow = sum(1 for e in sim if NO_ANSWER.search(e))  # run 22's review made a rule against "illegal plays" of these
+    if slow:
+        lines.append(f"  the LLM's answer took too long or did not come {slow} time(s); the simulator played instead (no mistake in play)")
+    if len(sim) > slow:
+        lines.append(f"  the LLM gave no legal play {len(sim) - slow} time(s); the simulator played instead")
     failed = [r.get("card") for r in f.records if r.get("kind") == "play_failed"]
     if failed:
         lines.append(f"  cards that would not play: {', '.join(failed)}")
