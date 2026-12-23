@@ -68,6 +68,7 @@ def name_from_tooltip(text: str, more: list[str] = ()) -> str | None:
 class StatusBook:
     def __init__(self):
         self.icons: dict[str, list[np.ndarray]] = {}
+        self.resized: dict = {}  # saved pictures from a window of another size, at this one's
         self.unknown: list[np.ndarray] = []  # icons with no name this fight (cleared between fights)
         if ICONS.exists():
             for p in ICONS.glob("*.png"):
@@ -81,16 +82,28 @@ class StatusBook:
         cx, cy = icon_center(dx, dy)
         window = _crop(img, cx, cy, HALF_W + PAD_W, HALF_H + PAD_H)
         best, best_s = None, min_score
+        usual = round(2 * HALF_W * img.shape[1]), round(2 * HALF_H * img.shape[0])
         for name, temps in self.icons.items():
             if name in but:
                 continue
             for t in temps:
+                t = self.sized(t, usual)
                 if t.shape[0] > window.shape[0] or t.shape[1] > window.shape[1]:
                     t = cv2.resize(t, (min(t.shape[1], window.shape[1]), min(t.shape[0], window.shape[0])))
                 s = float(cv2.matchTemplate(window, t, cv2.TM_CCOEFF_NORMED).max())
                 if s > best_s:
                     best, best_s = name, s
         return best
+
+    def sized(self, pic: np.ndarray, usual: tuple[int, int]) -> np.ndarray:
+        """The saved picture at the size (width, height) an icon has in this window: 48 of 208 came from a larger window and
+        could not match, so that a Hardened Shell passed for something else (run 23)."""
+        if abs(pic.shape[1] - usual[0]) <= 2 and abs(pic.shape[0] - usual[1]) <= 2:
+            return pic
+        key = id(pic), usual
+        if key not in self.resized:
+            self.resized[key] = cv2.resize(pic, usual, interpolation=cv2.INTER_AREA)
+        return self.resized[key]
 
     def mark_unknown(self, img: np.ndarray, dx: float, dy: float):
         """An icon whose tooltip gave no name (a teammate's power in multiplayer, say): remembered for this
@@ -114,8 +127,10 @@ class StatusBook:
         cx, cy = icon_center(dx, dy)
         pic = _crop(img, cx, cy, HALF_W, HALF_H)
         ICONS.mkdir(parents=True, exist_ok=True)
-        n = len(self.icons.get(name, []))
-        cv2.imwrite(str(ICONS / f"{name.replace(' ', '_')}__{n}.png"), pic)
+        stem, n = name.replace(" ", "_"), len(self.icons.get(name, []))
+        while (ICONS / f"{stem}__{n}.png").exists():  # a wrong one may have been taken out in between
+            n += 1
+        cv2.imwrite(str(ICONS / f"{stem}__{n}.png"), pic)
         self.icons.setdefault(name, []).append(pic)
 
 

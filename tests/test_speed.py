@@ -4,9 +4,11 @@ remembered as unnamed for the fight."""
 import sys
 import time
 
+import cv2
 import numpy as np
 
 from stsbot.bot import Bot
+from stsbot import status
 from stsbot.status import StatusBook
 
 passed = failed = 0
@@ -755,6 +757,14 @@ check("no tooltip and a power of the player's cards: unknown", named("", looks="
 check("its last move gave it one", named("", looks="Demon Form", own=(), n=1, given=[("Intangible", 2)])[0], {"Intangible": 1})
 check("the tooltip says it is one all the same", named("Minion Leaves with its leader.", own=(), n=1), ({"Minion": 1}, 1))
 check("nothing in question: no hover", named("", looks="Minion", own=("Minion",), n=1), ({"Minion": 1}, 0))
+
+big = cv2.GaussianBlur(np.random.default_rng(2).integers(0, 255, (1440, 2560, 3), dtype=np.uint8), (0, 0), 4)
+book = StatusBook()
+book.icons = {"Hardened Shell": [status._crop(big, 0.5, 0.7, status.HALF_W, status.HALF_H)]}
+small = cv2.resize(big, (1867, 1050), interpolation=cv2.INTER_AREA)
+check("a picture saved in a larger window matches in this one",
+      [book.identify(p, 0.5 - status.ICON_DX, 0.7 - status.ICON_DY) for p in (big, small)], ["Hardened Shell"] * 2)
+check("elsewhere it does not", book.identify(small, 0.3, 0.7), None)
 
 # ---------- the player's long row of icons (the Queen, run 20: a low bar and about 8 icons, 3 of them read)
 b8, regions = Bot.__new__(Bot), []
