@@ -673,6 +673,26 @@ PICK_RATE_HINT = (
     "committed build is made of is worth more than its number; a card without its partners in this deck is worth less.)")
 
 
+def build_tier_hint(build: str) -> str:
+    return (f"(\"Tier S for {build}\" and so on: the card's worth in a {build} deck, from real players' results and from how it works "
+            "with the build. S and A: take. B: only if the deck is short of what it does. C and D: skip, unless they fill an "
+            "urgent gap. These tiers replace all others in the guide.)")
+
+
+def offer_line(o, own: str | None) -> str:
+    """A card on offer, in one line. A card the list does not have (new in the game) is shown as the screen shows it."""
+    text = " ".join(str(getattr(o, "text", "") or "").split())
+    if not cx.is_new(o.name, text):
+        return cx.card_line(o.name, rate=True, build=own)
+    cost = getattr(o, "cost", None)
+    return (f"{o.name}: cost {'not read' if cost is None else cost}, {getattr(o, 'kind', '') or '?'}. "
+            f"{text or '(text not read)'} [new card, not rated]")
+
+
+NEW_CARD_HINT = ("(A new card has no rating, which says nothing against it. Judge it by its text as read on screen: what it does for its "
+                 "cost, whether it serves the current build and works with the cards in the deck, and whether it fills a gap.)")
+
+
 def block_build_note(offers, deck, build: str, committed_at: int | None) -> str:
     """Barricade was offered twice in 16 runs and declined twice, and Body Slam was always judged alone: what the
     two are worth for this deck. "" if neither matters now."""
@@ -707,8 +727,13 @@ def pick_prompt(offers, deck, floor: int, build: str, committed_at: int | None, 
         lines.append("Relics: " + "; ".join(cx.relic_line(r) or r for r in relics))
     at = len(lines)
     lines += ["", "Offered cards:"]
-    lines += [f"- {cx.card_line(o.name, rate=True)}" for o in offers]
-    if cx.rated() and any(cx.pick_rate(o.name) for o in offers):
+    own = cx.tier_list(build, committed_at)
+    lines += [f"- {offer_line(o, own)}" for o in offers]
+    if any(cx.is_new(o.name, getattr(o, "text", "") or "") for o in offers):
+        lines.append(NEW_CARD_HINT)
+    if any(cx.build_tier(o.name, own) for o in offers):
+        lines.append(build_tier_hint(own))
+    elif cx.rated() and any(cx.pick_rate(o.name) for o in offers):
         lines.append(PICK_RATE_HINT)
     if note := block_build_note(offers, deck, build, committed_at):
         lines.append(note)
@@ -730,7 +755,8 @@ class PickChoice:
 def decide_pick(offers, deck, floor: int, build: str, committed_at: int | None, can_skip: bool, hp: int,
                 max_hp: int, fallback_pick: int | None, relics: list[str] = (),
                 notes: list[str] = ()) -> PickChoice:
-    ans = llm.ask(PICK_SYSTEM_RATES if cx.rated() else PICK_SYSTEM, pick_prompt(offers, deck, floor, build, committed_at, can_skip, hp, max_hp, relics,
+    ans = llm.ask(PICK_SYSTEM_RATES if cx.rated() and not cx.tier_list(build, committed_at) else PICK_SYSTEM,
+                  pick_prompt(offers, deck, floor, build, committed_at, can_skip, hp, max_hp, relics,
                                              notes),
                   kind=f"card pick, floor {floor}", careful="pick" in llm.CAREFUL_FOR)
     if isinstance(ans, dict):
@@ -1043,10 +1069,11 @@ def shop_prompt(shop: sh.Shop, run: sh.ShopRun, rules: sh.ShopPlan, relic: str |
         lines.append("Relics owned: " + "; ".join(cx.relic_line(r) or r for r in run.relics))
     at = len(lines)
     lines += ["", "For sale:"]
+    own = cx.tier_list(run.build, run.committed_at)
     for b in sh.wares(shop, run):
         if b.kind == "card":
             o = shop.cards[b.index]
-            known = cx.card_line(o.name, rate=True) if cx.card(o.name) else f"{o.name}: cost {o.cost}, {o.kind}. {o.text}"
+            known = offer_line(o, own)
         elif b.kind == "relic":
             known = "Relic " + (cx.relic_line(b.name) or f"{b.name}: {shop.relics[b.index].text}")
         elif b.kind == "potion":
@@ -1054,7 +1081,11 @@ def shop_prompt(shop: sh.Shop, run: sh.ShopRun, rules: sh.ShopPlan, relic: str |
         else:
             known = f"{sh.REMOVAL}: removes {b.target} from the deck"
         lines.append(f"- {known} PRICE {b.price}" + ("" if b.price <= run.gold else " (too expensive)"))
-    if cx.rated() and any(cx.pick_rate(o.name) for o in shop.cards):
+    if any(cx.is_new(o.name, o.text) for o in shop.cards):
+        lines.append(NEW_CARD_HINT)
+    if any(cx.build_tier(o.name, own) for o in shop.cards):
+        lines.append(build_tier_hint(own))
+    elif cx.rated() and any(cx.pick_rate(o.name) for o in shop.cards):
         lines.append(PICK_RATE_HINT)
     if relic:
         lines.append(f"\nOf the relics you can afford, {relic} fits this deck best.")

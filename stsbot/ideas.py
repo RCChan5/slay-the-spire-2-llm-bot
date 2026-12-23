@@ -4,6 +4,9 @@
 taken against runs won when it was offered and skipped. The tiers hardly agree with that (rank correlation 0.06 over 70
 cards). It needs context/ironclad_pick_rates.json. Off until Qwen4 was tested with it (tools/pickreplay.py).
 
+"buildtiers": once the run has committed to a build, card picks and shops go by that build's own card tiers instead
+(context/ironclad_build_tiers.json); before that nothing changes. Off until Qwen4 was tested with it (tools/pickreplay.py).
+
 Two more are off, because they did not make Qwen4's answers better there: the boss in the prompts (card picks 9.36 worse than
 the best answer with it, 8.67 without) and the choice of the upgrade (4.81 against 4.71 for the fixed order).
 The environment variables STSBOT_OFF and STSBOT_ON switch by name, for example STSBOT_OFF=lookahead STSBOT_ON=boss."""
@@ -12,8 +15,8 @@ from __future__ import annotations
 
 import os
 
-NAMES = ("patterns", "lookahead", "boss", "rules", "campfire", "relics", "winrates")
-DEFAULT_OFF = {"boss", "campfire", "winrates"}
+NAMES = ("patterns", "lookahead", "boss", "rules", "campfire", "relics", "winrates", "buildtiers")
+DEFAULT_OFF = {"boss", "campfire", "winrates", "buildtiers"}
 
 
 def _named(var: str) -> set[str]:

@@ -61,6 +61,18 @@ def card(name: str) -> dict | None:
     return _find(_data()[0], name)
 
 
+def is_new(name: str, text: str) -> bool:
+    """A card on offer that the card list does not have (a game update). text: as read on screen; it tells a new card from a
+    known one whose name was only misread, when the names are close."""
+    if not available():
+        return False
+    c = card(name)
+    if c is None or _norm(c["name"]) in (_norm(name), _norm(name[:-1])):
+        return c is None
+    like = [difflib.SequenceMatcher(None, _norm(text), _norm(c.get(k) or "")).ratio() for k in ("text", "text_upgraded")]
+    return len(_norm(text)) > 8 and max(like) < 0.6
+
+
 def proper_name(name: str) -> str:
     """The card's real name from an OCR read: "Body Slami" -> "Body Slam+" (the "+" is often read as t, i,
     l, f or 1), "Forgotten Ritu" -> "Forgotten Ritual". Unknown names come back unchanged."""
@@ -100,6 +112,27 @@ def pick_rate(name: str) -> tuple[float, float] | None:
     return (r[0], r[2]) if r else None
 
 
+@lru_cache(maxsize=1)
+def _build_tiers() -> dict:
+    return _load("ironclad_build_tiers.json").get("builds", {})  # build: {card: [tier, value, ...]}
+
+
+def tier_list(build: str, committed_at) -> str | None:
+    """The build whose own card tiers count now: the one the run has committed to, if there is a list for it."""
+    if not (ideas.on("buildtiers") and committed_at and build):
+        return None
+    b = find_build(build) or build
+    return b if b in _build_tiers() else None
+
+
+def build_tier(name: str, build: str | None) -> tuple[str, float] | None:
+    """The card's tier in this build's list, and the same as a value (a basic card is about 3)."""
+    cards = _build_tiers().get(build or "", {})
+    c = None if name.rstrip("+") in cards else card(name)
+    t = cards.get(c["name"] if c else name.rstrip("+"))
+    return (t[0], t[1]) if t else None
+
+
 def monster(name: str) -> dict | None:
     return _find(_data()[2], name)
 
@@ -135,17 +168,19 @@ def relic_in(tooltip: str) -> dict | None:
     return None
 
 
-def card_line(name: str, rate: bool = False) -> str:
+def card_line(name: str, rate: bool = False, build: str | None = None) -> str:
     """One line for a prompt: name, cost, type, tier, rules text (the upgraded text for "+" names). With the switch
-    "winrates" there are no tiers; rate then adds what taking the card did for real players, where that is known."""
+    "winrates" there are no tiers; rate then adds what taking the card did for real players, where that is known.
+    build: show the tier in this build's own list (see tier_list) in place of both."""
     c = card(name)
     if c is None:
         return f"{name}: (not in the card list)"
     up = name.strip().endswith("+")
     cost = c.get("cost_upgraded" if up else "cost")
     text = c.get("text_upgraded" if up else "text") or ""
-    t = None if rated() else tier(name)
-    r = pick_rate(name) if rate and rated() else None
+    own = build_tier(name, build)
+    t = f"{own[0]} for {build}" if own else None if rated() or build else tier(name)
+    r = pick_rate(name) if rate and rated() and not own else None
     text = " ".join(text.split())  # one line: a two-line card text read as two prompt lines
     return (f"{name}: cost {cost if cost is not None else 'unplayable'}, {c.get('type', '?')}"
             + (f", tier {t}" if t else "") + f". {text}"

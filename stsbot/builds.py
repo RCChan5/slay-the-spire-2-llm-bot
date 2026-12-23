@@ -74,11 +74,13 @@ TIERS = {
 CARD_TIER = {name: tier for tier, names in TIERS.items() for name in names}
 
 
-def tier_value(name: str) -> float | None:
-    """The card's tier as a value: from the user's tier list in context/ when it rates the card, else
+def tier_value(name: str, build: str | None = None) -> float | None:
+    """The card's tier as a value: from the build's own list when one is given (context.tier_list) and rates the card, from the user's tier list in context/ when it rates the card, else
     the built-in list."""
     base = name.rstrip("+")
     from . import context as cx
+    if own := cx.build_tier(base, build):
+        return own[1] + (0.8 if name.endswith("+") else 0.0)
     if cx.rated() and (r := cx.pick_rate(base)):
         # What taking it did for real players, on the same scale: 0 points are an average card.
         return min(8.5, max(2.0, 5.0 + 0.35 * (r[0] - r[1]))) + (0.8 if name.endswith("+") else 0.0)
@@ -144,9 +146,11 @@ def deck_builds(cards) -> BuildState:
     return s
 
 
-def build_bonus(name: str, text: str, state: BuildState, deck_needs: set[str]) -> tuple[float, list[str]]:
-    """Extra value for a card in this deck's build, with reasons."""
-    r = roles(name, text)
+def build_bonus(name: str, text: str, state: BuildState, deck_needs: set[str],
+                listed: bool = False) -> tuple[float, list[str]]:
+    """Extra value for a card in this deck's build, with reasons. listed: its value already comes from the build's own list,
+    so only what the deck lacks counts."""
+    r = {} if listed else roles(name, text)
     why: list[str] = []
     bonus = 0.0
     if state.committed:
