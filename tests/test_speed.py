@@ -73,6 +73,20 @@ def hover(c, card):
 b4.card_text = hover
 hand = [NS(name="Defend"), NS(name="Strike"), NS(name="Bash")]
 b4.recheck_texts(NS(turn=2, hand=hand, statuses={}, double_in=None))
+b5 = Bot.__new__(Bot)
+b5.play, b5.watch, b5.text_cache, b5.text_last, b5.text_proof = True, botmod.TurnWatch(), {}, {}, {}
+reads = iter(["Deal 6 damage. Bound", "Deal 6 damage.", "Bound. Gain 5 Block.", ""])
+b5.card_text = lambda c, card: ("Attack", next(reads))
+c5 = NS(statuses={}, double_in=None, turn=2)
+b5.text_cache[b5.text_key(c5, NS(name="Bash"))] = "Attack", "Deal 8 damage."
+got = []
+for name in ("Strike", "Strike", "Defend", "Bash"):
+    k = NS(name=name, says_bound=None)
+    got.append((b5.bound_text(c5, k)[1], k.says_bound))
+check("Bound: every copy is read, the word itself is not kept", got,
+      [("Deal 6 damage.", True), ("Deal 6 damage.", False), ("Gain 5 Block.", True), ("Deal 8 damage.", None)])
+check("nor left in the kept texts", any("Bound" in t for _, t in b5.text_cache.values()), False)
+
 check("same damage next turn: the kept texts stay", (hovers, len(b4.text_cache)), (["Strike"], 2))
 damage = 4
 b4.recheck_texts(NS(turn=2, hand=hand, statuses={}, double_in=None))
