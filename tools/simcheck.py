@@ -14,13 +14,14 @@ import json
 import random
 import re
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import SimpleNamespace
 
 from stsbot import context as cx
 from stsbot import lookahead as la
-from stsbot.cards import effects_for, fill_from_known
+from stsbot.cards import effects_for, fill_from_known, parse
+from stsbot.planner import plan_turn
 from stsbot.relicrules import rules as relic_rules
 from stsbot.screen import Card, Combat, Enemy
 from stsbot.turnwatch import TurnWatch
@@ -76,6 +77,8 @@ class Step:
     names: list = field(default_factory=list)
     relics: list = field(default_factory=list)
     floor: int = 0
+    bare: bool = False  # the log has no statuses for this screen (turn_over)
+    ready: tuple = (None, [])  # the Combat as the bot had it, and the names of the enemies
 
 
 def steps(paths: list[Path]) -> list[Step]:
@@ -96,7 +99,7 @@ def steps(paths: list[Path]) -> list[Step]:
                 c = read(r["state"])
                 if c is not None:
                     out.append(Step(c, r["t"], r.get("cards") or {}, r.get("plan", ""), "end turn" if kind == "turn_over" else "",
-                                    names=names, relics=relics, floor=floor))
+                                    names=names, relics=relics, floor=floor, bare=kind == "turn_over"))
             elif kind == "relics":
                 relics = r["relics"]
             elif last is None:
@@ -130,27 +133,94 @@ def names_for(c: Combat, names: list[str]) -> list[str]:
     return out
 
 
-def ready(s: Step, played: list[str]) -> tuple[Combat, list[str]]:
-    """The Combat with its cards' effects and what the bot knows of the fight. played: the turn's cards before it."""
+def ready(s: Step, watch: TurnWatch) -> tuple[Combat, list[str]]:
+    """The Combat as the bot had it: with its cards' effects and what it remembers of the fight."""
     c = read_again(s.c)
     names = names_for(c, s.names)
     monsters = [cx.monster(n) if n else None for n in names]
-    watch = TurnWatch()
+    watch.see(c)
+    c.turn = s.c.turn
     watch.turn = c.turn
-    try:
-        watch.traits(c, monsters)
-    except (KeyError, TypeError, ValueError, AttributeError):
-        pass
+    c.double_in, c.double_every = watch.doubles_in(s.relics)
+    watch.traits(c, monsters)
+    watch.skittish(c, monsters)
+    bases = []
     for h in c.hand:
         d = cx.card(h.name) or {}
         kind = str(d.get("type", "")).title()
-        h.effects = effects_for(h.name, s.texts.get(h.name, ""), kind)
-        fill_from_known(h.effects, d.get("text_upgraded" if h.name.endswith("+") else "text") or "", kind)
+        base = d.get("text_upgraded" if h.name.endswith("+") else "text") or ""
+        h.effects = effects_for(h.name, s.texts.get(h.name, "") or base, kind)
+        fill_from_known(h.effects, base, kind)
         h.x_cost = str(d.get("cost")).upper() == "X"
-    kinds = [str((cx.card(n) or {}).get("type", "")).title() for n in played]
-    c.attacks, c.skills, c.played = kinds.count("Attack"), kinds.count("Skill"), len(played)
+        bases.append(parse(base, kind).block)
+    watch.mark(c, monsters, bases)
     c.relics = relic_rules(s.relics)
+    c.attacks, c.skills, c.played, c.powers = watch.kinds["Attack"], watch.kinds["Skill"], watch.cards, watch.powers
+    c.exhausted, c.rage, c.ashes, c.hurt = watch.exhausted, watch.rage, watch.ashes, watch.hurt
+    c.sheltered, c.reflect = watch.sheltered, watch.reflect
     return c, names
+
+
+def this_turn(c: Combat, name: str, target: int | None) -> int | None:
+    """The damage of one card as the plan for this turn counts it, which goes by the numbers on the card. None: it depends
+    on the rest of the hand, or it has no plan of its own."""
+    h = next((h for h in c.hand if h.name == name), None)
+    if h is None or h.effects is None or h.effects.exhausts_hand or h.effects.attack_energy:
+        return None
+    if not h.effects.damage and not h.effects.slam:
+        return 0
+    options: list = []
+    plan_turn(replace(c, hand=[h], reflect=0), options)
+    for p in options:
+        if len(p.actions) == 1 and p.actions[0].target == target and (m := re.match(r"deal (-?\d+)", p.why)):
+            n = int(m.group(1))
+            if ", kill 0," in p.why:
+                return n
+            return None if target is None else min(n, c.enemies[target].hp)  # more than the enemy had left does not show
+    return None
+
+
+def misread_hp(told: list[int], a: Combat, b: Combat, after: Combat | None) -> str:
+    """Is a digit missing in the HP read, or was an enemy not read at all? told: the HP of each enemy as simulated."""
+    alive = [(hp, e.max_hp) for hp, e in zip(told, a.enemies) if hp > 0]
+    seen = [e.max_hp for e in b.enemies]
+    for hp, top in alive:
+        if top not in seen:
+            return "an enemy was not read" if after is not None and top in [e.max_hp for e in after.enemies] else ""
+        now = [e.hp for e in b.enemies if e.max_hp == top]
+        for n in now:
+            for x, y in ((str(n), str(hp)), (str(hp), str(n))):
+                if len(x) < len(y) and abs(n - hp) >= 10 and (y.startswith(x) or y.endswith(x)):
+                    return "a digit of the HP was not read"
+    if after is not None and len(b.enemies) == len(after.enemies) == 1 and after.enemies[0].hp > b.enemies[0].hp + 5:
+        return "the HP went up again"
+    if any(x.hp > y.hp + 9 for x, y in zip(b.enemies, a.enemies) if x.max_hp == y.max_hp and len(b.enemies) == len(a.enemies)):
+        return "the HP went up again"
+    return ""
+
+
+def another_intent(s: Step, c: Combat, names: list[str], plays: list, watch_lost: int) -> bool:
+    """Would the HP lost fit if one enemy had made another of its moves than the one that was read?"""
+    for i, n in enumerate(names):
+        m = cx.monster(n) if n else None
+        if not m:
+            continue
+        e = c.enemies[i]
+        strong = e.statuses.get("Strength", 0)
+        moves = {(0, 1)} | {((x.get(k) or 0) + strong, x.get("hits") or 1) for x in m.get("moves") or []
+                            for k in ("damage", "damage_asc") if x.get(k)}
+        for d, hits in moves:
+            if (d, hits) == (e.intent_damage, e.intent_hits):
+                continue
+            for part in ({1.0, 0.75} if e.statuses.get("Weak") else {1.0}):
+                more = 1.5 if c.statuses.get("Vulnerable") else 1.0
+                was = e.intent_damage, e.intent_hits, e.intent_attack
+                e.intent_damage, e.intent_hits, e.intent_attack = int(d * part * more), hits, None
+                told = play(c, names, plays, True)
+                e.intent_damage, e.intent_hits, e.intent_attack = was
+                if told and any(s.c.hp - x[1] == watch_lost for x in told):
+                    return True
+    return False
 
 
 def read_again(c: Combat) -> Combat:
@@ -159,10 +229,9 @@ def read_again(c: Combat) -> Combat:
                          intent_attack=e.intent_attack) for e in c.enemies], statuses=dict(c.statuses))
 
 
-def simulate(first: Step, before: list[str], plays: list[tuple[str, int | None]], end: bool) -> list[tuple[int, int, int]] | None:
-    """(HP the enemies have left, own HP, own block) after these cards, for some seeds; own HP after the enemies' turn if
-    end. None: it cannot be simulated."""
-    c, names = ready(first, before)
+def play(c: Combat, names: list[str], plays: list[tuple[str, int | None]], end: bool) -> list[tuple[list[int], int, int]] | None:
+    """(the HP of each enemy, own HP, own block) after these cards, for some seeds; own HP after the enemies' turn if end.
+    None: it cannot be simulated."""
     deck = [SimpleNamespace(name=n, kind="", text="") for n in dict.fromkeys([h.name for h in c.hand] + [n for n, _ in plays])]
     if any(la.card_rule(d.name) is None for d in deck):
         return None
@@ -180,7 +249,7 @@ def simulate(first: Step, before: list[str], plays: list[tuple[str, int | None]]
             if target is not None and target >= len(f.foes):
                 return None
             f.play(at, target)
-        foes, block = sum(max(0, x.hp) for x in f.foes), f.block
+        foes, block = [max(0, x.hp) for x in f.foes], f.block
         if end:
             f.end_turn()
         out.append((foes, max(0, f.hp), block))
@@ -203,12 +272,15 @@ def same_fight(a: Step, b: Step) -> bool:
 class Tally:
     def __init__(self, what: str):
         self.what, self.errors, self.real, self.off = what, [], [], []
+        self.causes: Counter = Counter()
 
-    def add(self, told: list[int], real: int, about: str, chance: bool, why: dict) -> int:
+    def add(self, told: list[int], real: int, about: str, chance: bool, why: dict, cause=None) -> int:
         err = min((x - real for x in told), key=abs) if chance else told[0] - real
         self.errors.append(err)
         self.real.append(real)
         if err:
+            why = {**why, "cause": (cause() if cause else "") or "open"}
+            self.causes[why["cause"]] += 1
             self.off.append({"error": err, "real": real, "about": about, **why})
         return err
 
@@ -224,119 +296,130 @@ class Tally:
 
 def run(all_steps: list[Step]) -> dict:
     left = Counter()
-    card = Tally("one card, damage")
-    own = Tally("one card, own block")
-    finish = Tally("enemies' turn, HP lost")
-    then = Tally("same, as told at the time")
-    turn_damage = Tally("whole turn, damage")
-    turn_lost = Tally("whole turn, HP lost")
-    by_card, by_foe = defaultdict(list), defaultdict(list)
-    turns: dict[tuple, list[Step]] = {}
-    fight, prev = 0, None
+    card, now = Tally("one card, damage, turns ahead"), Tally("one card, damage, this turn's plan")
+    own = Tally("one card, own block, turns ahead")
+    finish, then = Tally("enemies' turn, HP lost"), Tally("same, as told at the time")
+    turn_damage, turn_lost = Tally("whole turn, damage, turns ahead"), Tally("whole turn, HP lost, turns ahead")
+    by_card, by_now, by_foe = defaultdict(list), defaultdict(list), defaultdict(list)
     kept: list[Step] = []
     for s in all_steps:  # a screen that was read twice before anything was done counts once
         if kept and not kept[-1].did and not kept[-1].spoiled and same_fight(kept[-1], s) and kept[-1].c.turn == s.c.turn:
             s.names = s.names or kept[-1].names
             kept.pop()
         kept.append(s)
+    fight, turns, watch, prev = 0, {}, TurnWatch(), None
+    ready_at = []  # what the bot knew at each step
     for s in kept:
         if prev is None or not same_fight(prev, s):
-            fight += 1
+            fight, watch = fight + 1, TurnWatch()
+        elif prev.did == "end turn" or prev.c.turn != s.c.turn:
+            watch.end_turn(prev.c)
+        try:
+            c, names = ready(s, watch)
+        except Exception as x:  # a check of the simulator: count it, do not stop
+            left[f"error {type(x).__name__} reading"] += 1
+            c, names = None, []
+        s.ready = c, names
         turns.setdefault((fight, s.c.turn), []).append(s)
+        if c is not None and s.did not in ("", "end turn"):
+            at = next((i for i, h in enumerate(c.hand) if h.name == s.did), None)
+            if at is not None:
+                watch.played(c, at)
+                watch.aimed(c, s.target if s.target is not None and s.target < len(c.enemies) else None, c.hand[at].effects)
         prev = s
-    keys = list(turns)
-    for k, key in enumerate(keys):
-        ts = turns[key]
+
+    def told_by(*args):
+        try:
+            return play(*args)
+        except Exception as x:
+            left[f"error {type(x).__name__}"] += 1
+            return None
+
+    for key, ts in turns.items():
         after = turns.get((key[0], key[1] + 1))
         nxt = after[0] if after else None
-        played, whole, chance = [], "", False
-        damage_err = 0
+        whole, chance, bad = "", False, ""
         for i, s in enumerate(ts):
             b = ts[i + 1] if i + 1 < len(ts) else None
-            if not s.did and not s.spoiled:
-                whole = whole or "not known what was played"
-                left["not known what was played"] += 1
-                continue
-            if s.spoiled:
-                whole = whole or s.spoiled
-                left[s.spoiled] += 1
+            c, names = s.ready
+            problem = s.spoiled or ("" if s.did else "not known what was played") or ("" if c is not None else "not read")
+            if not problem and s.did == "end turn" and nxt is None or not problem and s.did != "end turn" and b is None:
+                problem = "the fight ended"
+            if not problem and b is not None and s.did != "end turn" and changed(s.c, b.c):
+                problem = "enemies came, or were read differently"
+            if problem:
+                left[problem] += 1
+                whole = whole or problem
                 continue
             if s.did == "end turn":
-                if nxt is None:
-                    left["last turn of the fight"] += 1
-                    whole = whole or "last turn of the fight"
-                    continue
-                try:
-                    told = simulate(s, played, [], True)
-                except Exception as x:  # a check of the simulator: count it, do not stop
-                    left[f"error {type(x).__name__}"] += 1
-                    continue
+                plays, at = [], s
+                if s.bare:  # from the screen before, with the last card
+                    at = ts[i - 1] if i else s
+                    if not i or at.spoiled or at.did in ("", "end turn") or at.ready[0] is None:
+                        left["the turn ended by itself and nothing before it was read"] += 1
+                        continue
+                    c, names, plays = *at.ready, [(at.did, at.target)]
+                told = told_by(c, names, plays, True)
                 if told is None:
-                    left["a card that is not in the data"] += 1
+                    left["not simulated"] += 1
                     continue
-                lost = s.c.hp - nxt.c.hp
-                names = "+".join(sorted(set(filter(None, names_for(s.c, s.names))))) or "?"
-                err = finish.add([s.c.hp - x[1] for x in told], lost, names, len({x[1] for x in told}) > 1,
-                                 {"t": s.t, "state": s.t and _short(s.c), "next": _short(nxt.c)})
-                by_foe[names].append(err)
+                lost = at.c.hp - nxt.c.hp
+                who = "+".join(sorted(set(filter(None, names)))) or "?"
+                why = {"t": s.t, "state": _short(at.c), "played": plays, "next": _short(nxt.c)}
+                err = finish.add([at.c.hp - x[1] for x in told], lost, who, len({x[1] for x in told}) > 1, why,
+                                 lambda: "another move than the one read fits" if another_intent(at, c, names, plays, lost) else "")
+                by_foe[who].append(err)
+                if s.bare and s.c.turn == at.c.turn:
+                    c, names = s.ready
+                bad = bad or (finish.off[-1]["cause"] if err else "")
                 if m := re.match(r"End turn \(.*?take (\d+) of", s.plan):
-                    then.add([int(m.group(1))], lost, names, False, {"t": s.t, "state": _short(s.c), "next": _short(nxt.c)})
-                continue
-            if b is None:
-                left["the fight ended with this card"] += 1
-                whole = whole or "last turn of the fight"
-                played.append(s.did)
+                    then.add([int(m.group(1))], lost, who, False, why)
                 continue
             text = (s.texts.get(s.did) or (cx.card(s.did) or {}).get("text") or "").lower()
-            chance |= "random" in text
-            if changed(s.c, b.c):
-                left["enemies came, or were read differently"] += 1
-                whole = whole or "enemies came, or were read differently"
-                played.append(s.did)
-                continue
-            try:
-                told = simulate(s, played, [(s.did, s.target)], False)
-            except Exception as x:
-                told = None
-                left[f"error {type(x).__name__}"] += 1
+            rnd = "random" in text
+            chance |= rnd
+            start, real = foes_hp(s.c), foes_hp(s.c) - foes_hp(b.c)
+            why = {"t": s.t, "text": text[:90], "state": _short(s.c), "next": _short(b.c), "target": s.target}
+            later = ts[i + 2].c if i + 2 < len(ts) else nxt.c if nxt else None
+            told = told_by(c, names, [(s.did, s.target)], False)
             if told is None:
-                left["a card that is not in the data"] += 1
-            else:
-                now = foes_hp(s.c)
-                why = {"t": s.t, "state": _short(s.c), "next": _short(b.c), "target": s.target}
-                rnd = "random" in text
-                err = card.add([now - x[0] for x in told], now - foes_hp(b.c), s.did, rnd, why)
-                own.add([x[2] for x in told], b.c.block, s.did, rnd, why)
-                if damage_err and err == -damage_err:
-                    card.off[-1]["misread"] = True  # two screens in a row are off by the same, one up and one down
-                    if len(card.off) > 1:
-                        card.off[-2]["misread"] = True
-                damage_err = err
-                by_card[s.did].append(err)
-            played.append(s.did)
+                left["not simulated"] += 1
+                continue
+            hp = min((x[0] for x in told), key=lambda x: abs(start - sum(x) - real))
+            err = card.add([start - sum(x[0]) for x in told], real, s.did, rnd, why, lambda: misread_hp(hp, s.c, b.c, later))
+            by_card[s.did].append(err)
+            if err and card.off[-1]["cause"] != "open":
+                bad = bad or card.off[-1]["cause"]
+            own.add([x[2] for x in told], b.c.block, s.did, rnd, why)
+            try:
+                n = this_turn(c, s.did, s.target)
+            except Exception as x:
+                left[f"error {type(x).__name__} in this turn's plan"] += 1
+                n = None
+            if n is not None and not rnd:
+                err = now.add([n], real, s.did, False, why, lambda: misread_hp(
+                    hp if start - sum(hp) == n else [e.hp - (n if j == (s.target or 0) else 0) for j, e in enumerate(s.c.enemies)],
+                    s.c, b.c, later))
+                by_now[s.did].append(err)
         tops = [e.max_hp for e in ts[0].c.enemies]
         if len(set(tops)) < len(tops) and len(ts[-1].c.enemies) < len(tops):
             whole = whole or "one of several alike died: which one is not in the log"
-        ends = ts[-1].did == "end turn"
-        if whole or not ends or nxt is None or changed(ts[0].c, ts[-1].c):
+        if whole or ts[-1].did != "end turn" or nxt is None or changed(ts[0].c, ts[-1].c):
             left["whole turns left out"] += 1
             continue
-        plays = [(s.did, s.target) for s in ts[:-1]]
-        try:
-            told = simulate(ts[0], [], _aims(ts), True) if len(plays) == len(ts) - 1 else None
-        except Exception as x:
-            left[f"error {type(x).__name__} in a whole turn"] += 1
-            told = None
+        c, names = ts[0].ready
+        told = told_by(c, names, _aims(ts), True)
         if told is None:
             left["whole turns left out"] += 1
             continue
-        names = "+".join(sorted(set(filter(None, names_for(ts[0].c, ts[0].names))))) or "?"
-        why = {"t": ts[0].t, "state": _short(ts[0].c), "next": _short(nxt.c), "cards": [p[0] for p in plays]}
+        who = "+".join(sorted(set(filter(None, names)))) or "?"
+        why = {"t": ts[0].t, "state": _short(ts[0].c), "next": _short(nxt.c), "cards": [s.did for s in ts[:-1]]}
         start = foes_hp(ts[0].c)
-        turn_damage.add([start - x[0] for x in told], start - foes_hp(ts[-1].c), names, chance, why)
-        turn_lost.add([ts[0].c.hp - x[1] for x in told], ts[0].c.hp - nxt.c.hp, names, chance or len({x[1] for x in told}) > 1, why)
-    return {"tallies": [turn_damage, turn_lost, card, own, finish, then], "left": left, "by_card": by_card, "by_foe": by_foe,
-            "fights": fight, "turns": len(turns)}
+        turn_damage.add([start - sum(x[0]) for x in told], start - foes_hp(ts[-1].c), who, chance, why, lambda: bad)
+        turn_lost.add([ts[0].c.hp - x[1] for x in told], ts[0].c.hp - nxt.c.hp, who, chance or len({x[1] for x in told}) > 1, why,
+                      lambda: bad)
+    return {"tallies": [now, finish, then, turn_damage, turn_lost, card, own], "left": left, "by_card": by_card, "by_now": by_now,
+            "by_foe": by_foe, "fights": fight, "turns": len(turns)}
 
 
 def _aims(ts: list[Step]) -> list[tuple[str, int | None]]:
@@ -382,13 +465,16 @@ def main() -> None:
     print(f"{got['fights']} fights, {got['turns']} turns")
     for t in got["tallies"]:
         print(t.line())
-    misread = sum(bool(x.get("misread")) for x in got["tallies"][2].off)
-    print(f"one card, damage: {len(got['tallies'][2].off)} misses, {misread} of them undone on the next screen (misread HP)")
+        if t.causes:
+            n = len(t.errors)
+            fair = n - sum(k for c, k in t.causes.items() if c != "open")
+            print(f"    misses: {dict(t.causes)}; exact where the screen was read right: {(fair - t.causes['open']) / max(1, fair):.1%}")
     print("left out:", dict(got["left"]))
-    print("cards most off:", worst(got["by_card"], 12))
+    print("cards most off, this turn's plan:", worst(got["by_now"], 12))
+    print("cards most off, turns ahead:", worst(got["by_card"], 12))
     print("enemies most off:", worst(got["by_foe"], 12))
-    for t in got["tallies"][:5]:
-        for x in sorted(t.off, key=lambda x: -abs(x["error"]))[:a.examples]:
+    for t in got["tallies"][:2]:
+        for x in sorted((x for x in t.off if x["cause"] == "open"), key=lambda x: -abs(x["error"]))[:a.examples]:
             print(f"\n[{t.what}] {x}")
     if a.out:
         a.out.write_text(json.dumps({t.what: t.off for t in got["tallies"]}, indent=1), encoding="utf-8")
