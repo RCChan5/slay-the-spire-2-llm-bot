@@ -283,6 +283,8 @@ check("a short title counts with HP left", screen_kind([TOP, Line("Victory!", (9
 
 DEAD = [Line("0/80", (150, 20, 80, 20), 1.0)] + [Line(t, (900, 250 + 50 * i, 120, 30), 1.0) for i, t in enumerate(
     ("Devastation", "Death is whimsical today.", "99", "2", "10", "5", "Anchor", "1"))] + [Line("Continue", (900, 900, 120, 40), 1.0)]
+check("a thief got away: the rewards are there all the same", (screen_of("Mugged...", "Dexterity Potion", "Skip"),
+      screen_of("You were mugged once.", "Leave")), ("loot", "unknown"))
 check("a new title with many lines, and no HP left", (screen_kind(DEAD, 1920, 1080), screen_kind([TOP] + DEAD[1:], 1920, 1080)),
       ("game_over", "unknown"))
 

@@ -67,7 +67,7 @@ from .events import CURSE_GIVEN, best_option, read_options
 from .ocr import Line
 from .route import RunInfo, choose_room
 from .run import Run, read_top_bar
-from .screen import (DIGITS, FRAC, Card, Combat, assign_intents, join_text, parse_intent_tooltip,
+from .screen import (DIGITS, FRAC, Card, Combat, Enemy, assign_intents, join_text, parse_intent_tooltip,
                      read_card_choice, read_combat, screen_kind, settle_slots)
 from .status import StatusBook, icon_center, name_from_tooltip, red_icon
 from .window import GameWindow, bring_to_front, find_game, find_settled, grab, is_foreground
@@ -88,7 +88,8 @@ STATUS_CAP = {"Vulnerable": 12, "Weak": 12, "Frail": 12, "Slippery": 15, "No Dra
 RELIC_X0, RELIC_DX, RELIC_Y, RELIC_MAX = 0.0235, 0.0352, 0.107, 20  # the relic bar (measured at 2560x1440)
 UNSTICK_TRIES = 6  # LLM attempts per stuck spell (choosing two cards and confirming takes three)
 STUCK_SECS = 90.0  # the same screen this long while playing: ding, and ask the LLM what to press
-REWARD_KINDS = ("loot", "card_choice", "campfire", "upgrade_select", "remove_select")  # a step here acts at once
+REWARD_KINDS = ("loot", "card_choice", "campfire", "upgrade_select", "remove_select",
+                "unknown")  # a step here acts at once, and an unknown screen needs one
 UNKNOWN_SECS = 12.0  # the same for a screen the bot has no step for: nothing else will move it on
 TEAM_WAIT = 15.0  # seconds to wait for a teammate's vote on the map
 TEAM_MIN = 120  # changed colourful pixels around a room that count as a vote mark
@@ -217,6 +218,7 @@ class Bot:
         self.route_line = route_line
         self.use_route = self.mapping != "off"
         self.route_failures = 0
+        self.room_closed = False  # the planned room was read on the map, but could not be entered
         self.force_replan = to_shop  # a route saved earlier was not planned for that
         self.use_llm = use_llm and cx.available()
         self.draw = draw
@@ -282,6 +284,7 @@ class Bot:
         self.potion_nudges: set[int] = set()  # the turns the LLM was asked twice about potions this fight
         self.fighting = False  # a fight is on, also while one of its choice screens covers it
         self.last_fight: Combat | None = None  # the fight as last read
+        self.blind = 0  # looks in a row at a fight without a living enemy
         self.choice_until = 0.0  # a potion was just used that shows cards to choose from
         self.choice_tries = 0
         self.swaps: set[str] = set()  # potion rewards a held potion was thrown out for, on this loot screen
@@ -499,9 +502,10 @@ class Bot:
 
     # ---------- card text
     def text_key(self, c: Combat, card: Card) -> tuple:
-        # The text only changes with the player's statuses (Strength, Weak), Tender and a relic that doubles block,
-        # so it is kept across turns.
-        more = (("Tender", self.watch.cards) if self.watch.tender else (), c.double_in == 0)
+        # The text only changes with the player's statuses (Strength, Weak), Tender and what doubles block (a relic,
+        # Unmovable), so it is kept across turns.
+        more = (("Tender", self.watch.cards) if self.watch.tender else (),
+                (c.double_in == 0) + (self.watch.unmovable and not self.watch.guarded))
         return card.name, tuple(sorted((k, v) for k, v in c.statuses.items() if k in TEXT_STATUSES)), more
 
     def recheck_texts(self, c: Combat) -> None:
@@ -1336,11 +1340,29 @@ class Bot:
         for i, e in enumerate(c.enemies):
             e.coming = self.foresight.coming(i) if e.hp > 0 else ""
 
+    def nobody_there(self, c: Combat) -> bool:
+        """The fight goes on, but no living enemy was read: look again, and then count on those of the last look. (A
+        Bowlbug with 4 HP was missed in run 8, and the bot ended its turn with the cards for it in hand.)"""
+        if any(e.hp > 0 for e in c.enemies) or giant.NAME in self.name_cache.values():
+            self.blind = 0
+            return False
+        self.blind += 1
+        if self.blind <= 3:
+            pause(0.6)
+            return True
+        before = self.last_fight
+        if not c.enemies and before is not None and self.fighting and before.turn in (c.turn, c.turn - 1):
+            c.enemies = [Enemy(e.hp, e.max_hp, e.x, e.y) for e in before.enemies if e.hp > 0]
+            self.say(f"  no enemy was read; counting on {len(c.enemies)} from the last look")
+        return False
+
     # ---------- combat
     def combat_step(self, img, lines, W, H) -> bool:
         """One decision in combat. Returns True if the bot acted (so the screen will change)."""
         c = read_combat(lines, W, H)
         if c is None:
+            return False
+        if self.play and self.nobody_there(c):
             return False
         wrong = self.watch.see(c)
         if wrong is not None:
@@ -1714,6 +1736,8 @@ class Bot:
             acted = self.route_step(m)
             if acted is not None:
                 return acted
+            img = self.frame()  # the route may have scrolled the map
+            m = read_map(img)
         at_top = False
         if self.play and m.current is not None and not any(r.reachable for r in m.rooms):
             # Reachable rooms pulse in size; a look mid-pulse can miss one (a campfire was missed three
@@ -1893,9 +1917,12 @@ class Bot:
             x = RELIC_X0 + k * RELIC_DX
             patch = img[int((RELIC_Y - 0.02) * H):int((RELIC_Y + 0.02) * H), int((x - 0.012) * W):int((x + 0.012) * W)]
             # Behind the relic bar the screen is dark; any icon (grey ones too) has bright pixels.
-            if float((cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY) > 80).mean()) < 0.08:
-                break  # an empty slot: the bar ends here
-            filled.append(x)
+            filled.append((x, float((cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY) > 80).mean()) >= 0.08))
+            if len(filled) > 1 and not filled[-2][1] and not filled[-1][1]:
+                break  # two empty places; a single dark one can be a used-up relic (Maw Bank)
+        while filled and not filled[-1][1]:
+            filled.pop()
+        filled = [x for x, _ in filled]
         same = len(filled) == self.relic_slots
         if same and len(filled) <= self.relic_end:
             return
@@ -1906,6 +1933,7 @@ class Bot:
         for k in range(start, len(filled)):
             x = filled[k]
             text = " ".join(self.tooltip(x, RELIC_Y, (x - 0.01, x + 0.3, RELIC_Y + 0.015, RELIC_Y + 0.22)).split())
+            text = re.sub(r"^[\d\W]+", "", text)  # the counter on the icon
             known = cx.relic_in(text)
             if not known and not looks_like_relic(text):
                 gap += 1
@@ -2039,7 +2067,8 @@ class Bot:
             starts = list(fm.rows[0])
         else:
             cur = min(range(len(fm.rooms)), key=lambda i: abs(fm.rooms[i].x - here["x"]) + abs(fm.rooms[i].y - here["y"]))
-            starts = list(fm.rooms[cur].up)
+            starts = pp.first_rooms(fm.rows, cur, list(fm.rooms[cur].up),
+                                    [i for i, r in enumerate(fm.rooms) if r.reachable], self.room_closed)
         nodes = [pp.Node(r.kind, next(k for k, row in enumerate(fm.rows) if i in row), r.x, list(r.up))
                  for i, r in enumerate(fm.rooms)]
         if self.mapping == "random":
@@ -2116,8 +2145,9 @@ class Bot:
             s.route_pos = last + 1
             s.save()
 
-    def walk_route(self, fm=None) -> bool:
-        """Click the next planned room: scroll so it is on screen, check it is reachable there, click."""
+    def walk_route(self, fm=None) -> bool | None:
+        """Click the next planned room: scroll so it is on screen, check it is reachable there, click. None: the route
+        does not lead on, and the room is chosen from the screen."""
         s = self.state
         known = [tuple(q) for q in s.route_map] or [(q["kind"], q["x"], q["y"]) for q in s.route]
         img = self.frame()
@@ -2141,9 +2171,9 @@ class Bot:
             here = read_map(img)
         nxt = s.route[s.route_pos]
         sy = nxt["y"] + off
-        for look in range(5):  # rooms that can be entered pulse, and one look can miss the planned one
+        for look in range(10):  # rooms that can be entered pulse, and one look can miss the planned one
             near = [r for r in here.rooms if abs(r.x - nxt["x"]) < 0.025 and abs(r.y - sy) < 0.04]
-            if (near and near[0].reachable) or look == 4:
+            if near and (near[0].reachable or look >= 4):  # not read at all: it may be at its largest, so look longer
                 break
             self.move(*shopread.PARK)  # the resting place lies on the map: a room under the mouse is drawn larger
             pause(0.4)
@@ -2153,14 +2183,15 @@ class Bot:
             self.log(kind="route_unreachable", planned=nxt, offset=off,
                      rooms=[(r.kind, round(r.x, 3), round(r.y, 3), round(r.dark, 2), r.reachable) for r in here.rooms])
             self.say(f"  the planned {nxt['kind']} is not reachable on screen; planning again")
-            self.force_replan = True
+            self.room_closed = bool(near)
             self.route_failures += 1
-            if self.route_failures >= 2:
-                self.say("  the route does not match the map twice; using the step-by-step route this act")
+            self.force_replan = self.route_failures < 2
+            if not self.force_replan:
+                self.say("  the route does not match the map twice; choosing the next room by itself")
                 s.route_pos = len(s.route)
             s.save()
-            return False
-        self.route_failures = 0
+            return False if self.force_replan else None
+        self.route_failures, self.room_closed = 0, False
         r = near[0]
         self.say(f"route: next {nxt['kind']} (room {s.route_pos + 1} of {len(s.route)})")
         self.last_room = r.kind
@@ -2899,9 +2930,11 @@ class Bot:
             bar.floor = got[0] if got and got[0] >= self.state.floor else None  # a new run needs the clear read
         else:
             self.floor_x = bar.floor_x
+        note = self.state.see(bar)  # it also takes misread floors out of the bar
         if self.play and kind not in ("main_menu", "mode_select", "char_select", "game_over"):
-            self.solo.look(bar, time.time())
-        note = self.state.see(bar)
+            if why := self.solo.look(bar, time.time()):
+                self.say("  " + why)
+                self.log(kind="solo_lost", why=why)
         pile = next((l.text for l in lines if l.center[1] / H > 0.9
                      and re.search(r"choose\s*(a|\d+)\s*cards?\s*to\s*(put|add|return|place)", l.text, re.I)), None)
         if pile and kind in ("combat", "unknown", "enemy_turn"):

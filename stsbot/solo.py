@@ -17,6 +17,7 @@ from pathlib import Path
 PATH = Path(__file__).resolve().parent.parent / "data" / "solo.json"
 SHORT = 180.0  # seconds: early runs all look alike, so there the break must have been this short
 EARLY = 3  # floors below this
+NEAR = 3  # floors: a number can be misread by one or two, or not be read for a room or two
 MISSES = 5  # readings in a row that do not fit; one may be misread
 REFRESH = 20.0
 TEAM = re.compile(r"co-?op\b|multiplayer|teammate|disconnect|\blobby\b|\bplayers\b", re.I)
@@ -68,21 +69,28 @@ class Solo:
     def doubt(self, now: float) -> None:
         self.checking, self.misses = self.checking or now, 0
 
-    def look(self, bar, now: float) -> None:
+    def look(self, bar, now: float) -> str:
+        """Returns why the run no longer counts as solo, when that happens."""
         if self.rec is None or None in (bar.floor, bar.hp, bar.max_hp, bar.gold):
-            return
+            return ""
         fits = (same(self.rec, bar, self.checking) if self.checking is not None
-                else bar.floor in (self.rec["floor"], self.rec["floor"] + 1))
+                # Without a break no other run can have come up: only a reading that makes no sense is refused.
+                else bar.floor - self.rec["floor"] in (0, 1) or abs(bar.floor - self.rec["floor"]) <= NEAR
+                and (bar.max_hp == self.rec.get("max_hp") or bar.gold == self.rec.get("gold")))
         if not fits:
             self.misses += 1
             if self.misses >= MISSES:
+                was = ", ".join(f"{k} {v}" for k, v in self.rec.items() if k != "t")
                 self.end()
-            return
+                return (f"this no longer counts as the solo run the bot began (it had {was}; now floor {bar.floor}, hp {bar.hp}, "
+                        f"max_hp {bar.max_hp}, gold {bar.gold}" + (", after a break)" if self.checking is not None else ")"))
+            return ""
         self.checking, self.misses = None, 0
         new = {"floor": bar.floor, "hp": bar.hp, "max_hp": bar.max_hp, "gold": bar.gold}
         if now - self.rec["t"] > REFRESH or any(self.rec.get(k) != v for k, v in new.items()):
             self.rec = {"t": now, **new}
             self._write()
+        return ""
 
     def _write(self) -> None:
         self.path.parent.mkdir(exist_ok=True)

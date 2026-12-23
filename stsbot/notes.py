@@ -142,7 +142,7 @@ class Notes:
             return ""
         f["over"] = True
         t = f["turns"][-1]
-        if 0 < hp < t["hp_last"]:
+        if 0 <= hp < t["hp_last"]:
             t["lost"] = t["hp_last"] - hp
         return self._line(self._record(f))
 
