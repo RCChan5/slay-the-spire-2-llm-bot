@@ -40,7 +40,7 @@ def line(what, rs):
     s = sorted(r["seconds"] for r in rs)
     long = [r for r in rs if r["seconds"] >= 15]
     print(f"{what[:38]:38} {len(rs):4}  mean {statistics.mean(s):5.1f}  median {s[len(s) // 2]:5.1f}  "
-          f"90% {s[int(0.9 * (len(s) - 1))]:5.1f}  15 s or more {len(long):3} ({100 * len(long) / len(rs):.0f}%)")
+          f"90% {s[int(0.9 * len(s))]:5.1f}  15 s or more {len(long):3} ({100 * len(long) / len(rs):.0f}%)")
 
 
 def main():
