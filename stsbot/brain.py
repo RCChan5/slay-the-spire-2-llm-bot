@@ -891,7 +891,11 @@ def _match_buys(asked: list, shop: sh.Shop, run: sh.ShopRun) -> tuple[list[sh.Pu
     gold, room = run.gold, run.potion_room
     buys, wrong = [], []
     for a in asked:
-        m = difflib.get_close_matches(str(a).strip().lower(), [b.name.lower() for b in left], n=1, cutoff=0.75)
+        said = str(a).strip().lower()
+        on_sale = [b.name.lower() for b in left]
+        # The list says "Relic Anchor: ..." and the LLM copies that. (A potion can be called "Potion of ...".)
+        m = [n for said in (said, re.sub(r"^(?:relic|potion|card)\s+", "", said))
+             for n in difflib.get_close_matches(said, on_sale, n=1, cutoff=0.75)]
         b = next((b for b in left if m and b.name.lower() == m[0]), None)
         if b is None:
             wrong.append(f"{a} is not for sale (or listed twice)")
