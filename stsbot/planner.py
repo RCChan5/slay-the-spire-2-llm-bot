@@ -155,13 +155,11 @@ def _relic_hits(foes: list[_Foe], gain: Gain) -> None:
 
 def _score(foes: list[_Foe], start: list[_Foe], block: int, strength: int, powers: int, draws: int,
            self_damage: int = 0, hp_loss: int = 0, power_value: float = 7.0,
-           hp_weight: float = HP_LOSS_WEIGHT, half: bool = False, most_loss: int = 0, taint: int = 0,
+           hp_weight: float = HP_LOSS_WEIGHT, most_loss: int = 0, taint: int = 0,
            revive_cost: float = 0.0) -> tuple[float, str]:
     dealt = sum(max(0, s.hp - f.hp) for s, f in zip(start, foes))
     kills = sum(1 for s, f in zip(start, foes) if s.hp > 0 and f.hp <= 0)
     incoming = sum(int((f.incoming + taint * f.hits) * (0.75 if f.weak else 1.0)) for f in _present(foes) if f.incoming)
-    if half:  # Diamond Diadem
-        incoming //= 2
     incoming += self_damage  # status cards in hand that hurt at the end of the turn (Infection, Burn)
     loss = max(0, incoming - block) + hp_loss  # hp_loss: Beckon and the like, which block does not stop
     if most_loss:  # Beating Remnant
@@ -214,7 +212,8 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
     if sum(e.hp for e in c.enemies if e.hp > 0) <= 20 and not any(e.statuses.get("Adaptable") for e in c.enemies):
         power_value *= 0.4  # the fight is nearly over
     by_first: dict = {}
-    sandpit, barricade = c.statuses.get("Sandpit", 0), "Barricade" in c.statuses
+    sandpit = c.statuses.get("Sandpit", 0)
+    barricade = "Barricade" in c.statuses or c.relics.keeps_turn == c.turn + 1  # Diamond Diadem keeps it once
     plays_left, skills_left = c.plays_left, c.skills_left
     enraged, paired, crabs = (any(p in e.statuses for e in c.enemies) for p in ("Enrage", "Back Attack", "Crab Rage"))
     any_bound = c.bound_used or any(h.bound for h in hand)
@@ -228,16 +227,14 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
         if c.wither:
             n = sum(1 for i in used if hand[i].effects and hand[i].effects.kind != "Potion")
             sd += c.wither * ((c.withered + n) // WITHER_EVERY)
-        half = False
         if relics is not NONE:
             cards = [hand[i].effects.kind for i in used if hand[i].effects and hand[i].effects.kind != "Potion"]
-            half = relics.few_cards_half and c.played + len(cards) <= 2
             end = at_end(relics, block, len(hand) - len(used | out), c.attacks + cards.count("Attack"), c.turn)
             block += end.block
             if end.all or end.one:
                 foes = [replace(f) for f in foes]
                 _relic_hits(foes, end)
-        s, why = _score(foes, start, block, strength, powers, draws, sd, hl, power_value, hp_weight, half, relics.most_loss,
+        s, why = _score(foes, start, block, strength, powers, draws, sd, hl, power_value, hp_weight, relics.most_loss,
                         taint, revive_cost)
         if enraged:
             s -= ENRAGE_COST * sum(f.anger for f in foes if f.hp > 0)
@@ -318,11 +315,17 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
                         and not (hand[j].effects and hand[j].effects.kind == "Potion")] if e.exhausts_hand else []
             spent = c.exhausted or bool(out) or any(g.exhaust or g.clears_hand and "xhaust" in g.text for g in gone)
             times = len(gone_now) if e.per_exhausted else 1
+            if e.needs_ashes and c.ashes + len(out) + sum(g.exhaust + (g.clears_hand if "xhaust" in g.text else 0) for g in gone) < e.needs_ashes:
+                continue  # Pact's End would do nothing
+            if e.hurt_hits and (c.hurt or stung or any(g.self_loss for g in gone)):
+                hits = e.hurt_hits
             if e.damage:
                 hits *= times
             gives = e.energy + (e.spent_energy if spent else 0) + e.attack_energy * sum(_is_attack(hand[j]) for j in rest)
+            gives += sum(hand[j].effects.left_energy for j in gone_now if hand[j].effects)
             agile = attacks // 3 - c.attacks // 3 if "dexterity" in relics.third_attack else 0
-            gain = max(0, e.block - less + agile) * times if e.block else 0
+            # the number on the card counts the Strength from before this plan
+            gain = max(0, e.block - less + agile + e.strength_block * strength) * times if e.block else 0
             if e.spent_block and spent:
                 gain += max(0, e.spent_block - less + agile)
             if e.doubles_block:

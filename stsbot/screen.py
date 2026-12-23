@@ -103,6 +103,8 @@ class Combat:
     played: int = 0
     powers: int = 0
     exhausted: bool = False  # a card was exhausted this turn
+    ashes: int = 0  # cards exhausted this fight, as far as they were counted
+    hurt: bool = False  # a card has cost HP this turn
     down: list[int] = field(default_factory=list)  # killed parts that come back (Reattach): in how many turns
     rage: int = 0  # block for each Attack until the end of the turn (Rage was played)
     bound_used: bool = False  # this turn's one Bound card was played

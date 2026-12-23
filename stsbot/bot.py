@@ -1649,6 +1649,7 @@ class Bot:
         c.attacks, c.skills = self.watch.kinds["Attack"], self.watch.kinds["Skill"]
         c.played, c.powers = self.watch.cards, self.watch.powers
         c.exhausted, c.rage = self.watch.exhausted, self.watch.rage
+        c.ashes, c.hurt = self.watch.ashes, self.watch.hurt
         if self.play and c.hand:
             self.move(*REST)
             pause(0.1)

@@ -174,7 +174,7 @@ check("Body Slam once Barricade is in the deck", "key card" in brain.block_build
 check("OCR '+' read as i is put right", cx.proper_name("Body Slami"), "Body Slam+")
 check("a clipped name is completed", cx.proper_name("Forgotten Ritu"), "Forgotten Ritual")
 check("a plain name stays", cx.proper_name("Strike"), "Strike")
-c.hand[0].name = "Midnight"
+c.hand[0].name = "Moonrise Kingdom"
 c.hand[0].effects.text = "Gain 3 Strength."
 check("a card not in the list shows its screen text", "text read on screen" in brain.fight_prompt(c, opts, [], []), True)
 

@@ -198,6 +198,8 @@ class Fight:
         self.relics = NONE
         self.skills = self.played = 0  # this turn, as attacks
         self.spent = False  # a card was exhausted this turn
+        self.ashes = 0  # cards exhausted this fight
+        self.hurt_now = False  # HP was lost this turn
         self.rage = 0  # Rage: block for each Attack this turn
         self.power_cards = 0  # Powers played this fight
         self.lasting: tuple[str, ...] = ()  # those played since the turns are played on
@@ -249,13 +251,13 @@ class Fight:
         self.strength += self.powers.get("strength", 0)
         self.doubled = False
         self.attacks = self.skills = self.played = self.rage = 0
-        self.spent = False
+        self.spent = self.hurt_now = False
         self.strength += self.tendered
         self.dexterity += self.tendered
         self.tendered = 0
         if self.double_in:
             self.double_in -= 1
-        if not self.keeps_block:
+        if not self.keeps_block and t != r.keeps_turn:
             self.block = min(self.block, r.keeps_block)
         if self.powers.get("mantle"):
             self.hp -= 1
@@ -374,6 +376,7 @@ class Fight:
         """The player lost HP."""
         self.hp -= n
         if n > 0:
+            self.hurt_now = True
             self.clay = self.relics.hurt_block
             if self.puzzle and self.relics.hurt_draw:
                 self.puzzle = False
@@ -387,7 +390,7 @@ class Fight:
         more = (self.relics.strike_damage if "Strike" in name else 0) + (
             self.relics.upgraded_damage if name.endswith("+") and e.kind == "Attack" else 0)
         damage = max(0, e.damage + self.strength + more) if e.damage else 0
-        block = max(0, e.block + self.dexterity) if e.block else 0
+        block = max(0, e.block + self.dexterity + e.strength_block * self.strength) if e.block else 0
         more = max(0, e.spent_block + self.dexterity) if e.spent_block else 0
         return replace(e, damage=int(damage * 0.75) if self.weak else damage,
                        block=int(block * 0.75) if self.frail else block,
@@ -444,6 +447,7 @@ class Fight:
                       unmovable=bool(self.powers.get("double")), guarded=self.doubled,
                       double_every=self.double_every, double_by=self.double_by, relics=self.relics, attacks=self.attacks, skills=self.skills,
                       played=self.played, powers=self.power_cards, exhausted=self.spent, rage=self.rage,
+                      ashes=self.ashes, hurt=self.hurt_now,
                       bound_used=self.bound_used, wither=self.wither, withered=self.withered,
                       facing=next((j for j, f in enumerate(self.foes) if f is self.facing), None))
 
@@ -459,6 +463,8 @@ class Fight:
         hits, cost = e.hits, self.cost(r) or 0
         if r.x_cost:
             hits, self.energy = max(1, e.hits) * self.energy, 0
+        elif e.hurt_hits and self.hurt_now:
+            hits, self.energy = e.hurt_hits, self.energy - cost
         else:
             self.energy -= cost
         gone = [n for n in self.hand if e.exhausts_hand == "all" or self.rules[n].effects.kind != "Attack"] if e.exhausts_hand else []
@@ -469,7 +475,11 @@ class Fight:
         gives = e.energy + (e.spent_energy if self.spent else 0) + e.attack_energy * sum(
             self.rules[n].effects.kind == "Attack" for n in self.hand)
         shield = e.block * times + (e.spent_block if self.spent else 0) + (self.block if e.doubles_block else 0)
+        gives += sum(self.rules[n].effects.left_energy for n in gone)
+        if e.needs_ashes > self.ashes:
+            hits = 0
         self.spent |= bool(gone) or r.exhausts
+        self.ashes += len(gone) + r.exhausts
         attacks, skills = self.attacks, self.skills  # before this card
         self.attacks += e.plays * (e.kind == "Attack")
         self.skills += e.plays * (e.kind == "Skill")
@@ -477,6 +487,7 @@ class Fight:
         self.lasting += (name,) if e.kind == "Power" else ()
         self.played += 1
         self.hp -= e.self_loss
+        self.hurt_now |= bool(e.self_loss)
         hit = [f for f in self.foes if f.hp > 0] if e.all_enemies else [self.foes[target]] if target is not None else []
         self.face(self.foes[target] if target is not None else None)
         for f in hit * e.plays:
@@ -563,8 +574,7 @@ class Fight:
         if not r.keeps_hand:
             self.discard += self.hand
             self.hand = []
-        share = 0.5 if r.few_cards_half and self.played <= 2 else 1
-        attacks = [(f, int(d * share), h) for f in self.foes if f.hp > 0 for d, h in [self.attack(f)]]
+        attacks = [(f, d, h) for f in self.foes if f.hp > 0 for d, h in [self.attack(f)]]
         self.vuln, self.weak, self.frail = (max(0, n - 1) for n in (self.vuln, self.weak, self.frail))
         if self.powers.get("plating"):
             self.gain_block(self.powers["plating"])
@@ -857,7 +867,7 @@ def from_screen(c: Combat, deck, states: list[set], names: list[str], rng: rando
             f.bind(i)
     f.facing = f.foes[c.facing] if c.facing is not None else None
     f.relics, f.skills, f.played, f.power_cards = c.relics, c.skills, c.played, c.powers
-    f.spent, f.rage = c.exhausted, c.rage
+    f.spent, f.rage, f.ashes, f.hurt_now = c.exhausted, c.rage, c.ashes, c.hurt
     f.flower = rng.randrange(max(1, c.relics.third_energy))  # its count is not read
     f.puzzle = c.turn <= 2  # most likely it has acted by then
     f.attacks = max([c.attacks] + [(r.cost - h.cost) // r.effects.cheaper for h in c.hand
