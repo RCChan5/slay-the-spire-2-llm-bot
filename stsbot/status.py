@@ -34,6 +34,10 @@ PLAYERS = frozenset(("Rupture", "Demon Form", "Feel No Pain", "Dark Embrace", "C
                      "Crimson Mantle", "Aggression", "Hellraiser", "Juggling", "Inferno", "Pyre", "Stampede", "Unmovable",
                      "Vicious", "Cruelty", "Barricade", "Rage"))
 
+# Reptile Trinket, Setup Strike, shackles: an icon beside the one of Strength, which already has the amount in it. Named
+# Strength as well it counted twice, and on an enemy as a gain instead of a loss.
+PASSING = re.compile(r"\b(gain|lose)s?\s*(?:\d+\s*)?(Strength|Dexterity)\s*until", re.I)
+
 # Icon position relative to its stack number, and sizes, as fractions of the window.
 ICON_DX, ICON_DY = -0.009, -0.012
 HALF_W, HALF_H = 0.009, 0.013  # the saved picture
@@ -62,7 +66,10 @@ def name_from_tooltip(text: str, more: list[str] = ()) -> str | None:
                              text[:m.start()], re.I):
                 found.append((m.start(), -len(k), k))
                 break
-    return min(found)[2] if found else None
+    name = min(found)[2] if found else None
+    if name in (None, "Strength", "Dexterity") and (m := PASSING.search(text)):
+        return f"Temporary {m[2].capitalize()}" + (" Down" if m[1].lower() == "lose" else "")
+    return name
 
 
 class StatusBook:
