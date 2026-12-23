@@ -64,6 +64,7 @@ class Rules:
     keeps_block: int = 0  # block that stays
     keeps_turn: int = 0  # at the start of this turn all block stays
     keeps_hand: bool = False
+    keeps_first: bool = False  # the hand stays at the end of the first turn
     few_draw: int = 0  # cards more after a turn with 3 cards or fewer
     no_draw: bool = False  # cards cannot draw
     shuffle_block: int = 0
@@ -91,7 +92,7 @@ RELICS = {
     "Pael's Blood": {"each_draw": 1}, "Snecko Eye": {"each_draw": 2}, "Fiddle": {"each_draw": 2, "no_draw": True},
     "Ring of the Drake": {"early_draw": 2}, "Happy Flower": {"third_energy": 3}, "Happy Flower???": {"third_energy": 5},
     "Pollinous Core": {"fourth_draw": 2}, "Art of War": {"calm_energy": 1}, "Pael's Tears": {"spare_energy": 2},
-    "Ice Cream": {"keeps_energy": True}, "Sturdy Clamp": {"keeps_block": 10}, "Runic Pyramid": {"keeps_hand": True},
+    "Ice Cream": {"keeps_energy": True}, "Sturdy Clamp": {"keeps_block": 10}, "Runic Pyramid": {"keeps_hand": True}, "Ringing Triangle": {"keeps_first": True},
     "Pocketwatch": {"few_draw": 3}, "The Abacus": {"shuffle_block": 6},
     "Self-Forming Clay": {"hurt_block": 3}, "Centennial Puzzle": {"hurt_draw": 3},
     "Strike Dummy": {"strike_damage": 3}, "Strike Dummy???": {"strike_damage": 1},

@@ -120,7 +120,7 @@ def main() -> None:
     llm.warm_up()
     try:
         for p in todo:
-            if time.time() + 45 > end:
+            if time.time() + llm.TIMEOUT > end:
                 print("time is up", flush=True)
                 break
             build = re.search(r"Current build: ([^\n(]*)", p)

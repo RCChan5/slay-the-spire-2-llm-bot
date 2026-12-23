@@ -161,6 +161,9 @@ def whole(crops):
 
 
 check("a shield in a picture drawn smaller", read_combat(add_numbers(whole, far, list(seen)), W2, H2).block, 28)
+far = np.roll(far, 979 - 1008, axis=0)
+crusher = [*texts[:2], ocr.Line("151/199", (440, 965, 110, 28), 1.0)]
+check("also where the player's HP was not read", read_combat(add_numbers(whole, far, crusher), W2, H2).block, 28)
 asked.clear()
 check("no energy count: not a fight, no second look", (add_numbers(recognize, fight, texts[2:]), asked), (texts[2:], []))
 

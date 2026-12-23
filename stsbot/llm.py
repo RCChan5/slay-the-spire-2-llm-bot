@@ -19,13 +19,15 @@ MAC_MODEL = "qwen4:35b-a3b-nvfp4"  # Ollama's Mac (MLX) build
 PC_MODEL = "qwen4:35b-a3b-q4_K_M"  # the same model for other computers; not tried with the bot yet
 MODEL = MAC_MODEL if sys.platform == "darwin" else PC_MODEL
 THINK = {MAC_MODEL: "low", PC_MODEL: "low"}  # think a little first (better answers, still fast enough on the Mac)
-THINK_TOKENS = 2600  # extra room for them: thinking counts towards num_predict
-TIMEOUT = 20.0  # seconds; the user allows about 10 per decision, this is the hard stop
+THINK_TOKENS = 7000  # extra room for them: thinking counts towards num_predict. It was 2600 with the 20 s limit
+REVIEW_THINK = 2600  # the same for a run review, whose question is long
+TIMEOUT = 60.0  # seconds, the hard stop (the user's choice, 2026-12-23; it was 20)
+SLOW = 20.0  # an answer that took longer is mentioned in the log
 REVIEW_TIMEOUT = 120.0  # a run review writes much more
 # Elite and boss fights, card picks and routes can get more thought: ask(..., careful=True). Tried at the user's request
 # and set aside on 2026-12-22: on 48 scored questions (tools/thinkeval.py) its answers were no better, and slower.
-# If it is not done in time, the question is asked again with light thinking. Both limits together stay below the
-# 90 s of silence that the dashboard (now.py) calls stuck.
+# If it is not done in time, the question is asked again with light thinking, after a line in the log: the dashboard
+# (now.py) calls 90 s without one stuck.
 CAREFUL_FOR = ()  # any of "fight" (elites, bosses), "pick", "route"; () is light thinking everywhere
 CAREFUL_THINK = "high"  # Qwen4's own default level; Ollama 0.40.21 treats "medium" the same
 CAREFUL_TOKENS = 7000
@@ -34,7 +36,9 @@ CAREFUL_TIMEOUT = 45.0
 OPTIONS = {"temperature": 0.2, "num_ctx": 16384, "num_predict": 400}
 
 last = {"seconds": 0.0, "error": "", "raw": "", "tokens": 0,  # the last call, for the log; tokens: the question's length
-        "think": "", "gave_up": False}  # how it thought, and whether careful thinking ran out of time or room
+        "think": "", "gave_up": False,  # how it thought, and whether careful thinking ran out of time or room
+        "wrote": 0, "first": 0.0, "load": 0.0,  # tokens thought and answered, seconds to the first one, and to load the model
+        "asked": 0, "thought": 0}  # characters of the question and of the thinking: known also when time ran out
 tell = None  # a function for the log (Bot.say), called before each longer think, so the bot does not look stuck
 busy = 0.0  # seconds spent waiting for the model so far: the screen does not change meanwhile, which is not "stuck"
 
@@ -85,11 +89,14 @@ def ask(system: str, user: str, model: str | None = None, kind: str = "", option
             last["gave_up"] = True
             if tell:
                 tell(f"  no answer after {time.time() - t:.0f} s: asking again with light thinking")
-        limit = REVIEW_TIMEOUT if options and options.get("num_predict", 0) > OPTIONS["num_predict"] else TIMEOUT
-        return _ask(system, user, model, kind, options, images, THINK.get(model), THINK_TOKENS, limit)[0]
+        review = options and options.get("num_predict", 0) > OPTIONS["num_predict"]
+        room, limit = (REVIEW_THINK, REVIEW_TIMEOUT) if review else (THINK_TOKENS, TIMEOUT)
+        return _ask(system, user, model, kind, options, images, THINK.get(model), room, limit)[0]
     finally:
         last["seconds"] = time.time() - t  # both tries
         busy += last["seconds"]
+        if tell and last["seconds"] > SLOW:  # a second question may follow: a sign of life in between
+            tell(f"  Qwen4 took {last['seconds']:.0f} s" + (" and gave no answer" if last["error"] else ""))
 
 
 def _ask(system: str, user: str, model: str, kind: str, options: dict | None, images: list[str] | None,
@@ -106,7 +113,7 @@ def _ask(system: str, user: str, model: str, kind: str, options: dict | None, im
         "format": "json",
         "stream": True,
         "keep_alive": "30m",  # stay loaded between decisions
-        **({"think": think} if think else {}),
+        **({} if think is None else {"think": think}),  # False: no thinking; left out: the model's own level
         "options": opts,
     }).encode()
     req = urllib.request.Request(OLLAMA, data=body, headers={"Content-Type": "application/json"})
@@ -116,7 +123,7 @@ def _ask(system: str, user: str, model: str, kind: str, options: dict | None, im
     _write_live(entry)
     parts: list[str] = []
     shown = t
-    last.update(tokens=0, think=think or "")
+    last.update(tokens=0, think=think or "", wrote=0, first=0.0, load=0.0, asked=len(system) + len(user), thought=0)
     try:
         with urllib.request.urlopen(req, timeout=limit) as r:
             for raw in r:
@@ -125,13 +132,19 @@ def _ask(system: str, user: str, model: str, kind: str, options: dict | None, im
                 chunk = json.loads(raw.decode())
                 message = chunk.get("message", {})
                 parts.append(message.get("content", ""))
-                began = began or bool(message.get("thinking") or message.get("content"))
+                if message.get("thinking") or message.get("content"):
+                    began = True
+                    last["first"] = last["first"] or time.time() - t
+                    last["thought"] += len(message.get("thinking") or "")
+                    last["wrote"] += 1  # about one token a piece; the exact number comes at the end, if it gets there
                 if time.time() - shown > LIVE_EVERY:
                     shown = time.time()
                     entry.update(text="".join(parts), seconds=round(shown - t, 1))
                     _write_live(entry)
                 if chunk.get("done"):
                     last["tokens"] = chunk.get("prompt_eval_count") or 0
+                    last["wrote"] = chunk.get("eval_count") or last["wrote"]
+                    last["load"] = (chunk.get("load_duration") or 0) / 1e9
                     break
                 if time.time() - t > limit:
                     raise TimeoutError("took too long")

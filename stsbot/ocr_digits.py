@@ -25,6 +25,7 @@ ZOOMS = (1.0, 0.9, 0.85)
 FAR = 0.75  # Crusher and Rocket (run 21): looked at only where the player's bar is this short, as each zoom costs time
 SURE = 0.93  # real digits score above this, empty spots below it (status stacks are checked twice)
 LIKELY = 0.85  # enough for a shield's number if a shorter reading is a part of it
+AMID = (0.5, 0.68)  # the player between Crusher and Rocket
 STACK_STEP = 0.0252  # from one status icon to the next
 
 
@@ -123,6 +124,9 @@ def add_numbers(recognize, img: np.ndarray, lines: list[Line]) -> list[Line]:
     own = mine or (bars[0] if bars and 0.21 < bars[0][0] < 0.45 else None)
     if own:
         bars.remove(own)
+    elif bars and bars[0][0] <= 0.21:  # Crusher stands left, and the HP beside the blue bar was not read: as in read_combat
+        cx, cy = AMID
+        own = (cx, cy, 0, 0.024, 0.75 * brightness(cut(cx, cy, 0.024, 0.02)))
     guess = 1.0  # the zoom, from the width of the player's bar
     if own:
         cx, cy, _, tw, bright = own

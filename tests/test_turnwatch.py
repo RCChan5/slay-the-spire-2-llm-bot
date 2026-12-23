@@ -499,5 +499,20 @@ seen_block(w, turret(2, 41, 18), (None, None))
 check("any enemy: 18 cannot be 8 if nothing hit it", seen_block(w, turret(2, 41, 8), (None, None)), 18)
 check("but it can on the next turn", seen_block(w, turret(3, 41, 8), (None, None)), 8)
 
+w = TurnWatch()
+c = turret(5, 345, 0)
+w.traits(c, [None, None], 0, [0, 33])
+check("block it gave itself, not read (Aeonglass, run 21)", c.enemies[1].block, 33)
+c = turret(5, 345, 30)
+w.traits(c, [None, None], 0, [0, 33])
+check("30 read is believed (Mercury Hourglass)", c.enemies[1].block, 30)
+BOT = {"id": "axebot", "name": "Axebot", "moves": [], "hp": {"max": 78, "asc_max": 86}, "starting_powers": [{"power": "Stock", "amount": 2}]}
+left = []
+for hp in (70, 78, 80, 88, 90, 92):
+    c = Combat(80, 118, 0, 3, 3, 3, [], [Enemy(hp, hp, 0.6, 0.7)])
+    TurnWatch().traits(c, [BOT])
+    left.append(c.enemies[0].statuses.get("Stock"))
+check("which Axebot it is, by its HP (run 21: the last had 92)", left, [2, 2, 1, 1, None, None])
+
 print(f"{passed} passed, {failed} failed")
 raise SystemExit(1 if failed else 0)
