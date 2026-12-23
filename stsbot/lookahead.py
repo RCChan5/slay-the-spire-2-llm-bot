@@ -28,7 +28,7 @@ from .lasting import BURNING, POWERS, TURN, exhausts_picked, in_play, powers_of
 from .planner import BEHIND, CRAB_RAGE, WITHER_EVERY, WITHER_STEP, HP_LOSS_WEIGHT, Plan, plan_turn
 from .relicrules import NONE, Gain, after_card, at_end
 from .screen import Card, Combat, Enemy
-from .turnwatch import BACK_IN, KEEPS_HAND, STOCK_HP, starts_with
+from .turnwatch import BACK_IN, GAS, KEEPS_HAND, STOCK_HP, starts_with
 
 # How often each turn is played out. On the 30 hard fights of tools/ideasbench.py the first plan was 3.8 HP worse than the
 # best one with 6, 1.1 with 12, 0.9 with 24 and 48; 24 take about half a second.
@@ -66,6 +66,7 @@ ESCAPES = 3  # The Insatiable shuffles so many into the draw pile and as many in
 BROOD = "Wriggler"  # what comes out of an Infested enemy
 BROOD_HP = 19  # if the monster file does not say
 DIZZY = "DIZZY_MOVE"  # the stunned turn of a Tunneler without block and of a Bowlbug whose attack was blocked
+BLOAT = "BLOAT_MOVE"  # Living Fog brings a Gas Bomb (turnwatch.py)
 BOOT_UP = "BOOT_UP_MOVE"  # what an Axebot does that takes the place of a dead one
 ROBBED = 6  # the HP that a card counts which a Thieving Hopper gets away with
 MAX_HP = 0.6  # the HP that a point of Max HP counts (Paper Cuts)
@@ -241,6 +242,7 @@ class Fight:
         self.bound_used = False  # this turn's one Bound card was played
         self.wither = 0  # Withering Presence: the damage of a Wither in hand at the end of the turn
         self.withered = 0  # cards played since the last one
+        self.gas = 0  # a Gas Bomb that explodes at the end of this turn
         self.cut = 0  # Max HP lost
         self.robbed = 0  # cards an enemy got away with
         self.late: list[str] = []  # cards put into the hand by the enemies' turn
@@ -526,7 +528,7 @@ class Fight:
                       double_every=self.double_every, double_by=self.double_by, relics=self.relics, attacks=self.attacks, skills=self.skills,
                       played=self.played, powers=self.power_cards, exhausted=self.spent, rage=self.rage,
                       ashes=self.ashes, hurt=self.hurt_now, sheltered=self.sheltered, reflect=self.reflect,
-                      bound_used=self.bound_used, wither=self.wither, withered=self.withered,
+                      bound_used=self.bound_used, wither=self.wither, withered=self.withered, gas=self.gas,
                       facing=next((j for j, f in enumerate(self.foes) if f is self.facing), None))
 
     def play(self, i: int, target: int | None) -> bool:
@@ -693,7 +695,9 @@ class Fight:
             self.block -= soak
             self.lost(burn - soak)
         hurt = sum(e.end_hurt for e in held) + (  # Burn, Wither, Constrict: block stops them; Beckon: it does not
-            self.curses.get("Constrict", 0) if any(f.binds and f.hp > 0 for f in self.foes) else 0)
+            self.curses.get("Constrict", 0) if any(f.binds and f.hp > 0 for f in self.foes) else 0) + (
+            self.gas if any(f.hp > 0 for f in self.foes) else 0)
+        self.gas = 0
         if hurt or any(e.end_loss or e.loss_per_card for e in held):
             soak = min(self.block, hurt)
             self.block -= soak
@@ -756,6 +760,8 @@ class Fight:
                 f.ghost = 1
             if f.state == BURN_BRIGHT and not any(o.minion and o.hp > 0 for o in self.foes):
                 f.state = ENRAGED
+            if f.state == BLOAT and f.hp > 0 and not quiet:
+                self.gas = GAS
             if f.m is not None and f.state is not None and not quiet:
                 effects = _move(f.m, f.state).get("effects") or []
                 self._effects(f, effects)
@@ -1084,7 +1090,7 @@ def from_screen(c: Combat, deck, states: list[set], names: list[str], rng: rando
         if all(n in f.rules for n in f.hand):
             f.add_escapes(max(0, 2 * ESCAPES - sum(n.startswith(ESCAPE) for n in f.hand)), f.draw)
     f.hex, f.chained, f.bound_used = bool(s.get("Hex")), s.get("Chains of Binding", 0), c.bound_used
-    f.wither, f.withered = c.wither, c.withered
+    f.wither, f.withered, f.gas = c.wither, c.withered, c.gas
     f.vigor, f.relics = s.get("Vigor", 0), c.relics
     _as_shown(f, c)
     for i, h in enumerate(c.hand):

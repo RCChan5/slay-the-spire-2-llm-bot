@@ -1821,7 +1821,7 @@ class Bot:
         spend = spend_reason(self.fight_kind(c), len(belt), belt_slots(img, self.state.ascension), hp_cost(plan), c.hp)
         potions = [p for p in belt if p.usable] if spend else []  # an empty belt, or nothing to spend them on: no question
         if potions:
-            incoming = sum(e.incoming for e in c.enemies if e.hp > 0)
+            incoming = sum(e.incoming for e in c.enemies if e.hp > 0) + c.gas
             rule = choose_potion(potions, spend, incoming, plan.block_after, c.hp, c.max_hp, [e.hp for e in c.enemies],
                                  sum(h.effects.end_hurt + h.effects.end_loss for h in c.hand if h.effects))
             if not self.use_llm and rule.potion is not None:
@@ -1849,7 +1849,7 @@ class Bot:
                         queued = PotionStep(p.name, potion_target(p, c, step.target)) if p else None
                     elif step is not None:
                         queued = next_queued(c, step)
-                    incoming = sum(e.incoming for e in c.enemies if e.hp > 0)
+                    incoming = sum(e.incoming for e in c.enemies if e.hp > 0) + c.gas
                     e = c.hand[queued.card].effects if isinstance(queued, Action) else None
                     if (e is not None and e.block and not (e.damage or e.draw or e.energy or e.strength)
                             and c.block >= incoming):
@@ -1977,7 +1977,7 @@ class Bot:
             texts = [parse(k.get("text") or "") for h in c.hand if cx.available() and (k := cx.card(h.name))]
             hand_hurts = sum(t.end_hurt + t.end_loss for t in texts)  # Wither, Burn
             if before is None or before.turn != c.turn or c.hp <= NEAR_DEATH + hand_hurts + max(
-                    0, sum(e.incoming for e in before.enemies if e.hp > 0) - c.block):
+                    0, sum(e.incoming for e in before.enemies if e.hp > 0) + before.gas - c.block):
                 return False  # nor if the turn went worse than planned and one may be needed to live
         for card in c.hand:
             if (c.turn, card.name) in self.blocked or card.cost is not None and card.cost > c.energy:

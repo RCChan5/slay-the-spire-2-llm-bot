@@ -21,6 +21,9 @@ from .screen import SLOTH, Combat
 
 TENDER = "Tender"
 SMOGGY = "Smoggy"
+# Living Fog brings a Gas Bomb with its move on turns 2, 4, ... that explodes at the end of the next turn. It was never read:
+# three fights (runs up to 23) each cost 8 HP more than planned on turn 3.
+FOG, GAS, GAS_HP = "living_fog", 8, 8
 STUNS = ("Plow", "Shriek")  # the first time its HP falls to this number the enemy is stunned
 BACK_IN = 2  # Reattach: a part killed on turn 1 stands there again on turn 3 (seen in runs 6, 11 and 13)
 LASTING = [shown for _, shown in POWERS.values() if shown != "Plating"] + ["Barricade"]  # Powers in play never go away
@@ -436,6 +439,9 @@ class TurnWatch:
     def normal(self, c: Combat, e, m: dict, ascension: int) -> None:
         """The same for normal enemies: powers that come and go, by the turn or by what is seen."""
         s = e.statuses
+        if m.get("id") == FOG and e.hp > 0 and c.turn >= 3 and c.turn % 2 and not any(
+                0 < x.max_hp <= GAS_HP for x in c.enemies):
+            c.gas = GAS + (ascension >= 9)
         if n := starts_with(m, "Curl Up"):
             if e.hp < e.max_hp:  # it has curled up already
                 s.pop("Curl Up", None)

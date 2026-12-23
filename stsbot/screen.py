@@ -112,6 +112,7 @@ class Combat:
     bound_used: bool = False  # this turn's one Bound card was played
     wither: int = 0  # Withering Presence: what a Wither in hand does at the end of the turn (0: no such enemy)
     withered: int = 0  # cards played since the last Wither: the sixth brings the next one
+    gas: int = 0  # what a Gas Bomb that was not read does at the end of this turn (Living Fog)
     facing: int | None = None  # the enemy the player looks at, where those behind hit harder (Back Attack); None: not known
 
     @property

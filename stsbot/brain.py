@@ -455,6 +455,9 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
         left = WITHER_EVERY - c.withered
         lines.insert(2, f"WITHERING PRESENCE: every 6 cards played, over turns too, put a Wither in your hand ({c.wither} damage at the end of "
                         f"the turn). {left} more card(s) bring the next one: stop before that unless the card is worth it.")
+    if c.gas:
+        lines.insert(2, f"GAS BOMB: one that you cannot target explodes for {c.gas} at the end of this turn, on top of the attacks. "
+                        "Block stops it, and so does killing the Living Fog.")
     if hand_stays(c):
         lines.insert(2, "RETAIN: the cards left in your hand stay there for the next turn. Do not play block you do not need now: keep it for "
                         "the next attack. With 10 cards in hand you draw nothing.")

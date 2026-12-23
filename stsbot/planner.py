@@ -292,6 +292,7 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
         """_score once the relics have acted at the end of the turn, and the block then."""
         sd, hl = pain(used | out)
         sd += max((f.binds for f in foes if f.hp > 0), default=0)
+        sd += c.gas if c.gas and _present(foes) else 0
         if c.wither:
             n = sum(1 for i in used if hand[i].effects and hand[i].effects.kind != "Potion")
             sd += c.wither * ((c.withered + n) // WITHER_EVERY)

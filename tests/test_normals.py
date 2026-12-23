@@ -238,5 +238,24 @@ f = la.from_screen(c, DECK + [DeckCard("Perfected Strike", "Attack", PERFECT, 2)
 la.cx.card = real
 check("Perfected Strike counts the deck", f.rules["Perfected Strike"].effects.damage, 14)
 
+# ---------- Living Fog's Gas Bomb, which is not read (runs 17 to 23)
+FOG = {"id": "living_fog", "moves": []}
+got = []
+for turn, more in ((1, []), (2, []), (3, []), (4, []), (5, []), (3, [Enemy(7, 7, 0.8, 0.7)])):
+    c = Combat(50, 80, 0, 1, 3, turn, [card("Strike"), card("Wall")], [foe(60, 8), *more])
+    TurnWatch().traits(c, [FOG, None][:len(c.enemies)])
+    got.append(c.gas)
+check("a Gas Bomb explodes on turns 3, 5, ..., unless it was read", got, [0, 0, 8, 0, 8, 0])
+c = Combat(50, 80, 0, 0, 3, 3, [], [foe(60, 8)], gas=8)
+check("it is counted", "take 16 of" in plan_turn(c).why, True)
+check("Qwen4 is told", ["GAS BOMB:" in brain.fight_prompt(x, [], ["x"], []) for x in (c, Combat(50, 80, 0, 0, 3, 3, [], [foe(60, 8)]))],
+      [True, False])
+f = la.from_screen(c, [], [set()], [""], random.Random(1))
+f.end_turn()
+check("in the turns ahead too, once", (f.hp, f.gas), (34, 0))
+f = world(one(monster(moves=[(la.BLOAT, 5, [])]), 60))
+f.end_turn()
+check("Bloat brings the next one", f.gas, 8)
+
 print(f"test_normals: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
