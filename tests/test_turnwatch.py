@@ -46,29 +46,33 @@ def ricochet(): return card("Ricochet+", 2, "Deal 4 damage to a random enemy 5 t
 # ---------- the player's own block
 def shield(*steps):
     """Steps: a number is a look at the screen, a card is played. Returns the block the bot then counts on."""
-    w, out, c = TurnWatch(), [], None
+    w, out, c, energy = TurnWatch(), [], None, 9
     for s in steps:
         if isinstance(s, int):
-            c = fight(2)
+            c = fight(2, energy=energy)
             c.block = s
             w.see(c)
             out.append(w.own_block(c) or c.block)
             if out[-1] == "counted":
                 out[-1] = c.block, "counted"
         else:
-            foe = fight(2, [s])
+            foe = fight(2, [s], energy=energy)
+            energy -= falls
             foe.enemies[0].statuses.update(thorny)
             w.played(foe, 0)
     return out
 
 
-thorny = {}
+thorny, falls = {}, 1
 check("block read right", shield(0, defend(), 5, shrug(), 13, strike(), 13), [0, 5, 13, 13])
 check("read as 0: looked at again, and it was there", shield(0, defend(), 0, 5), [0, "again", 5])
 check("still 0: counted, and on from there", shield(0, defend(), 0, 0, shrug(), 3, 3), [0, "again", (5, "counted"), "again", (13, "counted")])
 check("lost after an attack", shield(8, strike(), 0, 8), [8, "again", 8])
 check("a number that is no lost digit stands", shield(0, shrug(), 6), [0, 6])
 check("more than counted (a relic, Unmovable)", shield(0, defend(), 10, strike(), 10), [0, 10, 10])
+falls = 0
+check("the energy did not fall: the card was not played (run 14)", shield(0, defend(), 0, 0, defend(), 0, 0), [0, "again", 0, "again", 0])
+falls = 1
 thorny = {"Thorns": 3}
 check("Thorns takes block away", shield(3, strike(), 0), [3, 0])
 w = TurnWatch()

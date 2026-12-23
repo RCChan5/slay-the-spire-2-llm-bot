@@ -147,7 +147,7 @@ def screen_kind(lines: list[Line], W: int, H: int) -> str:
         return "upgrade_select"
     if "card to remove" in bottom:  # this one takes a card away
         return "remove_select"
-    if re.search(r"choose a card(?!\s*to\b)", texts):
+    if re.search(r"choose\s*a\s*card(?!\s*to)", texts):
         return "card_choice"
     # "Mugged..." is the title when a thief got away with gold (Gremlin Merc, run 9).
     if "loot!" in texts or texts.startswith("loot") or " | loot" in texts or re.search(r"(^|\| )mugged\b", texts):
@@ -357,9 +357,26 @@ class Offer:
     y: float
 
 
+def last_row(lines: list[Line], offers: list[Offer], W: int, H: int) -> list[Offer]:
+    """The names of a grid's row that is cut off at the bottom, where no card shows its kind: one row further down than
+    the others, in their columns."""
+    ys = sorted(o.y for o in offers)
+    if not ys or ys[-1] - ys[0] < 0.2:
+        return []
+    split = (ys[0] + ys[-1]) / 2  # two rows are whole; the middle one of each, as a card under the pointer stands higher
+    upper, lower = [v for v in ys if v < split], [v for v in ys if v >= split]
+    y = 2 * lower[len(lower) // 2] - upper[len(upper) // 2]
+    out = []
+    for l, fx, fy in _frac(lines, W, H):
+        if (abs(fy - y) < 0.02 and re.search(r"[A-Za-z]{3}", l.text) and any(abs(fx - o.x) < 0.03 for o in offers)
+                and not re.search(r"choose", l.text, re.I)):
+            out.append(Offer(l.text.strip(), None, "", "", fx, fy))
+    return sorted(out, key=lambda o: o.x)
+
+
 def read_card_choice(lines: list[Line], W: int, H: int) -> list[Offer]:
     """The cards on a "Choose a Card" screen, left to right, with their full text."""
-    title = next((l for l in lines if "choose a card" in l.text.lower()), None)
+    title = next((l for l in lines if re.search(r"choose\s*a\s*card", l.text, re.I)), None)  # "Choose acard"
     if title is None:
         return []
     ty = title.center[1] / H
@@ -376,8 +393,8 @@ def read_card_choice(lines: list[Line], W: int, H: int) -> list[Offer]:
             if ky - 0.2 < fy < ky - 0.1:
                 if DIGITS.match(l.text.strip()) or re.match(r"^\d\D?$", l.text.strip()):
                     cost = int(l.text.strip()[0])
-                elif re.search(r"[A-Za-z]{3}", l.text):
-                    name_l = l
+                elif re.search(r"[A-Za-z]{3}", l.text) and (name_l is None or l.center[1] > name_l.center[1]):
+                    name_l = l  # the lowest: in a grid the last words of the card above stand over the name
             elif ky + 0.01 < fy < ky + 0.16 and not FRAC.match(l.text.strip()):
                 body.append(l)
         if name_l is None:

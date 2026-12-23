@@ -47,6 +47,7 @@ class TurnWatch:
         self.asleep_until = 0  # the first turn on which a block card is doubled again
         self.spent = False  # Vambrace has done its work
         self.block: int | None = None  # the least block the player has now, by counting; None: not known
+        self.paid: int | None = None  # the energy before the last card, if it cost some: it has to fall
         self.block_doubted = False  # the number read was lower than that, and the screen is looked at once more
 
     def see(self, c: Combat) -> int | None:
@@ -63,7 +64,7 @@ class TurnWatch:
                 self.gap = read - self.turn
                 self.cards, self.ended = 0, None
                 self.exhausted = self.guarded = False
-                self.rage, self.block, self.block_doubted = 0, None, False
+                self.rage, self.block, self.block_doubted, self.paid = 0, None, False, None
                 self.kinds = dict.fromkeys(self.kinds, 0)
         c.turn = self.turn
         return read if read != self.turn else None
@@ -78,6 +79,8 @@ class TurnWatch:
             self.block_doubted = True
             return "again"
         self.block_doubted = False
+        if missing and self.paid is not None and c.energy >= self.paid:
+            missing = False  # the card was not played after all (a prompt nobody knew was open, run 14)
         if missing:
             c.block = least
         self.block = c.block
@@ -102,6 +105,7 @@ class TurnWatch:
         """Card i of the hand was played."""
         self.cards += 1
         e = c.hand[i].effects
+        self.paid = c.energy if c.hand[i].cost and not (e is not None and (e.energy or e.attack_energy)) else None
         kind = e.kind if e is not None else ""
         if kind in self.kinds:
             self.kinds[kind] += e.plays

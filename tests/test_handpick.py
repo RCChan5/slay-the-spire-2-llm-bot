@@ -3,7 +3,7 @@
 import sys
 
 from stsbot.cards import effects_for
-from stsbot.handpick import discard_pick, read_prompt, upgrade_pick
+from stsbot.handpick import discard_pick, read_prompt, top_pick, upgrade_pick
 from stsbot.screen import Card
 
 passed = failed = 0
@@ -60,6 +60,12 @@ h = hand("Strike", "Defend")
 check("never a card the plan needs", h[discard_pick(h, {"Strike"}, 3)[0][0]].name, "Defend")
 h = hand("Injury", "Infection", "Strike")
 check("two to discard: both bad cards", sorted(h[i].name for i, _ in discard_pick(h, set(), 3, 2)), ["Infection", "Injury"])
+
+p = read_prompt("Choose a card to put on top of your Draw Pile.")
+check("prompt: on top of the draw pile", (p.action, p.count), ("put", 1))
+h = hand("Strike", "Injury", "Bash")
+check("on top: what cannot be paid for", h[top_pick(h, set(), 1)[0][0]].name, "Bash")
+check("not what is still played, no curse", h[top_pick(h, {"Bash"}, 3)[0][0]].name, "Strike")
 
 print(f"test_handpick: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
