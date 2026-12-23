@@ -63,7 +63,7 @@ from .handpick import discard_pick, read_prompt, upgrade_pick
 from .deckview import DECK_ICON, clean_name, merge_pages, page_names, preview_names, same_card
 from .campfire import (CONFIRM, SMITH_FIRST, best_removal, best_upgrade, campfire_options, read_grid,
                        should_rest, upgrade_order)
-from .events import CURSE_GIVEN, best_option, read_options
+from .events import CURSE_GIVEN, best_option, option_hp_cost, read_options
 from .ocr import Line
 from .route import RunInfo, choose_room
 from .run import Run, read_top_bar
@@ -2407,6 +2407,17 @@ class Bot:
             if len(again) > len(story):
                 story = again
             opts = read_options(lines2, W, H, EVENT_REGION) or opts
+            lines = lines2
+        if all(option_hp_cost(o.text) for o in opts):
+            # Every option hurts: the way out has only a title (Abyssal Baths; run 12 bathed until it died).
+            opts = read_options(lines, W, H, EVENT_REGION, bare=True) or opts
+        hp = self.state.hp or 1
+        deadly = [o for o in opts if option_hp_cost(o.text) >= hp]
+        if deadly:
+            self.say(f"  event {title}: left out, it would kill: " + ", ".join(o.title for o in deadly))
+            opts = [o for o in opts if o not in deadly]
+            if not opts:
+                raise Stuck(f"the only option read in {title} would kill the player")
         i, vals = best_option(opts, self.state.hp or 1, self.state.max_hp or 1)
         for o, (v, why) in zip(opts, vals):
             self.say(f"  event {title}: {o.title}: {o.text} => {v} {why}")
