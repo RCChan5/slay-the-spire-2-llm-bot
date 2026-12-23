@@ -241,7 +241,10 @@ def read_combat(lines: list[Line], W: int, H: int) -> Combat | None:
     enemies: list[Enemy] = []
     own = next((b for b in bars if b[:2] == (hp, max_hp)), None) or next((b for b in bars if b[1] == max_hp and b[2] < 0.6), None)
     if own is None and bars and bars[0][2] < 0.45:
-        own = bars[0]
+        if bars[0][2] > 0.21:  # the player stands at 0.25 to 0.33
+            own = bars[0]
+        else:  # Crusher (0.18): the player is in the middle, their bar was not read
+            player_x, bar_y = 0.5, 0.68
     if own is not None:
         player_x, bar_y = own[2:]
         bars.remove(own)
@@ -346,7 +349,8 @@ def parse_intent_tooltip(text: str) -> tuple[bool | None, int, int]:
         return None, 0, 1
     says = text[m.start():]
     dmg = re.search(r"\bfor\s*(\d+)|(\d+)\s*damage", says)
-    attack = bool(dmg or re.search(r"\battack", says, re.I))
+    attack = bool(dmg or re.search(r"\battack|\bintends?\s*to\s*At{0,2}\b", says, re.I)
+                  or re.search(r"\bAggressive\s*This\s*enemy", text, re.I))  # cut off: "Aggressive This enemy intends to At"
     hits = re.search(r"(\d+)\s*times", says)
     return attack, int(dmg.group(1) or dmg.group(2)) if dmg else 0, int(hits.group(1)) if hits else 1
 
