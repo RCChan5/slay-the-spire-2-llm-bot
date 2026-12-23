@@ -172,6 +172,23 @@ check("run 15: the same enemy, under its new number", [brain.moved_target(s, row
       [("Anger", 0), ("Anger", 1), None, ("Defend", None), brain.PotionStep("Fire Potion", 1)])
 
 
+# ---------- cards that are not played (runs 14 and 16)
+def still(*energies):
+    """Strike is played after each look; the energy read at each look."""
+    w, out = TurnWatch(), []
+    for n in energies:
+        c = fight(2, [strike()], energy=n)
+        w.see(c)
+        out.append(w.stands_still(c))
+        w.stands_still(c)  # a second look at the same card does not count
+        w.played(c, 0)
+    return out
+
+
+check("three in a row", (still(3, 3, 3, 3), still(3, 2, 2, 1), still(3, 3, 3, 2)),
+      ([False, False, False, True], [False] * 4, [False] * 4))
+
+
 # ---------- the turn number
 def turns(reads):
     """The turns the bot counts when it ends each turn and the screen shows these numbers."""

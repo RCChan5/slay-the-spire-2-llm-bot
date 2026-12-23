@@ -1,5 +1,6 @@
 """Cards that make you choose a card from your hand mid-fight: upgrade one (Armaments), or discard or
-exhaust one (True Grit, Burning Pact, and others), or put one on top of the draw pile (Thinking Ahead).
+exhaust one (True Grit, Burning Pact, and others), put one on top of the draw pile (Thinking Ahead), or make one free
+(the potion Touch of Insanity).
 
 Upgrade: Bash first if it is still to be played (more damage and Vulnerable), then a card the plan still
 plays this turn (attacks, or block: the block-first rule), then the best of the rest; never a curse,
@@ -11,6 +12,8 @@ first); never a card the plan still needs.
 
 On top of the draw pile: it is drawn next turn, so the best card this turn has no use for, those that cannot be paid for
 first; a curse only if there is nothing else.
+
+Made free: the card that costs the most, of those the one with the biggest effect.
 """
 
 from __future__ import annotations
@@ -23,12 +26,12 @@ from .screen import Card
 
 BAD_CARDS = {"Injury", "Infection", "Slimed", "Wound", "Burn", "Dazed", "Doubt", "Regret", "Shame", "Pain",
              "Parasite", "Clumsy", "Decay", "Normality", "Writhe", "Ascender's Bane", "Greed"}
-PROMPT = re.compile(r"(choose|select|confirm)\b.{0,40}?\b(upgrade|discard|exhaust|put(?=\s*on\s*top))", re.I)
+PROMPT = re.compile(r"(choose|select|confirm)\b.{0,40}?\b(upgrade|discard|exhaust|put(?=\s*on\s*top)|(?:to\s*)?make\s*free)", re.I)
 
 
 @dataclass
 class Prompt:
-    action: str  # "upgrade", "discard", "exhaust" or "put" (on top of the draw pile)
+    action: str  # "upgrade", "discard", "exhaust", "put" (on top of the draw pile) or "free" (it costs nothing any more)
     count: int
     confirm: bool = False  # "Confirm Card to Upgrade": the card is chosen, only the check mark is left
 
@@ -39,7 +42,8 @@ def read_prompt(text: str) -> Prompt | None:
     if not m:
         return None
     n = re.search(r"(choose|select)\s*(\d+)", text, re.I)
-    return Prompt(m.group(2).lower(), int(n.group(2)) if n else 1, m.group(1).lower() == "confirm")
+    action = m.group(2).lower()
+    return Prompt("free" if action.endswith("free") else action, int(n.group(2)) if n else 1, m.group(1).lower() == "confirm")
 
 
 def _is_bad(card: Card) -> bool:
@@ -87,6 +91,16 @@ def top_pick(hand: list[Card], still_to_play: set[str], energy_left: int, count:
         scored.append((s, i, why))
     scored.sort(key=lambda t: -t[0])
     return [(i, why) for _, i, why in scored[:count]]
+
+
+def free_pick(hand: list[Card], still_to_play: set[str], energy_left: int, count: int = 1) -> list[tuple[int, str]]:
+    """The cards to make free, best first."""
+    def worth(i: int) -> tuple:
+        c = hand[i]
+        e = c.effects or parse("", "")
+        return not _is_bad(c), 0 if c.x_cost else c.cost or 0, bool(e.damage or e.block), max(e.damage * e.hits, e.block)
+    order = sorted(range(len(hand)), key=worth, reverse=True)
+    return [(i, "saves the most energy") for i in order[:count]]
 
 
 def discard_pick(hand: list[Card], still_to_play: set[str], energy_left: int, count: int = 1) -> list[tuple[int, str]]:

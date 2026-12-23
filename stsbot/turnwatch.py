@@ -52,6 +52,8 @@ class TurnWatch:
         self.spent = False  # Vambrace has done its work
         self.block: int | None = None  # the least block the player has now, by counting; None: not known
         self.paid: int | None = None  # the energy before the last card, if it cost some: it has to fall
+        self.unchecked = False  # a card was played since the last look at the energy
+        self.unpaid = 0  # cards in a row that should have cost energy and did not
         self.block_doubted = False  # the number read was lower than that, and the screen is looked at once more
 
     def see(self, c: Combat) -> int | None:
@@ -66,12 +68,23 @@ class TurnWatch:
                 # The same distance on two turns: the number is right, and the first one of the fight was not.
                 self.turn = read if gap and gap == self.gap and read > 0 else self.turn + 1
                 self.gap = read - self.turn
-                self.cards, self.ended = 0, None
+                self.cards, self.ended, self.unpaid = 0, None, 0
                 self.exhausted = self.guarded = False
                 self.rage, self.block, self.block_doubted, self.paid = 0, None, False, None
                 self.kinds = dict.fromkeys(self.kinds, 0)
         c.turn = self.turn
         return read if read != self.turn else None
+
+    def stands_still(self, c: Combat) -> bool:
+        """Three cards in a row did not cost what they should: they were not played, most likely because a choice is open
+        that the bot does not know (Thinking Ahead, run 14; Touch of Insanity, run 16)."""
+        if self.unchecked and self.paid is not None:
+            self.unpaid = self.unpaid + 1 if c.energy >= self.paid else 0
+        self.unchecked = False
+        if self.unpaid < 3:
+            return False
+        self.unpaid = 0
+        return True
 
     def own_block(self, c: Combat) -> str:
         """The shield's number is missed at times, or loses a digit (run 10: 0 read, 8 on screen). Nothing takes block
@@ -108,6 +121,7 @@ class TurnWatch:
     def played(self, c: Combat, i: int) -> None:
         """Card i of the hand was played."""
         self.cards += 1
+        self.unchecked = True
         e = c.hand[i].effects
         self.paid = c.energy if c.hand[i].cost and not (e is not None and (e.energy or e.attack_energy)) else None
         kind = e.kind if e is not None else ""

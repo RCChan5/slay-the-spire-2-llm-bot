@@ -59,7 +59,7 @@ from .route import deck_power
 from .brain import (FightChoice, PotionStep, decide_fight, decide_pick, decide_swap, match_potion, moved_target, next_queued,
                     potion_target)
 from .builds import deck_builds
-from .handpick import discard_pick, read_prompt, top_pick, upgrade_pick
+from .handpick import discard_pick, free_pick, read_prompt, top_pick, upgrade_pick
 from .deckview import DECK_ICON, clean_name, merge_pages, page_names, preview_names, same_card
 from .campfire import (CONFIRM, SMITH_FIRST, best_removal, best_upgrade, campfire_options, read_grid,
                        should_rest, upgrade_order)
@@ -1390,6 +1390,9 @@ class Bot:
         if wrong is not None:
             self.say(f"  the turn number was read as {wrong}; it is turn {c.turn}")
         if self.play:
+            if self.watch.stands_still(c):
+                self.fight_queue = None
+                raise Stuck("three cards in a row were played without costing energy: a choice may be open")
             read, found = c.block, self.watch.own_block(c)
             if found == "again":
                 return False
@@ -2903,7 +2906,7 @@ class Bot:
             i, why = upgrade_pick(hand, self.pending_play)
             picks = [(i, why)] if i is not None else []
         else:
-            choose_from = top_pick if prompt.action == "put" else discard_pick
+            choose_from = {"put": top_pick, "free": free_pick}.get(prompt.action, discard_pick)
             picks = choose_from(hand, self.pending_play, energy, prompt.count)
         self.say(f"  hand prompt: {prompt.action} {prompt.count}: "
                  + ", ".join(f"{hand[i].name} ({why})" for i, why in picks))
