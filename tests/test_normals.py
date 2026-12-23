@@ -3,9 +3,10 @@
 import random
 import sys
 
-from stsbot import lookahead as la
+from stsbot import brain, lookahead as la
 from stsbot.cards import effects_for
 from stsbot.planner import plan_turn
+from stsbot.relicrules import rules
 from stsbot.screen import Card, Combat, Enemy
 from stsbot.turnwatch import TurnWatch
 
@@ -186,6 +187,33 @@ check("Curl Up until it was hurt", [traits(monster(powers=[("Curl Up", 14)]), 2,
 check("Burrowed: block from turn 3 on", [traits(mole, 3, block=b)[0].get("Burrowed") for b in (20, 0)], [1, None])
 check("Constrict grows every other turn", [traits(snake, t)[1].get("Constrict") for t in (1, 2, 3, 4)], [None, 3, 3, 6])
 check("Escape Artist counts down", [traits(monster(powers=[("Escape Artist", 5)]), t)[0]["Escape Artist"] for t in (1, 5)], [5, 1])
+
+# ---------- the hand stays (Stable Serum)
+f = world(one(monster(moves=[("A", 0, []), ("B", 0, [])]), 200), hand=["Defend", "Wall"])
+f.keeping, sizes = 2, []
+for _ in range(3):
+    f.end_turn()
+    sizes.append(len(f.hand))
+check("the hand stays twice, then it goes", sizes, [7, 10, 5])
+f = world(one(monster(moves=[("A", 0, []), ("B", 0, [])]), 200), hand=["Defend"])
+f.relics, sizes = rules(["Ringing Triangle"]), []
+for _ in range(2):
+    f.end_turn()
+    sizes.append(len(f.hand))
+check("Ringing Triangle: after the first turn only", sizes, [6, 5])
+tw = TurnWatch()
+c = Combat(50, 80, 0, 3, 3, 4, [], [foe(60)])
+tw.see(c)
+tw.drunk("Stable Serum")
+got = []
+for tw.turn in (4, 5, 6):
+    c.statuses = {}
+    tw.retains(c)
+    got.append(c.statuses.get("Retain Hand"))
+check("Stable Serum counts down by itself", got, [2, 1, None])
+c = Combat(50, 80, 0, 3, 3, 3, [card("Strike"), card("Wall")], [foe(200)], statuses={"Retain Hand": 2})
+told = ["RETAIN:" in brain.fight_prompt(c, [], ["x"], []) for c.statuses in ({"Retain Hand": 2}, {})]
+check("Qwen4 is told that the hand stays", told, [True, False])
 
 print(f"test_normals: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

@@ -1306,6 +1306,7 @@ class Bot:
         self.intent_read = None  # Weak, Strength or damage: read the numbers again
         if used:
             self.watch.aimed(c, target, p.effects)
+            self.watch.drunk(p.name)
         self.slot_cache.clear()
         if not used:
             if self.potion_menu():  # only then: with no menu open, Esc would pause the game
@@ -1676,6 +1677,7 @@ class Bot:
                                str(d.get("type", "")).title()).block
                          if cx.available() and (d := cx.card(x.name)) else 0 for x in c.hand])
         self.watch.remember_sloth(c)
+        self.watch.retains(c)
         self.watch.chains(c)
         self.fix_signs(c)
         if ideas.on("relics"):

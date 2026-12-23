@@ -27,7 +27,7 @@ from .lasting import BURNING, POWERS, TURN, exhausts_picked, in_play, powers_of
 from .planner import BEHIND, CRAB_RAGE, WITHER_EVERY, WITHER_STEP, HP_LOSS_WEIGHT, Plan, plan_turn
 from .relicrules import NONE, Gain, after_card, at_end
 from .screen import Card, Combat, Enemy
-from .turnwatch import BACK_IN, STOCK_HP, starts_with
+from .turnwatch import BACK_IN, KEEPS_HAND, STOCK_HP, starts_with
 
 SAMPLES = 6  # how often each turn is played out
 TURNS = 3  # how many turns on
@@ -232,6 +232,7 @@ class Fight:
         self.ringing = False  # only one card can be played this turn
         self.sandpit = 0  # The Insatiable: turns until the player is eaten
         self.hex = False  # Hex: what is left in hand at the end of the turn is exhausted, while the Spectral Knight lives
+        self.keeping = 0  # at the end of so many turns the hand stays (Stable Serum)
         self.chained = 0  # Chains of Binding: so many of the first cards drawn are Bound
         self.bound_used = False  # this turn's one Bound card was played
         self.wither = 0  # Withering Presence: the damage of a Wither in hand at the end of the turn
@@ -514,7 +515,7 @@ class Fight:
                       statuses={**self.curses, **{k: n for k, n in (("Strength", self.strength), ("Weak", self.weak),
                                                                     ("Barricade", self.keeps_block)) if n},
                                 **{POWERS[k][1]: self.powers[k] for k in TURN if self.powers.get(k)}, **({"Ringing": 1} if self.ringing else {}),
-                                **({"Sandpit": self.sandpit} if self.sandpit else {})}, tender=self.tender, double_in=self.double_in,
+                                **({"Sandpit": self.sandpit} if self.sandpit else {}), **({KEEPS_HAND: self.keeping} if self.keeping else {})}, tender=self.tender, double_in=self.double_in,
                       unmovable=bool(self.powers.get("double")), guarded=self.doubled,
                       double_every=self.double_every, double_by=self.double_by, relics=self.relics, attacks=self.attacks, skills=self.skills,
                       played=self.played, powers=self.power_cards, exhausted=self.spent, rage=self.rage,
@@ -671,9 +672,10 @@ class Fight:
         self.hand = [n.rstrip(BOUND) for n in self.hand if n != DAZED]  # Ethereal
         if self.hex and any(f.hp > 0 and (f.m or {}).get("id") == "spectral_knight" for f in self.foes):
             self.hand = []  # so is every other card now
-        if not r.keeps_hand:
+        if not (r.keeps_hand or self.keeping or r.keeps_first and self.turn == 1):
             self.discard += self.hand
             self.hand = []
+        self.keeping = max(0, self.keeping - 1)
         attacks = [(f, d, h) for f in self.foes if f.hp > 0 for d, h in [self.attack(f)]]
         self.vuln, self.weak, self.frail = (max(0, n - 1) for n in (self.vuln, self.weak, self.frail))
         if self.powers.get("plating"):
@@ -878,6 +880,10 @@ def _behind(f: Foe) -> int:
         f.max_hp + STOCK_HP * k for k in range(1, f.stock + 1))
 
 
+def hand_stays(c: Combat) -> bool:
+    return bool(c.statuses.get(KEEPS_HAND) or c.relics.keeps_hand or c.relics.keeps_first and c.turn == 1)
+
+
 def choices(c: Combat, options: list[Plan]) -> list[Plan]:
     """The planner's best turn first, then different ones."""
     plans = list(options[:3])
@@ -1040,7 +1046,7 @@ def from_screen(c: Combat, deck, states: list[set], names: list[str], rng: rando
     f.keeps_block = "Barricade" in s
     f.curses = {k: s[k] for k in CURSES if s.get(k)}
     f.hand = [h.name for h in c.hand]
-    f.ringing, f.sandpit = bool(s.get("Ringing")), s.get("Sandpit", 0)
+    f.ringing, f.sandpit, f.keeping = bool(s.get("Ringing")), s.get("Sandpit", 0), s.get(KEEPS_HAND, 0)
     if f.sandpit:  # each copy of Frantic Escape has its own cost; those that are not in hand are somewhere in the piles
         for i, h in enumerate(c.hand):
             if h.effects and h.effects.escape:
