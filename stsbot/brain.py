@@ -23,6 +23,7 @@ from .review import learned_rules
 from . import giant, ideas, llm
 from .cards import parse
 from .events import curses_in, hidden
+from .lookahead import power_first
 from .planner import BEHIND, WITHER_EVERY, Action, Plan, describe, plan_with
 from .screen import Combat
 from . import shop as sh
@@ -560,6 +561,19 @@ def _wrong_way(c: Combat, plan: list, fallback: Plan) -> str:
             f"from BEHIND for 50% more. Choose again: the same cards if you like, but aim the LAST one at enemy {big + 1}.")
 
 
+def _power_left_out(c: Combat, plan: list, fallback: Plan) -> str:
+    """The user's rule: early in a long fight, with the energy for it and enough block, a Power comes first. What to say
+    about a plan without one where the simulator's best turn plays it, "" if there is nothing to say."""
+    if not power_first(c, fallback, [fallback]):
+        return ""
+    ours = [c.hand[a.card].name for a in fallback.actions if c.hand[a.card].effects.kind == "Power"]
+    named = [_match_card(str(s["card"]), c, 99) for s in plan if isinstance(s, dict) and s.get("card")]
+    if any(i is not None and c.hand[i].effects and c.hand[i].effects.kind == "Power" for i in named):
+        return ""
+    return (f"\n\nYour plan leaves out {ours[0]}. This fight will be long, and a Power pays off every turn from now on. The "
+            f"simulator's best turn plays it ({fallback.why}). Choose again, with {ours[0]} unless it would cost much HP now.")
+
+
 def _wasted_block(c: Combat, e) -> bool:
     """A card that only gives block, played when nothing attacks and an attack could be played instead."""
     if e is None or not e.block or sum(en.incoming for en in c.enemies if en.hp > 0) > 0:
@@ -641,6 +655,8 @@ def _fight_answer(c: Combat, ans, fallback: Plan, attempt: int, potions) -> tupl
                               f"Choose again and start with {way_out}.")
             if attempt == 0 and (turn := _wrong_way(c, plan, fallback)):
                 return None, turn
+            if attempt == 0 and (power := _power_left_out(c, plan, fallback)):
+                return None, power
             alive = [j for j, en in enumerate(c.enemies) if en.hp > 0]
             t = None
             if e is not None and e.needs_target and alive:

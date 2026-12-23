@@ -107,6 +107,21 @@ c = read_combat(add_numbers(recognize, fight, list(texts)), 2560, 1440)
 check("a cost found by the second look goes to its card", [(k.name, k.cost) for k in c.hand], [("Strike", 1)])
 c = read_combat(add_numbers(lambda crops: [("7", 0.5)] * len(crops), fight, list(texts)), 2560, 1440)
 check("an unsure digit is left out", [k.cost for k in c.hand], [None])
+
+# The shield: the narrow crop cuts 32 and reads a clean 2, surer than the wide one (run 16)
+fight[985:1035, 440:520] = (0, 0, 255)
+hp = ocr.Line("64/80", (570, 990, 140, 36), 1.0)
+
+
+def shield(crops):
+    return [("7", 0.5) if c.max(2).mean() < 200 else ("32", 0.95) if c.shape[1] > 45 else ("2", 0.999) for c in crops]
+
+
+c = read_combat(add_numbers(shield, fight, [*texts, hp]), 2560, 1440)
+check("both digits of the block", c.block, 32)
+c = read_combat(add_numbers(lambda crops: [("2", 0.999) if t == "2" else ("7", 0.5) for t, _ in shield(crops)], fight,
+                            [*texts, hp, ocr.Line("32", (460, 995, 45, 30), 1.0)]), 2560, 1440)
+check("a crop's 2 does not replace the whole picture's 32", c.block, 32)
 asked.clear()
 check("no energy count: not a fight, no second look", (add_numbers(recognize, fight, texts[2:]), asked), (texts[2:], []))
 

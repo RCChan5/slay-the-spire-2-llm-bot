@@ -27,6 +27,7 @@ import numpy as np
 from . import inputs
 from . import now as doing
 from .cards import doubled_digit, effects_for, fill_from_known
+from .cardtext import derive
 from .ocr import Ocr
 from .draft import choose
 from .mapdraw import IMAGES, draw_on_map, pick_picture
@@ -60,7 +61,7 @@ from .brain import (FightChoice, PotionStep, decide_fight, decide_pick, decide_s
                     potion_target)
 from .builds import deck_builds
 from .handpick import discard_pick, free_pick, read_prompt, top_pick, upgrade_pick
-from .deckview import DECK_ICON, clean_name, merge_pages, page_names, preview_names, same_card
+from .deckview import DECK_ICON, clean_name, merge_pages, misread, page_names, preview_names, same_card, settle_name
 from .campfire import (CONFIRM, SMITH_FIRST, best_removal, best_upgrade, campfire_options, read_grid,
                        should_rest, upgrade_order)
 from .events import CURSE_GIVEN, best_option, option_hp_cost, read_options
@@ -251,6 +252,8 @@ class Bot:
         self.ocr = Ocr()
         self.win: GameWindow | None = None
         self.text_cache: dict[tuple[int, str], tuple[str, str]] = {}
+        self.text_last: dict[str, tuple] = {}  # card name -> (its key, kind, text) as last hovered
+        self.text_proof: dict[tuple, dict[str, bool]] = {}  # statuses -> do worked-out "damage", "block" fit a hovered card?
         self.text_turn: int | None = None  # the turn whose card texts were checked (see recheck_texts)
         self.last_pointer: tuple[int, int] | None = None
         self.turns_played = 0
@@ -455,7 +458,7 @@ class Bot:
         self.remember_pointer()
         self.solo.doubt(time.time())  # or have opened another run
         self.single = False
-        self.text_cache.clear()  # the user may have played cards meanwhile
+        self.forget_texts()  # the user may have played cards meanwhile
         self.watch.turn = self.watch.ended = None  # or turns
         self.intent_cache.clear()
         self.clear_intents.clear()
@@ -530,6 +533,26 @@ class Bot:
                 (c.double_in == 0) + (self.watch.unmovable and not self.watch.guarded))
         return card.name, tuple(sorted((k, v) for k, v in c.statuses.items() if k in TEXT_STATUSES)), more
 
+    def forget_texts(self) -> None:
+        self.text_cache.clear()
+        self.text_last.clear()
+        self.text_proof.clear()
+
+    def derived_text(self, card: Card, key: tuple) -> tuple[str, str, set[str]] | None:
+        """The card's (kind, text, kinds of numbers) worked out from its last read, when only Strength, Dexterity, Weak or
+        Frail changed since (cardtext.py). None: hover it."""
+        last = self.text_last.get(card.name)
+        known = cx.card(card.name) if last and cx.available() else None
+        if not known or cx.proper_name(card.name) != card.name or self.watch.tender:
+            return None
+        if (last[0][2] != key[2] or key[2][1]) and re.search(r"\d\s*Block", last[2], re.I):
+            return None  # doubled block (Pael's Legion, Unmovable): only hovering tells
+        before, now = dict(last[0][1]), dict(key[1])
+        if {*before, *now} - {"Strength", "Dexterity", "Weak", "Frail"}:
+            return None
+        got = derive(last[1], last[2], before, now, known.get("text_upgraded" if card.name.endswith("+") else "text") or "")
+        return (last[1], *got) if got else None
+
     def recheck_texts(self, c: Combat) -> None:
         """Once a turn, read one attack again: a status drawn without a number (Shrink: 30% less damage) is not
         noticed otherwise, and the card texts kept from the turn before would promise too much damage."""
@@ -543,13 +566,14 @@ class Bot:
             if not before:
                 continue
             del self.text_cache[key]
+            self.text_last.pop(card.name, None)  # really hover it
             new = self.card_text(c, card)
             now = re.findall(r"(\d+)\s*damage", new[1], re.I)
             if not now:  # not read this time
                 self.text_cache[key] = old
             elif now != before:
                 self.say(f"  {card.name} now does {now[0]} damage instead of {before[0]}: reading the cards again")
-                self.text_cache.clear()
+                self.forget_texts()
                 self.text_cache[key] = new
             return
 
@@ -561,6 +585,11 @@ class Bot:
         if not self.play:
             # Advise mode never moves the mouse; known starter text is used instead.
             return "", ""
+        worked_out = self.derived_text(card, key)
+        proof = self.text_proof.setdefault(key[1:], {})
+        if worked_out and all(proof.get(what) for what in worked_out[2]):  # one of each kind was hovered and fitted
+            self.text_cache[key] = worked_out[:2]
+            return worked_out[:2]
         self.move(card.x, 0.9)
         img = self.hover_wait((max(0, card.x - 0.11), min(1, card.x + 0.11), 0.6, 0.975), timeout=0.7)
         H, W = img.shape[:2]
@@ -579,6 +608,12 @@ class Bot:
         # scrambled: "end your the of At turn, ... take 3 inyour damage").
         out = (kind, join_text(parts, img.shape[0]))
         self.text_cache[key] = out
+        if out[1]:
+            self.text_last[card.name] = key, *out
+            if worked_out:
+                fits = re.findall(r"\d+", out[1]) == re.findall(r"\d+", worked_out[1])
+                for what in worked_out[2]:
+                    proof[what] = fits and proof.get(what, True)
         return out
 
     # ---------- combat details: small numbers, intents, statuses
@@ -2028,7 +2063,8 @@ class Bot:
             if not known:  # not in the list: the LLM gets its description as it was read
                 self.say(f"  relic not recognized: {text[:160]}")
                 self.log(kind="relic_unread", text=text[:300])
-            names.append(known["name"] if known else text[:200])
+            if not (same and known and known["name"] in names):
+                names.append(known["name"] if known else text[:200])
             end, gap = k + 1, 0
         self.relic_end = end
         if same and names == self.relics:
@@ -2556,11 +2592,21 @@ class Bot:
     def sync_deck(self, screen_count: int) -> bool:
         """Open the deck view, read every card, and replace the tracked deck if the count matches."""
         self.say(f"deck: tracked {len(self.state.deck.cards)} cards, screen says {screen_count}; reading the deck view")
+        for name in misread([c.name for c in self.state.deck.cards])[:max(0, len(self.state.deck.cards) - screen_count)]:
+            self.state.deck.cards.remove(next(c for c in self.state.deck.cards if c.name == name))
+            self.say(f"  deck: {name} was a misread name of a card already there; taken out")
+        self.state.save()
+        if len(self.state.deck.cards) == screen_count:
+            return True
         self.guard()
         inputs.click(self.win, *DECK_ICON)
         self.remember_pointer()
         pause(1.2)
-        cards = merge_pages(self.read_grid_pages(min_name_y=0.21), screen_count)  # names below the sort bar
+        pages = self.read_grid_pages(min_name_y=0.21)  # names below the sort bar
+        known = {c.name for c in self.state.deck.cards}
+        for c in [c for page in pages for c in page]:
+            c.name = settle_name(c.name, known)
+        cards = merge_pages(pages, screen_count)
         inputs.key(self.win, "esc")
         pause(0.8)
         self.move(*REST)
@@ -2629,7 +2675,7 @@ class Bot:
         seen = {}
         for cards, _ in pages:
             for c in cards:
-                c.name = clean_name(c.name)  # "+" read as "t", card text read as a name
+                c.name = settle_name(c.name, known)  # "+" read as "t", a letter misread, card text read as a name
                 seen[c.name] = c
         for name, c in seen.items():
             if name == "Unknown card":
@@ -2829,6 +2875,7 @@ class Bot:
                 st.add(w.name, w.card_kind, w.text, (cx.card(w.name) or {}).get("cost"))
             elif left is not None and w.kind == "relic":
                 self.relics.append(w.name)
+                self.relic_end += 1  # its place in the bar is known: not read again as one more (run 16)
         if left is not None:
             st.gold = left
             self.say(f"  bought {w.name or 'the removal of ' + target} for {gold - left}; {left} gold left")
@@ -3103,7 +3150,7 @@ class Bot:
             self.doubts_checked.clear()
             self.statuses.unknown.clear()
             self.slot_cache.clear()
-            self.text_cache.clear()
+            self.forget_texts()
         if note and note != self.last_note:
             self.say("note: " + note)
             self.log(kind="note", note=note)

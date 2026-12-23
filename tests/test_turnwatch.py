@@ -64,6 +64,7 @@ def shield(*steps):
 
 
 thorny, falls = {}, 1
+check("far less than counted, and no digit of it: counted", shield(8, shrug(), 2, 2), [8, "again", (16, "counted")])
 check("block read right", shield(0, defend(), 5, shrug(), 13, strike(), 13), [0, 5, 13, 13])
 check("read as 0: looked at again, and it was there", shield(0, defend(), 0, 5), [0, "again", 5])
 check("still 0: counted, and on from there", shield(0, defend(), 0, 0, shrug(), 3, 3), [0, "again", (5, "counted"), "again", (13, "counted")])
@@ -301,6 +302,26 @@ check("played on: 10 + 5", (f.block, f.double_in), (15, 2))
 for _ in range(2):
     f.end_turn()
 check("awake again two turns later", f.double_in, 0)
+
+# Vambrace as well: the same card is doubled twice (run 16: 32 block, read as 2, and Demon Form was left out)
+BOTH = [*LEGION, "Vambrace"]
+w = TurnWatch()
+c = with_legion(1, defend(32), bases=(8,), relics=BOTH)
+w.own_block(c)
+check("both relics: the card's own block", (c.hand[0].effects.block, c.double_by), (8, 4))
+check("both relics: planned as 32", plan_turn(c).block_after, 32)
+f = la.Fight({**rules, "Defend": la.CardRule(c.hand[0].effects, 1)}, [la.Foe(None, 60, 60)], random.Random(1), 60, 80, [])
+f.double_in, f.double_every, f.double_by, f.hand = 0, 2, 4, ["Defend", "Defend"]
+f.play(0, None)
+f.play(0, None)
+check("both relics, played on: 32 + 8", (f.block, f.double_by), (40, 2))
+w.played(c, 0)
+c = fight(1, [strike()], 60, 28, energy=2)
+c.block = 2
+check("2 on screen is looked at again", w.own_block(c), "again")
+check("and is 32 by counting", (w.own_block(c), c.block), ("counted", 32))
+c.double_in, c.double_every = w.doubles_in(BOTH)
+check("then the legion sleeps", (c.double_in, w.both), (2, False))
 
 # ---------- Unmovable (run 8)
 def unmovable(w, turn, *cards, bases, block=0, **statuses):

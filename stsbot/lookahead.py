@@ -38,6 +38,12 @@ DEATH = 40  # a death counts as this many HP more than were left
 # HP that each HP left on the enemies will still cost. With 0.15 the bot blocked itself to death against bosses that get
 # stronger: 35% won against Lagavulin Matriarch, 50% with this. No difference in normal fights (26 kinds of fight tested).
 FOE_HP = 0.45
+PACE = 14  # the damage a usual turn does without Strength; each point of Strength adds HITS to it
+HITS = 2
+POWER_LEFT = 0.05  # by how much a Power whose later effect is not known shortens the rest of the fight
+# The user's rule (run 16): early in a long fight a Power comes first once the block is enough. So many HP it may look worse.
+POWER_FIRST = 6
+LONG_FIGHT = 80  # HP left on the enemies
 DAZED = "Dazed"
 BOUND = "~"  # ends the name of a Bound card in hand
 BURN_BRIGHT, ENRAGED = "BURN_BRIGHT_FOR_ME_MOVE", "ENRAGE_MOVE"  # the Queen while her Amalgam lives, and once it is dead
@@ -188,11 +194,13 @@ class Fight:
         self.tendered = 0  # by how much they are lower now
         self.double_in: int | None = None  # as in screen.Combat
         self.double_every = 0
+        self.double_by = 2
         self.relics = NONE
         self.skills = self.played = 0  # this turn, as attacks
         self.spent = False  # a card was exhausted this turn
         self.rage = 0  # Rage: block for each Attack this turn
         self.power_cards = 0  # Powers played this fight
+        self.lasting: tuple[str, ...] = ()  # those played since the turns are played on
         self.flower = 0  # Happy Flower: turns since its last energy
         self.puzzle = True  # Centennial Puzzle has not acted yet
         self.clay = 0  # Self-Forming Clay: block for the next turn
@@ -297,7 +305,7 @@ class Fight:
             self.doubled = True
             n = 2 * n if twice else n
             if self.double_in == 0:
-                n, self.double_in = 2 * n, self.double_every or None
+                n, self.double_in, self.double_by = self.double_by * n, self.double_every or None, 2
         self.block += n
         foes = [f for f in self.foes if f.hp > 0]
         if n and foes and self.powers.get("jugger"):
@@ -433,7 +441,7 @@ class Fight:
                       statuses={**self.curses, **({"Ringing": 1} if self.ringing else {}),
                                 **({"Sandpit": self.sandpit} if self.sandpit else {})}, tender=self.tender, double_in=self.double_in,
                       unmovable=bool(self.powers.get("double")), guarded=self.doubled,
-                      double_every=self.double_every, relics=self.relics, attacks=self.attacks, skills=self.skills,
+                      double_every=self.double_every, double_by=self.double_by, relics=self.relics, attacks=self.attacks, skills=self.skills,
                       played=self.played, powers=self.power_cards, exhausted=self.spent, rage=self.rage,
                       bound_used=self.bound_used, wither=self.wither, withered=self.withered,
                       facing=next((j for j, f in enumerate(self.foes) if f is self.facing), None))
@@ -463,6 +471,7 @@ class Fight:
         self.attacks += e.plays * (e.kind == "Attack")
         self.skills += e.plays * (e.kind == "Skill")
         self.power_cards += e.kind == "Power"
+        self.lasting += (name,) if e.kind == "Power" else ()
         self.played += 1
         self.hp -= e.self_loss
         hit = [f for f in self.foes if f.hp > 0] if e.all_enemies else [self.foes[target]] if target is not None else []
@@ -722,6 +731,25 @@ def _owed(foes: list[Foe]) -> int:
         AMALGAM * sum(max(0, x.hp) for x in foes if (x.m or {}).get("id") == "torch_head_amalgam") if lead else 0)
 
 
+def still_to_come(f: Fight) -> float:
+    """The HP that the rest of the fight will still cost. Strength and the Powers in play shorten it or soften it: without
+    that, Demon Form lost to a single Pommel Strike against an enemy with 225 HP (run 16)."""
+    left = _owed(f.foes)
+    if not left:
+        return 0.0
+    p = f.powers
+    gain = p.get("strength", 0) + f.relics.each_strength
+    each = PACE * (1 + p.get("energy", 0) / f.max_energy) + 2 * p.get("jugger", 0)
+    pace, turns, hp = max(PACE / 2, each + HITS * (f.strength + f.tendered)), 0.0, float(left)
+    while hp > pace and turns < 40:
+        hp, turns, pace = hp - pace, turns + 1, pace + HITS * gain
+    turns += hp / pace
+    usual = FOE_HP * PACE  # HP lost in a usual turn
+    block = 0.5 * p.get("mantle", 0) + 2 * bool(p.get("double")) + p.get("ash", 0) / 2
+    soft = sum(1 for n in f.lasting if not f.rules[n].powers and not f.rules[n].effects.strength) * POWER_LEFT
+    return turns * max(usual / 2, usual - 0.5 * block) * max(0.7, 1 - soft)
+
+
 def play_on(start: Fight, first: Plan, rng: random.Random) -> tuple[float, bool]:
     """(what the turn costs over the next turns, whether the player died)"""
     f = start.fork(rng)
@@ -731,11 +759,11 @@ def play_on(start: Fight, first: Plan, rng: random.Random) -> tuple[float, bool]
     while not f.over and f.turn - start.turn < TURNS and steps < 30:
         f.follow(plan_turn(f.view()))
         steps += 1
-    left = 0 if f.over and f.hp > 0 else _owed(f.foes)
+    left = 0 if f.over and f.hp > 0 else still_to_come(f)
     owed = max((x.steam for x in f.foes), default=0) - BLOCK_TURN
     dead = f.hp <= 0 or (f.turn > start.turn and f.hp <= owed)  # the explosion still to come would kill
     # a death pays for the enemies too, or it would look cheaper than a turn survived against a big boss
-    return start.hp - max(0, f.hp) + left * FOE_HP + (DEATH if dead else 0), dead
+    return start.hp - max(0, f.hp) + left + (DEATH if dead else 0), dead
 
 
 def from_screen(c: Combat, deck, states: list[set], names: list[str], rng: random.Random) -> Fight | None:
@@ -750,6 +778,8 @@ def from_screen(c: Combat, deck, states: list[set], names: list[str], rng: rando
             if h.effects is None:
                 return None
             rules[h.name] = CardRule(h.effects, h.cost, h.x_cost, h.effects.exhaust)
+        if h.effects is not None and h.effects.kind == "Power" and (now := powers_of(h.effects.text)):
+            rules[h.name] = replace(rules[h.name], powers=now)  # the screen's number: the card file is older than the game
         if h.effects is not None and h.effects.exhaust and not rules[h.name].exhausts:
             rules[h.name] = replace(rules[h.name], exhausts=True)
     rest = [d.name for d in deck if rules[d.name] is not None]
@@ -790,7 +820,7 @@ def from_screen(c: Combat, deck, states: list[set], names: list[str], rng: rando
     f.energy, f.block, f.turn = c.energy, c.block, c.turn
     f.strength, f.dexterity = s.get("Strength", 0), s.get("Dexterity", 0)
     f.tender, f.tendered = c.tender, s.get("Tender", 0)
-    f.double_in, f.double_every = c.double_in, c.double_every
+    f.double_in, f.double_every, f.double_by = c.double_in, c.double_every, c.double_by
     f.vuln, f.weak, f.frail = s.get("Vulnerable", 0), s.get("Weak", 0), s.get("Frail", 0)
     f.powers = {k: s[shown] or 1 for k, (_, shown) in POWERS.items() if shown in s}
     if c.unmovable:
@@ -822,6 +852,18 @@ def from_screen(c: Combat, deck, states: list[set], names: list[str], rng: rando
     return f
 
 
+def _taken(c: Combat, p: Plan) -> int:
+    m = re.search(r"take (\d+) of", p.why)
+    return (int(m[1]) if m else 0) + sum(c.hand[a.card].effects.self_loss for a in p.actions)
+
+
+def power_first(c: Combat, p: Plan, plans: list[Plan]) -> bool:
+    """Whether this turn plays a Power early in a long fight and loses no more HP now than any other turn would."""
+    return (c.turn <= 4 and sum(e.hp for e in c.enemies if e.hp > 0) >= LONG_FIGHT
+            and any(c.hand[a.card].effects.kind == "Power" for a in p.actions)
+            and _taken(c, p) <= min(_taken(c, q) for q in plans))
+
+
 def ranked(c: Combat, options: list[Plan], deck, states: list[set], names: list[str], seed: int = 0) -> list[Plan]:
     """The turns to choose from, the one that costs least over the next turns first. Unchanged when there is nothing to
     compare or the fight cannot be played on: an erupting Waterfall Giant takes no damage, which Fight does not know."""
@@ -844,7 +886,7 @@ def ranked(c: Combat, options: list[Plan], deck, states: list[set], names: list[
             cost[i] += x
             deaths[i] += dead
         n += 1
-    order = sorted(range(len(plans)), key=lambda i: cost[i])
+    order = sorted(range(len(plans)), key=lambda i: cost[i] / n - (POWER_FIRST if power_first(c, plans[i], plans) else 0))
     out = []
     for i in order:
         p = plans[i]

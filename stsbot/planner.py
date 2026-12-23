@@ -315,7 +315,7 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
             again = gain * e.replay
             if gain and e.kind != "Potion" and not given:  # only the first block card is doubled
                 if c.double_in == 0:
-                    gain *= 2
+                    gain *= c.double_by
                 if not c.guarded and (c.unmovable or any(hand[j].name.startswith("Unmovable") for j in used)):
                     gain *= 2
             now_given = given or bool(gain) and e.kind != "Potion"

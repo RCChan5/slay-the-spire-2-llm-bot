@@ -162,6 +162,13 @@ def add_numbers(recognize, img: np.ndarray, lines: list[Line]) -> list[Line]:
             continue  # no shield is drawn at 0 block
         k = (kind, key) if kind in ("cost", "intent") else (kind, key, round(x, 3), round(y, 3))
         score = c + 0.02 * len(t)
+        if kind == "block" and k in hits:
+            # The narrow crop cuts a two-digit number, and what is left can look surer (32 was read as 2, run 16).
+            was = hits[k][1]
+            if len(t) != len(was) and (t in was or was in t):
+                if len(t) > len(was):
+                    hits[k] = [score, t, x, y, w, h]
+                continue
         if k not in hits or score > hits[k][0]:
             hits[k] = [score, t, x, y, w, h]
 
@@ -187,10 +194,10 @@ def add_numbers(recognize, img: np.ndarray, lines: list[Line]) -> list[Line]:
         return sum(v[0] for k, v in hits.items() if k[0] in ("block", "stack") and k[1] == z) - 2 * abs(z - guess)
 
     zoom = max(ZOOMS, key=votes)
-    # A shield whose crop cut a digit off: the whole picture's number stays (against Crusher 32 became 3).
+    # A shield whose crop cut a digit off, first or last: the whole picture's number stays (against Crusher 32 became 3).
     for k in [k for k in hits if k[0] == "block"]:
         _, n, x, y, w, h = hits[k]
-        if any(NUM.match(l.text) and len(l.text) > len(n) and l.text.startswith(n)
+        if any(NUM.match(l.text) and len(l.text) > len(n) and n in l.text
                and abs(at(l)[0] - x) < 0.012 and abs(at(l)[1] - y) < 0.02 for l in lines):
             del hits[k]
     new = [Line(t, (int((x - w / 2) * W), int((y - h / 2) * H), int(w * W), int(h * H)), min(1.0, score))

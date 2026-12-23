@@ -1,6 +1,7 @@
 """Powers that decide boss and elite fights in acts 1 and 2 (run: python -m tests.test_mechanics)."""
 
 import random
+from types import SimpleNamespace as NS
 
 from stsbot import brain, context as cx, lookahead as la
 from stsbot.cards import effects_for, fill_from_known, parse
@@ -315,6 +316,40 @@ foul = make_potion(0, "Foul Potion", "Deal 12 damage to ALL players and enemies.
 check("Foul Potion hits everyone", (foul.effects.all_enemies, foul.effects.self_loss, worth(foul.text, hp=12) < 0), (True, 12, True))
 check("Shackling Potion: name and effect", from_tooltip(0, "Shackling Potion ALL enemies lose 7 Strength this turn.").name,
       "Shackling Potion")
+
+# ---------- Powers pay off over a long fight (run 16, turn 1 against Soul Nexus: Demon Form was left out)
+DEMON = "At the start of your turn, gain 4 Strength."
+
+
+def nexus(block, hp=225):
+    c = fight([card("Pommel Strike", 1, "Deal 9 damage. Draw 1 card.", "Attack"), card("Defend+", 1, "Gain 8 Block.", "Skill"),
+               card("Demon Form", 3, DEMON, "Power"), defend()], foe(hp, 29), turn=1)
+    c.block = block
+    return c
+
+
+def best_turn(c):
+    options = []
+    plan_turn(c, options)
+    deck = [NS(name=h.name, kind=h.effects.kind, text=h.effects.text) for h in c.hand + [strike(), strike(), strike(), defend(), defend()]]
+    return la.ranked(c, options, deck, [set()], [""], 1)
+
+
+def first(c):
+    return [c.hand[a.card].name for a in best_turn(c)[0].actions]
+
+
+check("32 block against 29: Demon Form", first(nexus(32)), ["Demon Form"])
+check("without block it is not forced", "Demon Form" in first(nexus(0)), False)
+check("a fight nearly over: no Demon Form", "Demon Form" in first(nexus(32, hp=9)), False)
+c = nexus(32)
+top = best_turn(c)[0]
+check("Qwen4 is asked again about a plan without it", "leaves out Demon Form" in brain._power_left_out(c, [{"card": "Pommel Strike", "target": 1}], top), True)
+check("not about a plan with it", brain._power_left_out(c, [{"card": "Demon Form"}], top), "")
+c.turn = 6
+check("not late in a fight", brain._power_left_out(c, [{"card": "Pommel Strike", "target": 1}], top), "")
+f = la.from_screen(nexus(32), [], [set()], [""], random.Random(1))
+check("the number on screen counts, not the card file's", f.rules["Demon Form"].powers, (("strength", 4),))
 
 # ---------- what Qwen4 reads
 if cx.available():
