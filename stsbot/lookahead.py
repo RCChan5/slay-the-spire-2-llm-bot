@@ -63,7 +63,8 @@ POWERS = {"strength": (r"start of your turn, gain (\d+) Strength", "Demon Form")
 # Cards that exhaust themselves. The card file leaves the word out; these showed it on screen (runs 1 to 15). For others
 # it is known once the text on screen was read.
 EXHAUSTS = {"Slimed", "Feed", "Tremble", "Panic Button", "Infernal Blade", "Offering", "Molten Fist", "Fiend Fire",
-            "Thinking Ahead"}
+            "Thinking Ahead", "Impervious", "Dominate", "Forgotten Ritual", "Not Yet", "Master of Strategy", "Shockwave",
+            "Dark Shackles", "Production", "Discovery", "Prolong", "Alchemize"}
 
 # What monsters put on the player for the rest of the fight
 CURSES = ("Mind Rot", "Sloth", "Disintegration", "No Block", "Smoggy")
