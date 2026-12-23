@@ -70,5 +70,10 @@ check("another real card is itself, also beside a similar one", [settle_name(n, 
 check("which tracked names are misread copies", misread([*TRACKED, "Bloca Wall", "Battre Trance", "Defend"]), ["Bloca Wall", "Battre Trance"])
 check("a misread name whose card is not in the deck stays", misread(["Strike", "Bloca Wall"]), [])
 
+from stsbot.bot import offered_name  # noqa: E402
+
+check("a reward's name with the + read as t", [offered_name(n) for n in ("Pommel Striket", "Tremble+", "Headbutt")],
+      ["Pommel Strike+", "Tremble+", "Headbutt"])
+
 print(f"test_deckview: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

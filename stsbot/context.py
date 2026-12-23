@@ -61,6 +61,18 @@ def card(name: str) -> dict | None:
     return _find(_data()[0], name)
 
 
+def is_new(name: str, text: str) -> bool:
+    """A card on offer that the card list does not have (a game update). text: as read on screen; it tells a new card from a
+    known one whose name was only misread, when the names are close."""
+    if not available():
+        return False
+    c = card(name)
+    if c is None or _norm(c["name"]) in (_norm(name), _norm(name[:-1])):
+        return c is None
+    like = [difflib.SequenceMatcher(None, _norm(text), _norm(c.get(k) or "")).ratio() for k in ("text", "text_upgraded")]
+    return len(_norm(text)) > 8 and max(like) < 0.6
+
+
 def proper_name(name: str) -> str:
     """The card's real name from an OCR read: "Body Slami" -> "Body Slam+" (the "+" is often read as t, i,
     l, f or 1), "Forgotten Ritu" -> "Forgotten Ritual". Unknown names come back unchanged."""

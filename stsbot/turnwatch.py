@@ -37,6 +37,8 @@ class TurnWatch:
         self.cards = 0  # cards played this turn
         self.kinds = {"Attack": 0, "Skill": 0}  # and how many of each kind
         self.exhausted = False  # a card was exhausted this turn
+        self.ashes = 0  # how many were exhausted this fight
+        self.hurt = False  # a card has cost HP this turn
         self.gone: list[str] = []  # cards that will not be drawn again this fight: exhausted ones and Powers in play
         self.rage = 0  # Rage: block for each Attack this turn
         self.powers = 0  # Powers played this fight
@@ -82,7 +84,7 @@ class TurnWatch:
                 self.turn = read if gap and gap == self.gap and read > 0 else self.turn + 1
                 self.gap = read - self.turn
                 self.cards, self.ended, self.unpaid = 0, None, 0
-                self.exhausted = self.guarded = False
+                self.exhausted = self.guarded = self.hurt = False
                 self.bound, self.bound_used = None, False
                 self.rage, self.block, self.block_doubted, self.paid = 0, None, False, None
                 self.kinds = dict.fromkeys(self.kinds, 0)
@@ -152,13 +154,17 @@ class TurnWatch:
         self.powers += kind == "Power"
         if e is not None:
             self.exhausted |= e.exhaust or bool(e.exhausts_hand) or bool(e.clears_hand and "xhaust" in e.text)
+            self.hurt |= bool(e.self_loss)
+            self.ashes += e.exhaust + (e.clears_hand if "xhaust" in e.text else 0)
             self.rage += e.rage
             self.escapes += e.escape
             if e.exhaust or kind == "Power":
                 self.gone.append(c.hand[i].name)
             if e.exhausts_hand:
-                self.gone += [x.name for j, x in enumerate(c.hand) if j != i and (
+                out = [x.name for j, x in enumerate(c.hand) if j != i and (
                     e.exhausts_hand == "all" or not (x.effects and x.effects.kind == "Attack"))]
+                self.gone += out
+                self.ashes += len(out)
         gives = e is not None and e.block and not (e.per_exhausted and all(  # Second Wind with nothing to exhaust
             x.effects and x.effects.kind == "Attack" for j, x in enumerate(c.hand) if j != i))
         self.guarded |= bool(gives)

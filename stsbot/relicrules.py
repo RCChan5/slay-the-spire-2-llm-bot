@@ -38,7 +38,6 @@ class Rules:
     shield_one: int = 0  # damage to one if there is 10 block or more
     empty_all: int = 0  # damage to all if the hand is empty
     seventh_all: int = 0  # damage to all at the end of turn 7
-    few_cards_half: bool = False  # 2 cards or fewer played: half damage from enemies
     most_loss: int = 0  # HP that can be lost in a turn (0: any number)
     # at the start of a later turn
     turn_energy: tuple = ()  # (turn, energy)
@@ -58,6 +57,7 @@ class Rules:
     spare_energy: int = 0  # energy after a turn that ended with some left
     keeps_energy: bool = False
     keeps_block: int = 0  # block that stays
+    keeps_turn: int = 0  # at the start of this turn all block stays
     keeps_hand: bool = False
     few_draw: int = 0  # cards more after a turn with 3 cards or fewer
     no_draw: bool = False  # cards cannot draw
@@ -72,12 +72,12 @@ RELICS = {
     "Kunai": {"third_attack": ("dexterity",)}, "Shuriken": {"third_attack": ("strength",)},
     "Kusarigama": {"third_attack": ("one",)}, "Ornamental Fan": {"third_attack": ("block",)},
     "Letter Opener": {"third_skill": 5}, "Daughter of the Wind": {"attack_block": 1},
-    "Intimidating Helmet": {"dear_block": 4}, "Permafrost": {"power_block": 6}, "Lost Wisp": {"power_all": 8},
+    "Intimidating Helmet": {"dear_block": 4}, "Permafrost": {"power_block": 7}, "Lost Wisp": {"power_all": 8},
     "Game Piece": {"power_draw": 1}, "Charon's Ashes": {"exhaust_all": 3}, "Forgotten Soul": {"exhaust_one": 1},
     "Paper Phrog": {"vulnerable": 0.25}, "The Boot": {"boot": 5}, "Velvet Choker": {"most_cards": 6},
     "Orichalcum": {"bare_block": 6}, "Orichalcum???": {"bare_block": 3}, "Cloak Clasp": {"hand_block": 1},
     "Ripple Basin": {"calm_block": 4}, "Parrying Shield": {"shield_one": 6}, "Screaming Flagon": {"empty_all": 20},
-    "Stone Calendar": {"seventh_all": 52}, "Diamond Diadem": {"few_cards_half": True}, "Beating Remnant": {"most_loss": 20},
+    "Stone Calendar": {"seventh_all": 52}, "Diamond Diadem": {"keeps_turn": 2}, "Beating Remnant": {"most_loss": 20},
     "Candelabra": {"turn_energy": ((2, 2),)}, "Chandelier": {"turn_energy": ((3, 3),)},
     "Horn Cleat": {"turn_block": ((2, 14),)}, "Captain's Wheel": {"turn_block": ((3, 18),)},
     "Sparkling Rouge": {"turn_strength": ((3, 1),)}, "Pael's Flesh": {"late_energy": 1}, "Sai": {"each_block": 7},

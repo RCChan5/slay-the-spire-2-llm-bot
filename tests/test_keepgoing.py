@@ -268,7 +268,7 @@ def embarks(*screens, mapping="plan", took_over=False):
     for kind, words in screens:
         if took_over and kind == "char_select":
             b.text_last, b.text_proof = {}, {}
-            b.pointer, b.still_secs, b.text_cache, b.intent_cache, b.clear_intents = lambda: (0, 0), 0, {}, {}, set()
+            b.pointer, b.still_secs, b.text_cache, b.intent_cache, b.clear_intents, b.intent_seen = lambda: (0, 0), 0, {}, {}, set(), {}
             b.wait_until_free("mouse moved")
         b.menu_step(kind, None, lines([(w, 0.5) for w in words]), W, H)
     return solo.load(path) is not None

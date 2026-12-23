@@ -358,7 +358,7 @@ real_red = botmod.red_icon
 
 def incoming_of(red, *texts, later=()):
     b, answers = Bot.__new__(Bot), list(texts)
-    b.play, b.intent_cache, b.say, b.log = True, {}, lambda m: None, lambda **k: None
+    b.play, b.intent_cache, b.intent_seen, b.say, b.log = True, {}, {}, lambda m: None, lambda **k: None
     b.clear_intents, b.intent_read = {}, None
     b.tooltip = lambda *a: answers.pop(0)
     b.move, b.frame, b.crop_read = lambda *a: None, lambda: None, lambda *a: list(later)
@@ -382,7 +382,7 @@ check("a number that stays beside a shield is an attack (Aeonglass, run 16)",
 def after_popup(later, sure=None):
     """A pop-up "9" of the bot's own hit is read as the intent; `later` is what shows when it is gone."""
     b = Bot.__new__(Bot)
-    b.play, b.intent_cache, b.say, b.log, b.move = True, {}, lambda m: None, lambda **k: None, lambda *a: None
+    b.play, b.intent_cache, b.intent_seen, b.say, b.log, b.move = True, {}, {}, lambda m: None, lambda **k: None, lambda *a: None
     b.clear_intents, b.intent_read = ({(1, 0.48): sure} if sure else {}), None
     b.tooltip, b.frame, b.crop_read = lambda *a: "Z Z", lambda: None, lambda *a: later
     botmod.red_icon = lambda img, nx, ny: abs(ny - 0.528) < 0.001 and nx > 0.48
@@ -591,6 +591,213 @@ check("the model's numbered choice becomes a click point", (round(what[0], 2), "
 _llm.ask = lambda *a, **k: None
 check("no answer: nothing pressed", unstick.ask(np.zeros((1440, 2560, 3), np.uint8), L2, "test", [])[0], None)
 _llm.ask, _llm.capabilities = _real, _real_caps
+
+# ---------- the turn ends at once when nothing can be played
+def over(hand, energy, cards=1, belt=(), queue=None, incoming=0, hp=60, block=0, turn=3):
+    b = Bot.__new__(Bot)
+    b.watch, b.belt, b.blocked, b.fight_queue = NS(cards=cards), dict(enumerate(belt)), set(), queue
+    foe = _E(50, 50, 0.7, 0.7, incoming, 1, intent_attack=True)
+    b.last_fight = _C(hp, 80, 0, 3, 3, turn, [], [foe])
+    c = _C(hp, 80, block, energy, 3, turn, [_K(n, cost, 0.5, 0.8) for n, cost in hand], [foe])
+    return b.turn_is_over(c)
+
+
+from stsbot.screen import Card as _K
+planned = {"turn": 3, "potions": False}
+check("over: an empty hand; only cards too dear", [over([], 1), over([("Bash", 2)], 1), over([("Strike", 1)], 0)], [True] * 3)
+check("not over: a card to play, a free one, an unread cost, before the first card",
+      [over([("Strike", 1)], 1), over([("Anger", 0)], 0), over([("Whirlwind", None)], 0), over([], 3, cards=0)], [False] * 4)
+check("with a potion only as planned without it", [over([], 0, belt=["p"]), over([], 0, belt=["p"], queue=planned),
+      over([], 0, belt=["p"], queue={"turn": 3, "potions": True}), over([], 0, belt=["p"], queue={"turn": 2, "potions": False})],
+      [False, True, False, False])
+check("a potion may be needed to live", [over([], 0, belt=["p"], queue=planned, incoming=n, hp=30, block=b_)
+                                         for n, b_ in ((25, 0), (25, 10), (40, 0))], [False, True, False])
+
+
+def ends(left, *reads):
+    """What combat_step does at each look: (energy, cards in hand) as read, after a card that should have left `left`."""
+    b, out = Bot.__new__(Bot), []
+    b.play, b.left, b.over_doubted, b.relics, b.state = True, left, None, [], NS(deck=NS(cards=[]), ascension=0)
+    b.watch, b.name_cache, b.use_llm = botmod.TurnWatch(), {}, False
+    b.watch.turn, b.watch.cards = 3, 2
+    b.nobody_there, b.turn_is_over, b.say, b.log = lambda c: False, lambda c: True, lambda m: None, lambda **k: None
+    b.end_turn = lambda c: out.append("end")
+
+    def long_way(*a):
+        out.append("think")
+        raise StopIteration
+    b.enrich = long_way
+    real = botmod.read_combat
+    for energy, cards in reads:
+        botmod.read_combat = lambda *a: _C(60, 80, 0, energy, 3, 3, [_K("Bash", 2, 0.5, 0.8) for _ in range(cards)], [_E(50, 50, 0.7, 0.7)])
+        n = len(out)
+        try:
+            b.combat_step(None, [], 1920, 1080)
+        except StopIteration:
+            pass
+        if len(out) == n:
+            out.append("look again")
+    botmod.read_combat = real
+    return out
+
+
+check("the energy fits what the last card left: over", ends((3, 0, 1), (0, 1)), ["end"])
+check("3 read as 0: look again, and end only if the fresh read fits", ends((3, 3, 1), (0, 1), (0, 1)), ["look again", "think"])
+check("a card not read, then read", ends((3, 0, 1), (0, 0), (0, 1)), ["look again", "end"])
+check("what the last card cost is not known", ends((3, None, 1), (0, 1), (0, 1)), ["look again", "think"])
+
+
+# ---------- the bot's own damage numbers are not taken for intents
+def popups(digits, red=(), seen=(0.70, 0.40), attack=True, above=()):
+    """What is left of the digits, and the enemy's attack. red: heights of numbers with a red icon."""
+    b = Bot.__new__(Bot)
+    b.intent_cache, b.watch = {}, NS(above=list(above), stunned={})
+    b.intent_seen = {(2, 0.7): (seen, attack, 12, 2)} if seen else {}
+    foe = _E(30, 50, 0.7, 0.7)
+    botmod.red_icon = lambda img, x, y: y in red
+    left = list(digits)
+    b.drop_popups(None, _C(60, 80, 0, 3, 3, 2, [], [foe]), left)
+    botmod.red_icon = real_red
+    assign_intents([foe], left)
+    return [d[0] for d in left], foe.intent_damage * foe.intent_hits
+
+
+from stsbot.screen import assign_intents
+intent, popup = ("12x2", 0.70, 0.40), ("9", 0.72, 0.55)
+check("the intent and a pop-up", popups([intent, popup]), (["12x2"], 24))
+check("the intent hidden behind it: what was read before counts", popups([popup]), ([], 24))
+check("no attack known: a small number goes, one that may stand beside a shield stays to be checked",
+      [popups([("3", 0.72, 0.55)], attack=False), popups([popup], attack=False)], [([], 0), (["9"], 9)])
+check("a red icon beside it: looked at as before", popups([popup], red=(0.55,)), (["9"], 9))
+check("nothing known, or an enemy that can be stunned: as before",
+      [popups([popup], seen=None), popups([popup], above=[(0.7, 50)])], [(["9"], 9)] * 2)
+check("a number that changed in its place stays", popups([("8x2", 0.705, 0.41)]), (["8x2"], 16))
+check("the intents' part of the screen", [round(v, 3) for v in botmod.intents_region([_E(1, 1, 0.55, 0.7), _E(1, 1, 0.95, 0.68)])],
+      [0.43, 1, 0.12, 0.665])
+
+# ---------- status icons that look the same are read once
+b7, reads = Bot.__new__(Bot), []
+b7.strips, b7.crop_read = {}, lambda *a: reads.append(1) or [("5", 0.2, 0.74)]
+pic = np.full((1080, 1920, 3), 60, np.uint8)
+changed = pic.copy()
+changed[800:806, 380:383] = 230  # one stroke of a digit
+for p in (pic, pic + 20, pic, changed, changed):
+    b7.read_strip(p, 0.2)
+check("status icons are read again only when a number changed", len(reads), 2)
+
+# ---------- reads begun while the screen is read
+import threading
+from stsbot.ahead import Ahead
+
+
+def ahead(on, same=True, fails=False):
+    """The regions read, in which thread, and what a look at the enemies gets."""
+    b, seen, busy = Bot.__new__(Bot), [], threading.Event()
+
+    def read(crop, scale=1.0):
+        seen.append((crop.shape[1], scale, threading.current_thread() is threading.main_thread()))
+        busy.set()
+        if fails and threading.current_thread() is not threading.main_thread():
+            raise RuntimeError("no")
+        return [Line("12", (0, 0, 10, 10), 1.0)]
+    b.ocr, b.ahead = NS(read=read), None
+    (botmod.ideas.off.discard if on else botmod.ideas.off.add)("ahead")
+    first = np.zeros((1080, 1920, 3), np.uint8)
+    c = _C(60, 80, 0, 3, 3, 2, [], [_E(50, 50, 0.7, 0.7)])
+    c.player_x = 0.26
+    b.read_ahead(first, c, True)
+    if on:
+        busy.wait(5)
+    got = b.crop_read(first if same else first.copy(), *botmod.intents_region(c.enemies), 2.0)
+    botmod.ideas.off.add("ahead")
+    if b.ahead:
+        b.ahead.worker.shutdown()
+    return [t for t, _, _ in got], [m for w, s, m in seen if s == 2.0]
+
+
+check("off: read when needed", ahead(False), (["12"], [True]))
+check("on: read once, in the second thread", ahead(True), (["12"], [False]))
+check("another picture is read itself", ahead(True, same=False), (["12"], [False, True]))
+check("a read that failed is done again", ahead(True, fails=True), (["12"], [False, True]))
+check("it is off until it was measured", botmod.ideas.on("ahead"), False)
+
+# ---------- the pointer is not moved to where it is
+b8, moves = Bot.__new__(Bot), []
+b8.win, b8.guard, b8.pointer, b8.remember_pointer = botmod.GameWindow(1, "g", 0, 0, 1920, 1080), lambda: None, lambda: (960, 324), lambda: None
+real_inputs, botmod.inputs = botmod.inputs, NS(move=lambda win, x, y: moves.append((x, y)))
+b8.move(0.5, 0.3)
+b8.move(0.5, 0.9)
+botmod.inputs = real_inputs
+check("the pointer moves only when it has to", moves, [(0.5, 0.9)])
+
+# ---------- numbers: none read twice
+from stsbot import ocr as ocrmod
+from stsbot.ocr import Ocr
+o, asked = Ocr("onnx"), []
+
+
+class Rec:
+    rec_image_shape, rec_batch_num = [3, 48, 320], 6
+
+    def __call__(self, args):
+        asked.append((len(args.img), self.rec_image_shape[2]))
+        return NS(txts=[str(int(c[0, 0, 0])) for c in args.img], scores=[1.0] * len(args.img))
+
+
+rec = Rec()
+o._ocr = NS(_load_rec_model=lambda: rec)
+real_mod = sys.modules.get("rapidocr.ch_ppocr_rec.typings")
+sys.modules["rapidocr.ch_ppocr_rec.typings"] = NS(TextRecInput=lambda img, return_word_box: NS(img=img))
+crops = [np.full((28, 22, 3), n, np.uint8) for n in (1, 2, 1)]
+first, second = o._recognize(crops), o._recognize(crops + [np.full((28, 22, 3), 7, np.uint8)])
+check("each crop's own answer", ([t for t, _ in first], [t for t, _ in second]), (["1", "2", "1"], ["1", "2", "1", "7"]))
+check("the same pixels are not read twice, and the model's width stays", asked, [(2, 320), (1, 320)])
+
+many, wrong, real_known = [np.full((8, 8, 3), n, np.uint8) for n in range(60)], [], ocrmod.KNOWN_CROPS
+ocrmod.KNOWN_CROPS = 20  # so that each call also throws old ones away
+
+
+def hammer(first):
+    try:
+        for i in range(300):
+            part = [many[(first + i + k) % 60] for k in range(15)]
+            if [t for t, _ in o._recognize(part)] != [str(int(c[0, 0, 0])) for c in part]:
+                wrong.append("mixed up")
+    except Exception as e:  # noqa: BLE001
+        wrong.append(repr(e))
+
+
+every, _ = sys.getswitchinterval(), sys.setswitchinterval(1e-6)
+crowd = [threading.Thread(target=hammer, args=(n,)) for n in (0, 20, 40)]
+for t in crowd:
+    t.start()
+for t in crowd:
+    t.join()
+sys.setswitchinterval(every)
+check("several threads at once: every crop gets its own answer", (wrong, len(o._known)), ([], 20))
+ocrmod.KNOWN_CROPS = real_known
+if real_mod is None:
+    del sys.modules["rapidocr.ch_ppocr_rec.typings"]
+else:
+    sys.modules["rapidocr.ch_ppocr_rec.typings"] = real_mod
+
+# ---------- how much of a decision is reading and how much waiting
+from stsbot.pause import pause as real_pause
+b9, o9 = Bot.__new__(Bot), Ocr("onnx")
+o9._read = lambda image, scale: time.sleep(0.05) or []
+b9.ocr, b9.times, b9.split = o9, {}, {}
+b9.lap_from = o9.spent, o9.reads, botmod.waits.waited
+o9.read(None)
+o9.read(None)
+real_pause(0.03)
+b9.lap("details", 0.2)
+other = threading.Thread(target=o9.read, args=(None,))
+other.start()
+other.join()
+b9.lap("think", 0.1)
+reading, count, waiting = b9.split["details"]
+check("the split of a decision's time", (0.1 <= reading < 0.2, count, 0.03 <= waiting < 0.1, b9.times), (True, 2, True, {"details": 0.2, "think": 0.1}))
+check("a read in another thread holds nobody up, and each part starts from zero", b9.split["think"], [0.0, 0, 0.0])
 
 print(f"test_speed: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

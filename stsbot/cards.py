@@ -44,6 +44,10 @@ class Effects:
     spent_block: int = 0  # more block and energy if a card was exhausted this turn (Evil Eye, Forgotten Ritual)
     spent_energy: int = 0
     attack_energy: int = 0  # energy for each Attack in hand (Expect a Fight)
+    left_energy: int = 0  # energy when it is itself exhausted (Drum of Battle)
+    needs_ashes: int = 0  # it does nothing with fewer cards than this in the exhaust pile (Pact's End)
+    hurt_hits: int = 0  # how often it hits if HP was lost this turn (Spite)
+    strength_block: int = 0  # more block for each Strength the player has (Expect a Fight)
     rage: int = 0  # block for each Attack played after it this turn (Rage)
     twice_vulnerable: bool = False  # hits twice if the enemy is Vulnerable (Dismantle)
     replay: int = 0  # how often it is played again at once ("Replay 1."): all it does happens once more
@@ -102,10 +106,14 @@ def parse(text: str, kind: str = "") -> Effects:
         for part in re.findall(ritual, t, re.I):
             e.spent_block += _num(r"gain (?:another )?(\d+) Block", part)
             e.spent_energy += _num(r"gain (\d+) Energy", part)
+        e.left_energy = _num(r"When this card is Exhausted, gain (\d+) Energy", t)
+        e.needs_ashes = _num(r"If you have (\d+) or more cards in your Exhaust Pile", t)
+        e.hurt_hits = _num(r"If you lost HP this turn, hits (\d+) times", t)
+        e.strength_block = _num(r"Gains? (\d+) additional Block for each Strength", t)
         e.attack_energy = _num(r"Gain\s*(\d+)\s*Energy for each Attack in your Hand", t)
         e.rage = _num(r"Whenever you play an Attack this turn, gain (\d+) Block", t)
         e.twice_vulnerable = bool(re.search(r"If the enemy is Vulnerable, hits twice", t, re.I))
-        t = re.sub(ritual + r"|Whenever you (?:are attacked|play an Attack|gain Block) this turn[^.]*\.?|"
+        t = re.sub(ritual + r"|When this card is Exhausted[^.]*\.?|Whenever you (?:are attacked|play an Attack|gain Block) this turn[^.]*\.?|"
                    r"If you lost HP this turn[^.]*\.?|Gain\s*\d+\s*Energy for each Attack in your Hand\.?", "", t, flags=re.I)
     e.damage = _num(r"Deal\s*(\d+)\s*damage", t)
     e.hits = _num(r"(\d+)\s*times", t) or (2 if re.search(r"damage twice", t, re.I) else 1)
@@ -121,6 +129,8 @@ def parse(text: str, kind: str = "") -> Effects:
     e.enemy_strength = _num(r"enem\w* gains?\s*(\d+)\s*Strength", t)
     e.saps = _num(r"enem\w* loses?\s*(\d+)\s*Strength this turn", t)
     e.draw = _num(r"Draw\s*(\d+)\s*card", t) or (1 if re.search(r"Draw a card", t, re.I) else 0)
+    if re.search(r"Add 1 random (?:Upgraded )?card into your Hand for each card Exhausted", t, re.I):  # Stoke
+        e.draw = 1
     e.energy = _num(r"Gain\s*(\d+)\s*Energy", t)
     e.exhaust = bool(re.search(r"\bExhaust\.", t))
     e.upgrades_hand = bool(re.search(r"Upgrade\s*(a|\d+|ALL)\s*cards?\s*in\s*your\s*Hand", t, re.I))
