@@ -1118,7 +1118,7 @@ class Bot:
             used = True  # its cards are up and cover the belt
         self.intent_read = None  # Weak, Strength or damage: read the numbers again
         if used:
-            self.watch.aimed(c, target)
+            self.watch.aimed(c, target, p.effects)
         self.slot_cache.clear()
         if not used:
             if self.potion_menu():  # only then: with no menu open, Esc would pause the game
@@ -1382,6 +1382,11 @@ class Bot:
             pause(0.6)
             return True
         before = self.last_fight
+        up = [e for e in before.enemies if e.statuses.get("Adaptable")] if before is not None and self.fighting else []
+        if up and before.turn == c.turn:  # the Test Subject between two lives: it stands up after this turn
+            c.enemies = c.enemies or [Enemy(0, e.max_hp, e.x, e.y) for e in up]
+            self.say("  it is down and will come back stronger: the rest of the turn is free for Powers")
+            return False
         if not c.enemies and before is not None and self.fighting and before.turn in (c.turn, c.turn - 1):
             c.enemies = [Enemy(e.hp, e.max_hp, e.x, e.y) for e in before.enemies if e.hp > 0]
             self.say(f"  no enemy was read; counting on {len(c.enemies)} from the last look")
@@ -1464,6 +1469,7 @@ class Bot:
                                str(d.get("type", "")).title()).block
                          if cx.available() and (d := cx.card(x.name)) else 0 for x in c.hand])
         self.watch.remember_sloth(c)
+        self.watch.chains(c)
         self.fix_signs(c)
         if ideas.on("relics"):
             c.relics = relic_rules(self.relics)
@@ -1605,7 +1611,7 @@ class Bot:
                     aim = "" if a.target is None else f" -> enemy {a.target + 1}"
                     self.state.notes.played(c.turn, card.name + aim)
                     self.watch.played(c, a.card)
-                    self.watch.aimed(c, a.target)
+                    self.watch.aimed(c, a.target, card.effects)
                     self.state.save()
                     break
                 self.say(f"  {card.name} did not play (drop {i + 1} of {len(drops)} missed)")

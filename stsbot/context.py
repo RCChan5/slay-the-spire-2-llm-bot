@@ -11,6 +11,8 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
+from . import newer
+
 ROOT = Path(__file__).resolve().parent.parent
 CONTEXT = ROOT / "context"
 
@@ -31,7 +33,7 @@ def _norm(name: str) -> str:
 def _data():
     cards = _load("sts2_cards.json").get("cards", [])
     tiers = _load("sts2_card_tiers.json")
-    monsters = _load("sts2_monsters.json").get("monsters", [])
+    monsters = newer.update(_load("sts2_monsters.json").get("monsters", []))
     relics = _load("sts2_relics.json").get("relics", [])
     by_card = {_norm(c["name"]): c for c in cards}
     tier_by_id = tiers.get("by_id", {})
@@ -141,7 +143,8 @@ def card_line(name: str) -> str:
 
 @lru_cache(maxsize=1)
 def _glossary() -> dict:
-    return (_load("sts2_monsters.json").get("meta") or {}).get("power_glossary") or {}
+    known = (_load("sts2_monsters.json").get("meta") or {}).get("power_glossary") or {}
+    return {**newer.POWERS, **known} if known else {}
 
 
 def power_text(name: str) -> str:

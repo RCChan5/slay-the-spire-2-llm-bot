@@ -14,7 +14,8 @@ from __future__ import annotations
 import re
 
 from .foresee import comes_back
-from .planner import CRAB_RAGE
+from .newer import life
+from .planner import CRAB_RAGE, WITHER_EVERY
 from .screen import SLOTH, Combat
 
 TENDER = "Tender"
@@ -50,6 +51,10 @@ class TurnWatch:
         self.above: list[tuple] = []  # (x, max HP) of enemies still above the HP at which they are stunned
         self.stunned: dict[tuple, int] = {}  # and the turn in which they fell to it
         self.aim: float | None = None  # x of the enemy the last aimed card or potion went to
+        self.dealt = 0  # cards played this fight
+        self.stripped: dict[tuple, int] = {}  # (x, max HP) of an enemy -> debuffs its Artifact has swallowed
+        self.bound: list[str] | None = None  # the Bound cards still in hand; None: not looked at this turn
+        self.bound_used = False
         self.raging = False  # both enemies with Crab Rage have been seen alive
         self.escapes = 0  # turns that Frantic Escape has added to the Sandpit
         self.first: dict[tuple, tuple] = {}  # (x, max HP) of an enemy -> (turn, HP, block) at the first look of that turn
@@ -77,6 +82,7 @@ class TurnWatch:
                 self.gap = read - self.turn
                 self.cards, self.ended, self.unpaid = 0, None, 0
                 self.exhausted = self.guarded = False
+                self.bound, self.bound_used = None, False
                 self.rage, self.block, self.block_doubted, self.paid = 0, None, False, None
                 self.kinds = dict.fromkeys(self.kinds, 0)
         c.turn = self.turn
@@ -128,6 +134,11 @@ class TurnWatch:
     def played(self, c: Combat, i: int) -> None:
         """Card i of the hand was played."""
         self.cards += 1
+        self.dealt += 1
+        if c.hand[i].bound:
+            self.bound_used = True
+            if self.bound and c.hand[i].name in self.bound:
+                self.bound.remove(c.hand[i].name)
         self.unchecked = True
         e = c.hand[i].effects
         self.paid = c.energy if c.hand[i].cost and not (e is not None and (e.energy or e.attack_energy)) else None
@@ -235,17 +246,44 @@ class TurnWatch:
         if self.smoggy:
             c.statuses[SMOGGY] = 1
 
-    def aimed(self, c: Combat, target: int | None) -> None:
+    def aimed(self, c: Combat, target: int | None, effects=None) -> None:
         """A card or potion was aimed at this enemy: the player looks at it now (Back Attack)."""
         if target is not None:
             self.aim = c.enemies[target].x
+        n = sum(bool(x) for x in (effects.vulnerable, effects.weak, effects.saps)) * effects.plays if effects is not None else 0
+        for j, e in enumerate(c.enemies):
+            if n and e.hp > 0 and (j == target or effects.all_enemies):
+                k = self._who(self.stripped, e)
+                self.stripped[k] = self.stripped.get(k, 0) + n
+
+    @staticmethod
+    def _who(known, e) -> tuple:
+        """The key of this enemy: it can have moved a little."""
+        return next((k for k in known if k[1] == e.max_hp and abs(k[0] - e.x) < 0.04), (e.x, e.max_hp))
 
     def traits(self, c: Combat, monsters: list[dict | None], ascension: int = 0) -> None:
         """Powers that decide boss and elite fights, from the monster data: their icons have no number, or one too big to
         be believed (Plow 150). An enemy that has just fallen to its Plow or Shriek is marked as stunned."""
         for e, m in zip(c.enemies, monsters):
+            if m and (lives := life(m, e.max_hp)[0]):
+                e.statuses["Adaptable"] = lives  # also of one that is down: it stands up again
             if not m or e.hp <= 0:
                 continue
+            if m.get("lives"):  # each life has its own powers
+                own = {2: "Enrage", 1: "Painful Stabs", 0: "Nemesis"}[lives]
+                for p in {"Enrage", "Painful Stabs", "Nemesis", "Adaptable"} - {own, "Adaptable" if lives else ""}:
+                    e.statuses.pop(p, None)
+                e.statuses[own] = next((_amount(q, ascension) for q in m.get("starting_powers") or [] if q.get("power") == own), 1)
+            if n := starts_with(m, "Artifact"):  # its icon counts down, but is not always read
+                e.statuses.setdefault("Artifact", n - self.stripped.get(self._who(self.stripped, e), 0))
+                if e.statuses["Artifact"] <= 0:
+                    del e.statuses["Artifact"]
+            for p in ("Hex", "Dampen", "Chains of Binding"):  # they last while the one that gave them lives
+                t = next((k for k, x in enumerate(m.get("moves") or [], 1) for q in x.get("effects") or [] if q.get("power") == p), 0)
+                if t and c.turn > (2 if p == "Dampen" else 1):
+                    c.statuses[p] = 3 if p == "Chains of Binding" else 1
+            if starts_with(m, "Withering Presence"):
+                c.wither, c.withered = 6 if ascension >= 9 else 3, self.dealt % WITHER_EVERY
             for p in ("Minion", "Slow", "Crab Rage", "Infested", "Back Attack"):
                 if n := starts_with(m, p):
                     e.statuses[p] = n
@@ -268,6 +306,8 @@ class TurnWatch:
                     self.above.remove(k)
                     self.stunned[k] = c.turn
                 e.stunned = e.hp <= n and self.stunned.get(k) == c.turn
+                if e.stunned:  # a small number near its icon was read as an attack (run 16)
+                    e.intent_damage, e.intent_hits, e.intent_attack = 0, 1, None
 
     def rage_left(self, c: Combat) -> None:
         """The Strength that the last crab gained when the other one died, if its icon was not read (run 16)."""
@@ -275,6 +315,26 @@ class TurnWatch:
         self.raging |= len(crabs) > 1
         if self.raging and len(crabs) == 1:
             crabs[0].statuses["Strength"] = max(crabs[0].statuses.get("Strength", 0), CRAB_RAGE[0])
+
+    def chains(self, c: Combat) -> None:
+        """Mark the Bound cards: the first 3 drawn each turn, which are the leftmost of a new hand. If the texts read say
+        which ones they are, that counts. And what a Wither in hand says it does: it grows."""
+        c.wither = c.wither and next((h.effects.end_hurt for h in c.hand if h.name.startswith("Wither") and h.effects
+                                      and h.effects.end_hurt), c.wither)
+        n = c.statuses.get("Chains of Binding", 0)
+        if not n:
+            return
+        said = [h for h in c.hand if h.effects and re.search(r"\bBound\b", h.effects.text)]
+        if self.bound is None:
+            self.bound = [h.name for h in c.hand[:n]] if not self.cards else []
+        if said:
+            self.bound = [h.name for h in said]
+        left = list(self.bound)
+        for h in said or c.hand:
+            if h.name in left:
+                h.bound = True
+                left.remove(h.name)
+        c.bound_used = self.bound_used
 
     def look(self, c: Combat) -> None:
         """Which way the player looks, where that matters (after traits)."""
