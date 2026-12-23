@@ -23,6 +23,8 @@ WEAK_VALUE = 1.5
 POWER_VALUE = 7.0
 STRENGTH_VALUE = 3.0
 DRAW_VALUE = 1.5
+KEPT_BLOCK = 0.8  # Barricade: a point of block that is still there next turn
+MOST_KEPT = 80
 BEHIND = 1.5  # Back Attack: an enemy behind the player hits this much harder
 WITHER_EVERY = 6  # Withering Presence: so many cards bring a Wither
 WITHER_STEP = 3  # so much more a Wither hurts each time its boss grows stronger (3, 6, 9 in run 16)
@@ -212,7 +214,7 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
     if sum(e.hp for e in c.enemies if e.hp > 0) <= 20 and not any(e.statuses.get("Adaptable") for e in c.enemies):
         power_value *= 0.4  # the fight is nearly over
     by_first: dict = {}
-    sandpit = c.statuses.get("Sandpit", 0)
+    sandpit, barricade = c.statuses.get("Sandpit", 0), "Barricade" in c.statuses
     plays_left, skills_left = c.plays_left, c.skills_left
     enraged, paired, crabs = (any(p in e.statuses for e in c.enemies) for p in ("Enrage", "Back Attack", "Crab Rage"))
     any_bound = c.bound_used or any(h.bound for h in hand)
@@ -239,6 +241,9 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
                         taint, revive_cost)
         if enraged:
             s -= ENRAGE_COST * sum(f.anger for f in foes if f.hp > 0)
+        if _present(foes) and (barricade or any(hand[i].name.startswith("Barricade") for i in used)):
+            coming = sum(int(f.incoming * (0.75 if f.weak else 1)) for f in _present(foes))
+            s += KEPT_BLOCK * min(max(0, block - coming), MOST_KEPT)
         if sandpit and _present(foes):
             left = sandpit - 1 + sum(hand[i].effects.escape for i in used if hand[i].effects)
             s -= PIT_COST.get(max(0, left), 0.0)
@@ -301,6 +306,8 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
             cost = card.cost if card.cost is not None else 99
             if e.cheaper:  # the cost read already counts the Attacks played before this plan
                 cost = max(0, cost - e.cheaper * sum(hand[j].effects.plays for j in used if hand[j].effects and hand[j].effects.kind == "Attack"))
+            if e.slam:  # its number is not on the card: the block at that moment, Strength and Weak as for other Attacks
+                e = replace(e, damage=int(max(0, block + c.statuses.get("Strength", 0)) * (0.75 if c.statuses.get("Weak") else 1)))
             hits = e.hits
             gone = [hand[j].effects for j in used if hand[j].effects and hand[j].effects.kind != "Potion"]
             less = len(gone) if c.tender and e.kind != "Potion" else 0  # Tender: 1 less for each card before it
@@ -318,6 +325,8 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
             gain = max(0, e.block - less + agile) * times if e.block else 0
             if e.spent_block and spent:
                 gain += max(0, e.spent_block - less + agile)
+            if e.doubles_block:
+                gain += block
             again = gain * e.replay
             if gain and e.kind != "Potion" and not given:  # only the first block card is doubled
                 if c.double_in == 0:

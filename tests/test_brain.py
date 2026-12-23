@@ -162,6 +162,15 @@ check("healing when HP is low is fine", brain.decide_event("Dense Vegetation", "
 check("the prompt says HP is full", "HP is FULL" in brain.event_prompt("X", "", veg, deck, 3, "flexible", 80, 80, 1), True)
 
 from stsbot import context as cx
+from types import SimpleNamespace as NS
+
+wall = NS(cards=[NS(name=n, kind="Skill", text="Gain 8 Block.") for n in ("Shrug It Off", "Taunt", "Iron Wave", "Defend")])
+barricade, slam = [NS(name="Barricade")], [NS(name="Body Slam")]
+check("Barricade with block cards in the deck", "take it unless" in brain.block_build_note(barricade, wall, "flexible", None), True)
+check("not when another build is chosen", brain.block_build_note(barricade, wall, "Strength", 6), "")
+check("Body Slam alone: no word", brain.block_build_note(slam, wall, "flexible", None), "")
+wall.cards.append(NS(name="Barricade", kind="Power", text=""))
+check("Body Slam once Barricade is in the deck", "key card" in brain.block_build_note(slam, wall, "Barricade", 9), True)
 check("OCR '+' read as i is put right", cx.proper_name("Body Slami"), "Body Slam+")
 check("a clipped name is completed", cx.proper_name("Forgotten Ritu"), "Forgotten Ritual")
 check("a plain name stays", cx.proper_name("Strike"), "Strike")

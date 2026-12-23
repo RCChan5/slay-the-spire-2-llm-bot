@@ -49,6 +49,8 @@ class Effects:
     replay: int = 0  # how often it is played again at once ("Replay 1."): all it does happens once more
     saps: int = 0  # Strength the enemies hit lose until the end of the turn (Mangle, Shackling Potion)
     escape: int = 0  # turns it adds to the Sandpit (Frantic Escape); each play makes this copy cost 1 more
+    slam: bool = False  # deals as much damage as the player has block (Body Slam)
+    doubles_block: bool = False  # Entrench
     unplayable: bool = False
     known: bool = False  # text was read and at least one effect understood
     text: str = ""
@@ -60,7 +62,7 @@ class Effects:
 
     @property
     def needs_target(self) -> bool:
-        return (self.damage > 0 or self.vulnerable > 0 or self.weak > 0 or self.saps > 0) and not self.all_enemies
+        return (self.damage > 0 or self.slam or self.vulnerable > 0 or self.weak > 0 or self.saps > 0) and not self.all_enemies
 
 
 def _num(pattern: str, text: str) -> int:
@@ -107,6 +109,8 @@ def parse(text: str, kind: str = "") -> Effects:
     e.hits = _num(r"(\d+)\s*times", t) or (2 if re.search(r"damage twice", t, re.I) else 1)
     e.all_enemies = bool(re.search(r"ALL (?:players and )?enem", t, re.I))
     e.block = _num(r"Gain\s*(\d+)\s*Block", t)
+    e.slam = bool(re.search(r"damage equal to your (?:current )?Block", t, re.I))
+    e.doubles_block = bool(re.search(r"\bDouble your (?:current )?Block", t, re.I))
     e.vulnerable = _debuff(_num(r"Apply\s*(\d+)\s*Vulnerable", t))
     e.weak = _debuff(_num(r"Apply\s*(\d+)\s*Weak", t))
     e.strength = _num(r"Gain\s*(\d+)\s*Strength", t)
@@ -136,7 +140,7 @@ def parse(text: str, kind: str = "") -> Effects:
     e.escape = _num(r"Increase\s*(?:the\s*)?Sandpit\s*by\s*(\d+)", t)
     if e.escape:  # a Status card that has to be played
         e.unplayable = False
-    e.known = e.unplayable or any((e.escape, e.saps, e.damage, e.block, e.vulnerable, e.weak, e.strength, e.draw, e.energy,
+    e.known = e.unplayable or any((e.slam, e.doubles_block, e.escape, e.saps, e.damage, e.block, e.vulnerable, e.weak, e.strength, e.draw, e.energy,
                                    e.upgrades_hand, e.clears_hand, e.exhausts_hand, e.spent_block,
                                    e.spent_energy, e.attack_energy, e.rage))
     m = re.search(r"(?:^|\.\s*)Replay\s*(\d*)\s*(?:\.|$)", t, re.I)  # not "gains Replay 2": that is another card
