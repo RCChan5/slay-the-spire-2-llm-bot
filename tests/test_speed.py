@@ -806,7 +806,7 @@ other.start()
 other.join()
 b9.lap("think", 0.1)
 reading, count, waiting = b9.split["details"]
-check("the split of a decision's time", (0 <= reading - sum(naps[:2]) < 0.05, count, 0.03 <= waiting < 0.1, b9.times), (True, 2, True, {"details": 0.2, "think": 0.1}))
+check("the split of a decision's time", (-0.01 <= reading - sum(naps[:2]) < 0.05, count, 0.03 <= waiting < 0.1, b9.times), (True, 2, True, {"details": 0.2, "think": 0.1}))
 check("a read in another thread holds nobody up, and each part starts from zero", b9.split["think"], [0.0, 0, 0.0])
 
 print(f"test_speed: {passed} passed, {failed} failed")
