@@ -71,6 +71,7 @@ check("a full belt: no potion", plan(Shop(potions=[FIRE, BLOCK]), run(500, potio
 check("the last free slot stays free", plan(Shop(potions=[FIRE, BLOCK]), run(500, potions_held=2)).buys, [])
 check("one slot to spare: one potion", len(plan(Shop(potions=[FIRE, BLOCK]), run(500, potions_held=1)).buys), 1)
 check("two slots (A4), one potion held: none", plan(Shop(potions=[FIRE]), run(500, potions_held=1, potion_slots=2)).buys, [])
+check("Sozu: no potion", plan(Shop(potions=[FIRE]), run(500, relics=["Sozu"])).buys, [])
 check("a potion the bot cannot judge is not bought", plan(Shop(potions=[ODD]), run(500)).buys, [])
 check("the relic that fits the build", names(plan(Shop(relics=[RELIC, ASHES]), run(150)).buys), ["Made-up Ashes"])
 check("the relic the LLM prefers", names(plan(Shop(relics=[RELIC, RELIC.__class__("Other", "Gain 1 gold.", 150)]),

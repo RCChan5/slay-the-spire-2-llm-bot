@@ -1600,6 +1600,7 @@ class Bot:
         if todo:
             r = todo[0]
             if (img is not None and self.loot_clicks.get(r.text, 0) == 1 and r.text not in self.swaps
+                    and "Sozu" not in self.relics  # no potion can be had with it: none is thrown away for one
                     and not re.search(r"\bcard\b|\bgold\b", r.text, re.I)
                     and ("potion" in r.text.lower() or not (cx.available() and cx.relic(r.text)))
                     and len(filled_slots(img, self.state.ascension)) >= belt_slots(img, self.state.ascension)):
