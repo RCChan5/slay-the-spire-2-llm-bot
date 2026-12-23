@@ -52,6 +52,7 @@ class Enemy:
     coming: str = ""  # what its order of moves says it does next turn (foresee.py)
     doubt: str = ""  # why it counts as attacking although no attack was read
     woken: bool = False  # it was asleep earlier in this fight
+    stunned: bool = False  # it fell to its Plow or Shriek this turn: it does nothing
 
     @property
     def body_point(self) -> tuple[float, float]:
@@ -72,6 +73,7 @@ class Enemy:
 
 SMOGGY = 1  # Skills a turn with Smoggy (Living Fog)
 SLOTH = 3  # cards a turn with Sloth. The number on its icon is how many were played, and there is no icon at 0.
+NORMALITY = 3  # the curse Normality in hand: no more cards than this in a turn
 
 
 @dataclass
@@ -101,11 +103,14 @@ class Combat:
     exhausted: bool = False  # a card was exhausted this turn
     down: list[int] = field(default_factory=list)  # killed parts that come back (Reattach): in how many turns
     rage: int = 0  # block for each Attack until the end of the turn (Rage was played)
+    facing: int | None = None  # the enemy the player looks at, where those behind hit harder (Back Attack); None: not known
 
     @property
     def plays_left(self) -> int:
         """How many more cards the game lets the player play this turn (99: any number)."""
-        most = [n for n in (self.relics.most_cards, SLOTH if self.statuses.get("Sloth") else 0) if n]
+        most = [n for n in (self.relics.most_cards, SLOTH if self.statuses.get("Sloth") else 0,
+                            NORMALITY if any(c.name.startswith("Normality") for c in self.hand) else 0,
+                            1 if self.statuses.get("Ringing") else 0) if n]
         return max(0, min(most) - self.played) if most else 99
 
     @property

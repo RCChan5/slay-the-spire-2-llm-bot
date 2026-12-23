@@ -48,7 +48,7 @@ def read_prompt(text: str) -> Prompt | None:
 
 def _is_bad(card: Card) -> bool:
     e = card.effects
-    return card.name.rstrip("+") in BAD_CARDS or bool(e and (e.unplayable or e.kind in ("Curse", "Status")))
+    return card.name.rstrip("+") in BAD_CARDS or bool(e and not e.escape and (e.unplayable or e.kind in ("Curse", "Status")))
 
 
 def upgrade_pick(hand: list[Card], still_to_play: set[str]) -> tuple[int | None, str]:

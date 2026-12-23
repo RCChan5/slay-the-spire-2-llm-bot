@@ -23,6 +23,10 @@ WEAK_VALUE = 1.5
 POWER_VALUE = 7.0
 STRENGTH_VALUE = 3.0
 DRAW_VALUE = 1.5
+BEHIND = 1.5  # Back Attack: an enemy behind the player hits this much harder
+CRAB_RAGE = 5, 99  # Strength and block that one of the two crabs gains when the other dies
+# The Insatiable: what it counts (as score) when so many turns are left before the player is eaten, once this turn is over
+PIT_COST = {0: 5000.0, 1: 150.0, 2: 40.0, 3: 10.0}
 WAKE_COST = 15.0  # for each quiet turn that is lost by waking an enemy (Asleep: it wakes when it loses HP)
 
 
@@ -58,6 +62,13 @@ class _Foe:
     asleep: int = 0  # Asleep: turns until it wakes by itself
     skittish: int = 0  # Skittish: block it gains after the first card that hits it in a turn (0: none, or it has it already)
     back: int = 0  # Reattach: killed, it comes back with this HP while another part lives
+    stun: int = 0  # Plow, Shriek: at this HP it is stunned and does not attack this turn
+    minion: bool = False  # it leaves when no enemy but minions is left
+    crab: bool = False  # Crab Rage: gains Strength and block when the other one dies
+    slow: bool = False  # Slow: each card played this turn makes later attacks hit it 10% harder
+    brood: int = 0  # Infested: so many new enemies come out when it dies
+    flank: bool = False  # Back Attack: hits harder while the player looks the other way
+    behind: bool | None = None  # it does so now (None: not known which way the player looks)
 
     def take(self, hit: int, boot: int = 0) -> None:
         """One hit. boot: attack damage that gets through counts as at least this (The Boot)."""
@@ -76,6 +87,36 @@ class _Foe:
             lost = min(lost, self.shell)
             self.shell -= lost
         self.hp -= lost
+        if self.stun and self.hp <= self.stun:
+            self.stun = self.incoming = 0
+
+
+def _present(foes: list[_Foe]) -> list[_Foe]:
+    """The enemies still in the fight: minions leave once all others are dead."""
+    alive = [f for f in foes if f.hp > 0]
+    return [] if any(not f.minion for f in foes) and all(f.minion for f in alive) else alive
+
+
+def _enrage(foes: list[_Foe], before: list[_Foe]) -> None:
+    """Crab Rage, once a card and the relics have acted."""
+    if any(f.crab and f.hp <= 0 < b.hp for f, b in zip(foes, before)):
+        for f in foes:
+            if f.crab and f.hp > 0:
+                f.block += CRAB_RAGE[1]
+                f.incoming += CRAB_RAGE[0] * f.hits if f.incoming else 0
+
+
+def _face(foes: list[_Foe], target: int | None) -> None:
+    """The player turns to the enemy a card is aimed at, or to the last one that hits from behind. What the enemies are
+    going to do was read before that."""
+    pair = [f for f in foes if f.flank and f.hp > 0]
+    front = pair[0] if len(pair) == 1 else foes[target] if target is not None and foes[target].flank else None
+    for f in pair if front is not None else ():
+        if f is front and f.behind:
+            f.incoming = round(f.incoming / BEHIND)
+        elif f is not front and f.behind is False:
+            f.incoming = int(f.incoming * BEHIND)
+        f.behind = f is not front
 
 
 def _is_attack(card: Card) -> bool:
@@ -99,19 +140,18 @@ def _score(foes: list[_Foe], start: list[_Foe], block: int, strength: int, power
            revive_cost: float = 0.0) -> tuple[float, str]:
     dealt = sum(max(0, s.hp - f.hp) for s, f in zip(start, foes))
     kills = sum(1 for s, f in zip(start, foes) if s.hp > 0 and f.hp <= 0)
-    incoming = sum(int((f.incoming + taint * f.hits) * (0.75 if f.weak else 1.0)) for f in foes if f.hp > 0 and f.incoming)
+    incoming = sum(int((f.incoming + taint * f.hits) * (0.75 if f.weak else 1.0)) for f in _present(foes) if f.incoming)
     if half:  # Diamond Diadem
         incoming //= 2
     incoming += self_damage  # status cards in hand that hurt at the end of the turn (Infection, Burn)
     loss = max(0, incoming - block) + hp_loss  # hp_loss: Beckon and the like, which block does not stop
     if most_loss:  # Beating Remnant
         loss = min(loss, most_loss)
-    alive = [f for f in foes if f.hp > 0]
+    alive = _present(foes)
     debuffs = sum(min(f.vuln, 3) * VULN_VALUE + min(f.weak, 3) * WEAK_VALUE for f in alive)
     woken = sum(s.asleep - 1 for s, f in zip(start, foes) if s.asleep > 1 and 0 < f.hp < s.hp)
-    if not alive:
+    if not alive and not any(f.brood for f in foes):
         loss = 0  # the fight ends before they act
-        debuffs = 0
     again = sum(1 for s, f in zip(start, foes) if f.back and s.hp > 0 >= f.hp) if any(f.back for f in alive) else 0
     s = dealt + kills * KILL_BONUS - again * revive_cost - loss * hp_weight + debuffs + powers * power_value \
         + strength * STRENGTH_VALUE + draws * DRAW_VALUE \
@@ -130,8 +170,10 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
                   0 if ERUPTING in e.statuses else e.statuses.get("Hardened Shell"), "Intangible" in e.statuses,
                   e.statuses.get("Hard to Kill", 0), e.statuses.get("Thorns", 0), e.statuses.get("Vital Spark", 0),
                   e.intent_hits, e.statuses.get("Asleep", 0), e.statuses.get("Skittish", 0),
-                  e.statuses.get("Reattach", 0))
-             for e in c.enemies]
+                  e.statuses.get("Reattach", 0), e.statuses.get("Plow", 0) or e.statuses.get("Shriek", 0),
+                  "Minion" in e.statuses, "Crab Rage" in e.statuses, "Slow" in e.statuses, e.statuses.get("Infested", 0),
+                  "Back Attack" in e.statuses, None if c.facing is None else j != c.facing)
+             for j, e in enumerate(c.enemies)]
     from .handpick import BAD_CARDS
     bad = [card.name.rstrip("+") in BAD_CARDS or bool(card.effects and card.effects.unplayable) for card in c.hand]
     bad_in_hand = sum(bad)
@@ -152,6 +194,7 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
     if sum(e.hp for e in c.enemies if e.hp > 0) <= 20:
         power_value *= 0.4  # the fight is nearly over
     by_first: dict = {}
+    sandpit = c.statuses.get("Sandpit", 0)
     relics = c.relics
 
     def rate(foes: list[_Foe], used, out, block: int, strength: int, powers: int, draws: int,
@@ -169,6 +212,10 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
                 _relic_hits(foes, end)
         s, why = _score(foes, start, block, strength, powers, draws, sd, hl, power_value, hp_weight, half, relics.most_loss,
                         taint, revive_cost)
+        if sandpit and _present(foes):
+            left = sandpit - 1 + sum(hand[i].effects.escape for i in used if hand[i].effects)
+            s -= PIT_COST.get(max(0, left), 0.0)
+            why += ", EATEN by the Sandpit" if left <= 0 else ""
         return s, why, block
 
     score, why, after = rate(start, frozenset(), frozenset(), c.block, 0, 0, 0)
@@ -181,7 +228,7 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
         given: a card of this plan gave block."""
         nonlocal best
         key = (tuple(sorted(hand[i].name for i in used)), tuple(sorted(hand[i].name for i in out)), energy,
-               tuple((f.hp, f.vuln, f.weak, f.block, f.slippery, f.skittish) for f in foes),
+               tuple((f.hp, f.vuln, f.weak, f.block, f.slippery, f.skittish, f.incoming) for f in foes),
                block, strength, taint, stung, given)
         if key in seen:
             return
@@ -201,7 +248,7 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
             first = (hand[actions[0].card].name, actions[0].target)
             if first not in by_first or s > by_first[first].score:
                 by_first[first] = Plan(list(actions), s, why, block_after=after)
-        if all(f.hp <= 0 for f in foes):
+        if not _present(foes):
             return
         only_potions = sum(1 for e in played if e.kind != "Potion") >= c.plays_left
         no_skills = sum(e.kind == "Skill" for e in played) >= c.skills_left
@@ -266,15 +313,17 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
                     continue  # two copies of a card at one target lead to the same states
                 tried.add(sig)
                 nf = [_Foe(f.hp, f.incoming, f.vuln, f.weak, f.block, f.slippery, f.shell, f.ghost,
-                           f.cap, f.thorns, f.spark, f.hits, f.asleep, f.skittish, f.back) for f in foes]
+                           f.cap, f.thorns, f.spark, f.hits, f.asleep, f.skittish, f.back, f.stun, f.minion, f.crab,
+                           f.slow, f.brood, f.flank, f.behind) for f in foes]
                 hit_targets = [j for j, f in enumerate(nf) if f.hp > 0] if e.all_enemies else ([t] if t is not None else [])
                 left, sting = block, stung
+                _face(nf, t)
                 for j in hit_targets * e.plays:
                     if e.damage:
                         potion = e.kind == "Potion"  # Strength and Vulnerable do not change a potion's damage
                         per = e.damage if potion else max(0, e.damage + strength - less)
-                        if nf[j].vuln and not potion:
-                            per = int(per * (1.5 + relics.vulnerable))
+                        if not potion and (nf[j].vuln or nf[j].slow):
+                            per = int(per * (1.5 + relics.vulnerable if nf[j].vuln else 1) * (1 + 0.1 * (c.played + len(gone)) * nf[j].slow) + 1e-9)
                         for _ in range(hits * 2 if e.twice_vulnerable and nf[j].vuln else hits):
                             if nf[j].thorns and not potion and nf[j].hp > 0:  # the hit that kills it is paid for too
                                 soak = min(left, nf[j].thorns)
@@ -283,6 +332,8 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
                         nf[j].block, nf[j].skittish = nf[j].block + nf[j].skittish, 0
                     nf[j].vuln += e.vulnerable
                     nf[j].weak += e.weak
+                    if e.saps:
+                        nf[j].incoming = max(0, nf[j].incoming - e.saps * nf[j].hits)
                 if sting > stung and sting + sum(hand[j].effects.self_loss for j in used | {i} if hand[j].effects) >= c.hp:
                     continue  # it would kill the player
                 more = Gain()
@@ -292,6 +343,8 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
                     if g:
                         _relic_hits(nf, g)
                         more.block, more.strength, more.draw = more.block + g.block, more.strength + g.strength, more.draw + g.draw
+                _enrage(nf, foes)
+                _face(nf, None)  # one of the two may be dead now
                 go(used | {i}, out | set(gone_now), energy - cost + gives, nf, left + gain + more.block,
                    strength + e.strength + more.strength, powers + (1 if e.kind == "Power" else 0),
                    draws + (0 if relics.no_draw else e.draw * times + more.draw), actions + [Action(i, t)],

@@ -1110,6 +1110,8 @@ class Bot:
         if not used and p.opens_choice and not belt_visible(self.frame(), self.state.ascension):
             used = True  # its cards are up and cover the belt
         self.intent_read = None  # Weak, Strength or damage: read the numbers again
+        if used:
+            self.watch.aimed(c, target)
         self.slot_cache.clear()
         if not used:
             if self.potion_menu():  # only then: with no menu open, Esc would pause the game
@@ -1333,7 +1335,7 @@ class Bot:
                 known = m["name"] if m and giant.ERUPTING not in e.statuses else ""
                 sure_no = (c.turn, round(e.x, 2), "no") in self.doubts_checked
                 out.append(Seen(known, e.max_hp, e.hp, e.intent_damage if e.incoming else 0, e.intent_hits,
-                                e.statuses.get("Strength", 0), sure_no, e.x))
+                                e.statuses.get("Strength", 0), sure_no, e.x, e.stunned))
             return out
         for e in c.enemies:
             if e.intent_pos is not None and e.incoming:
@@ -1421,10 +1423,15 @@ class Bot:
         self.enrich(img, c)
         self.reread_intents(c)
         names = self.watch_giant(c, names)
+        monsters = [cx.monster(n) if n and cx.available() else None for n in names]
+        self.watch.traits(c, monsters, self.state.ascension or 0)
+        self.watch.look(c)
         self.check_patterns(img, c, names)
+        for p, n in self.foresight.given():
+            if p == "Ringing":  # one card this turn, also where its icon was not read
+                c.statuses.setdefault(p, n)
         for i in self.watch.sleepers(c):
             self.say(f"  enemy {i + 1} is still asleep, by counting: {c.enemies[i].statuses['Asleep']} turn(s)")
-        monsters = [cx.monster(n) if n and cx.available() else None for n in names]
         self.watch.reattach(c, monsters)
         self.watch.skittish(c, monsters)
         self.watch.remember_smoggy(c, monsters)
@@ -1574,7 +1581,8 @@ class Bot:
             a = first
             card = c.hand[a.card]
             e = card.effects
-            if e is None or not e.known or e.vulnerable or e.weak or e.enemy_strength:
+            turns = a.target is not None and any("Back Attack" in x.statuses for x in c.enemies)
+            if e is None or not e.known or e.vulnerable or e.weak or e.enemy_strength or e.saps or turns:
                 self.intent_read = None  # it may debuff the enemies: read their numbers again
                 self.slot_cache.clear()
             drops = c.enemies[a.target].drop_points if a.target is not None else [(0.5, 0.42), (0.5, 0.3)]
@@ -1589,6 +1597,7 @@ class Bot:
                     aim = "" if a.target is None else f" -> enemy {a.target + 1}"
                     self.state.notes.played(c.turn, card.name + aim)
                     self.watch.played(c, a.card)
+                    self.watch.aimed(c, a.target)
                     self.state.save()
                     break
                 self.say(f"  {card.name} did not play (drop {i + 1} of {len(drops)} missed)")

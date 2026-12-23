@@ -26,6 +26,7 @@ class Seen:
     strength: int = 0
     sure_no: bool = False  # the tooltip said that it does something else
     x: float = 0.0  # where it stands: two enemies can have the same name and HP
+    stunned: bool = False  # stunned this turn by falling to a number of HP (Plow, Shriek)
 
     @property
     def attacks(self) -> bool:
@@ -61,6 +62,9 @@ ORDERS = {"decimillipede_segment": {"initial": "START", "states": {
 
 
 WAKES_WITH = {"lagavulin_matriarch": "SLASH_MOVE"}  # its first move once awake (runs 3, 9, 11 and 14)
+
+
+STUN = "STUN_MOVE"  # what an enemy does after it was stunned by falling to a number of HP
 
 
 def _order(m: dict) -> dict:
@@ -209,6 +213,9 @@ class Foresight:
                 continue
             t = self.now[i] = self._track(s, turn)
             m = self.monster(s.name)
+            if s.stunned and not s.attacks and m and STUN in _states(m):
+                t.options, t.sure, t.read, t.odd = {STUN}, True, s, False  # not the attack shown before it was hit
+                continue
             if s.attacks or s.sure_no:
                 t.odd |= bool(s.attacks and m and t.sure and t.options and not any(_fits(m, k, s) for k in t.options))
                 t.read = s
@@ -257,6 +264,12 @@ class Foresight:
             return []
         return [(q["power"], q.get("amount") or 0) for q in _move(m, next(iter(did))).get("effects") or []
                 if q.get("type") == "apply_power" and q.get("target") == "self" and q.get("power")]
+
+    def given(self) -> list[tuple[str, int]]:
+        """The powers (name, amount) that the enemies' last moves put on the player, where the move is known."""
+        return [(q["power"], q.get("amount") or 0) for t in self.now.values() if t.sure and len(t.did) == 1
+                for q in _move(self.monster(t.first.name) or {}, next(iter(t.did))).get("effects") or []
+                if q.get("type") == "apply_power" and q.get("target") == "player" and q.get("power")]
 
     def coming(self, i: int) -> str:
         t = self.now.get(i)

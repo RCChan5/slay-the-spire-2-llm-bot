@@ -18,6 +18,7 @@ from .screen import SLOTH, Combat
 
 TENDER = "Tender"
 SMOGGY = "Smoggy"
+STUNS = ("Plow", "Shriek")  # the first time its HP falls to this number the enemy is stunned
 BACK_IN = 2  # Reattach: a part killed on turn 1 stands there again on turn 3 (seen in runs 6, 11 and 13)
 DOUBLERS = {"Pael's Legion": 2, "Vambrace": 0}  # relic -> turns until it doubles again (0: not in this fight)
 
@@ -45,6 +46,10 @@ class TurnWatch:
         self.fallen: list[int] = []  # the turns in which those that are dead now were killed
         self.sloth = False
         self.smoggy = False
+        self.above: list[tuple] = []  # (x, max HP) of enemies still above the HP at which they are stunned
+        self.stunned: dict[tuple, int] = {}  # and the turn in which they fell to it
+        self.aim: float | None = None  # x of the enemy the last aimed card or potion went to
+        self.escapes = 0  # turns that Frantic Escape has added to the Sandpit
         self.first: dict[tuple, tuple] = {}  # (x, max HP) of an enemy -> (turn, HP, block) at the first look of that turn
         self.unmovable = False  # the Power Unmovable is in play
         self.guarded = False  # a card has given block this turn
@@ -131,6 +136,7 @@ class TurnWatch:
         if e is not None:
             self.exhausted |= e.exhaust or bool(e.exhausts_hand) or bool(e.clears_hand and "xhaust" in e.text)
             self.rage += e.rage
+            self.escapes += e.escape
             if e.exhaust or kind == "Power":
                 self.gone.append(c.hand[i].name)
             if e.exhausts_hand:
@@ -227,6 +233,46 @@ class TurnWatch:
         if self.smoggy:
             c.statuses[SMOGGY] = 1
 
+    def aimed(self, c: Combat, target: int | None) -> None:
+        """A card or potion was aimed at this enemy: the player looks at it now (Back Attack)."""
+        if target is not None:
+            self.aim = c.enemies[target].x
+
+    def traits(self, c: Combat, monsters: list[dict | None], ascension: int = 0) -> None:
+        """Powers that decide boss and elite fights, from the monster data: their icons have no number, or one too big to
+        be believed (Plow 150). An enemy that has just fallen to its Plow or Shriek is marked as stunned."""
+        for e, m in zip(c.enemies, monsters):
+            if not m or e.hp <= 0:
+                continue
+            for p in ("Minion", "Slow", "Crab Rage", "Infested", "Back Attack"):
+                if n := starts_with(m, p):
+                    e.statuses[p] = n
+            if n := _first_gain(m, "Sandpit", ascension):
+                read = e.statuses.pop("Sandpit", 0) or c.statuses.get("Sandpit", 0)
+                if c.turn > 1:  # one less at the end of every turn after the first
+                    c.statuses["Sandpit"] = read or max(1, n + 2 - c.turn + self.escapes)
+            for p in STUNS:
+                n = _amount(next((q for q in m.get("starting_powers") or [] if q.get("power") == p), {}), ascension) or (
+                    _first_gain(m, p, ascension) if c.turn > 1 else 0)
+                if not n:
+                    continue
+                e.statuses.pop(p, None)
+                k = next((k for k in (*self.above, *self.stunned) if k[1] == e.max_hp and abs(k[0] - e.x) < 0.04), (e.x, e.max_hp))
+                if e.hp > n:
+                    e.statuses[p] = n
+                    if k not in self.above:
+                        self.above.append(k)
+                elif k in self.above:
+                    self.above.remove(k)
+                    self.stunned[k] = c.turn
+                e.stunned = e.hp <= n and self.stunned.get(k) == c.turn
+
+    def look(self, c: Combat) -> None:
+        """Which way the player looks, where that matters (after traits)."""
+        pair = [i for i, e in enumerate(c.enemies) if e.hp > 0 and "Back Attack" in e.statuses]
+        near = [i for i in pair if self.aim is not None and abs(c.enemies[i].x - self.aim) < 0.06]
+        c.facing = pair[0] if len(pair) == 1 else near[0] if near else None
+
     def mark(self, c: Combat, monsters: list[dict | None], bases: list[int]) -> None:
         """Fill in Tender and the doubled block. monsters: the enemies' data; bases: each card's block without statuses
         (0: not known). Block that shows doubled is put back to what the card itself gives."""
@@ -274,6 +320,17 @@ def starts_with(m: dict | None, power: str) -> int:
     """The amount of a power the monster has from the start (0: it has none)."""
     return next((p.get("amount") or 0 for p in (m or {}).get("starting_powers") or []
                  if isinstance(p, dict) and p.get("power") == power), 0)
+
+
+def _amount(p: dict, ascension: int) -> int:
+    return (p.get("amount_asc") if p.get("amount_asc") and ascension >= (p.get("asc_level") or 99) else p.get("amount")) or 0
+
+
+def _first_gain(m: dict, power: str, ascension: int) -> int:
+    """How much of a power the monster gives itself with its first move."""
+    first = (m.get("state_machine") or {}).get("initial")
+    return next((_amount(q, ascension) for x in m.get("moves") or [] if x.get("id") == first for q in x.get("effects") or []
+                 if q.get("power") == power and q.get("target") == "self"), 0)
 
 
 def _gives(m: dict, power: str) -> bool:

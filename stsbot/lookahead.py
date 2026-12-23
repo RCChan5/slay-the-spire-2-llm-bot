@@ -21,8 +21,8 @@ from dataclasses import dataclass, replace
 
 from . import context as cx, giant
 from .cards import KNOWN_TEXT, Effects, parse
-from .foresee import WAKES_WITH, _enter, _move, _order, _states, comes_back, is_attack
-from .planner import HP_LOSS_WEIGHT, Plan, plan_turn
+from .foresee import STUN, WAKES_WITH, _enter, _move, _order, _states, comes_back, is_attack
+from .planner import BEHIND, CRAB_RAGE, HP_LOSS_WEIGHT, Plan, plan_turn
 from .relicrules import NONE, Gain, after_card, at_end
 from .screen import Card, Combat, Enemy
 from .turnwatch import BACK_IN, starts_with
@@ -38,6 +38,10 @@ DEATH = 40  # a death counts as this many HP more than were left
 # stronger: 35% won against Lagavulin Matriarch, 50% with this. No difference in normal fights (26 kinds of fight tested).
 FOE_HP = 0.45
 DAZED = "Dazed"
+ESCAPE = "Frantic Escape"
+ESCAPES = 3  # The Insatiable shuffles so many into the draw pile and as many into the discard pile (wiki; the file has 1)
+BROOD = "Wriggler"  # what comes out of an Infested enemy
+BROOD_HP = 19  # if the monster file does not say
 LIMIT = 1.5  # seconds; the turns played out by then decide
 
 
@@ -99,7 +103,8 @@ def card_rule(name: str, saved: tuple[str, str] | None = None) -> CardRule | Non
 class Foe:
     __slots__ = ("m", "hp", "max_hp", "block", "strength", "vuln", "weak", "state", "shown", "steam", "fuse", "ghost",
                  "thorns", "spark", "asleep", "hive", "dazed", "plating",
-                 "skittish", "calm", "back", "gone")
+                 "skittish", "calm", "back", "gone", "slippery", "cap", "shell", "shell_left", "stun", "minion", "crab",
+                 "slow", "brood", "plow", "flank", "sapped")
 
     def __init__(self, m: dict | None, hp: int, max_hp: int, state: str | None = None):
         self.m, self.hp, self.max_hp, self.state = m, hp, max_hp, state
@@ -116,6 +121,18 @@ class Foe:
         self.calm = 0  # as much of it as is still to come this turn
         self.back = comes_back(m)  # Reattach: the HP it comes back with after it was killed
         self.gone = 0  # killed: the enemy turns until then
+        self.slippery = 0  # so many more losses of HP are only 1
+        self.cap = 0  # Hard to Kill: no hit takes more HP than this
+        self.shell = 0  # Hardened Shell: the HP it can lose in a turn (0: any)
+        self.shell_left = 0  # and still this turn
+        self.stun = 0  # Plow, Shriek: at this HP it is stunned, once
+        self.minion = starts_with(m, "Minion") > 0  # it leaves when no enemy but minions is left
+        self.crab = starts_with(m, "Crab Rage") > 0  # it gains Strength and block when the other one dies
+        self.slow = starts_with(m, "Slow") > 0  # each card played this turn makes later attacks hit it 10% harder
+        self.brood = starts_with(m, "Infested")  # so many new enemies come out when it dies
+        self.plow = False  # the stun takes its Strength away too (Ceremonial Beast)
+        self.flank = starts_with(m, "Back Attack") > 0  # hits harder while the player looks the other way
+        self.sapped = 0  # Strength it has lost until the end of the turn
         self.fuse = 0  # fallen: the player's turns until it explodes
         self.shown: tuple[int, int] | None = None  # this turn's attack as read on screen: (damage, hits)
 
@@ -154,18 +171,23 @@ class Fight:
         self.next_energy = self.next_draw = 0  # what this turn earned for the next one
         self.taint = 0  # Tainted since the intents were read
         self.curses: dict[str, int] = {}  # CURSES the player has
+        self.ringing = False  # only one card can be played this turn
+        self.sandpit = 0  # The Insatiable: turns until the player is eaten
+        self.facing: Foe | None = None  # of the enemies with Back Attack, the one the player looks at
         self.turn = 0
 
     def fork(self, rng: random.Random) -> "Fight":
         n = Fight.__new__(Fight)
         n.__dict__.update(self.__dict__)
         n.rng, n.foes, n.powers = rng, [f.copy() for f in self.foes], dict(self.powers)
+        n.facing = next((b for a, b in zip(self.foes, n.foes) if a is self.facing), None)
         n.hand, n.draw, n.discard = list(self.hand), list(self.draw), list(self.discard)
         return n
 
     @property
     def over(self) -> bool:
-        return self.hp <= 0 or all(f.hp <= 0 and not f.fuse for f in self.foes)
+        left = [f for f in self.foes if f.hp > 0 or f.fuse]
+        return self.hp <= 0 or not left or all(f.minion for f in left) and any(not f.minion for f in self.foes)
 
     def pull(self, k: int) -> None:
         for _ in range(k):
@@ -230,13 +252,44 @@ class Fight:
         d = min(d, 1) if f.ghost else d
         soak = min(f.block, d)
         f.block -= soak
-        f.hp -= d - soak
-        if f.asleep and d > soak:
+        d -= soak
+        if d and f.slippery:
+            d, f.slippery = 1, f.slippery - 1
+        d = min(d, f.cap) if f.cap else d
+        if f.shell:
+            d = min(d, f.shell_left)
+            f.shell_left -= d
+        if f.hp <= 0:
+            return
+        f.hp -= d
+        if f.stun and 0 < f.hp <= f.stun:
+            f.stun, f.shown, f.state = 0, None, STUN
+            f.strength = 0 if f.plow else f.strength
+        if f.hp <= 0 and f.crab:
+            for o in self.foes:
+                if o.crab and o.hp > 0:
+                    o.strength, o.block = o.strength + CRAB_RAGE[0], o.block + CRAB_RAGE[1]
+                    o.shown = (o.shown[0] + CRAB_RAGE[0], o.shown[1]) if o.shown and o.shown[0] else o.shown
+        if f.hp <= 0 and f.brood:
+            self.foes = self.foes + [brood() for _ in range(f.brood)]
+            f.brood = 0
+        if f.asleep and d:
             f.asleep, f.dazed, f.plating = 0, True, 0  # waking takes its Plating away
         if f.hp <= 0 and f.steam and not f.fuse:
             f.fuse = 2  # it does nothing this turn and explodes at the end of the next one
         if f.hp <= 0 and f.back and not f.gone:
             f.gone = BACK_IN
+
+    def face(self, front: Foe | None) -> None:
+        """The player turns to the enemy a card is aimed at, or to the last one that hits from behind."""
+        pair = [f for f in self.foes if f.flank and f.hp > 0]
+        front = pair[0] if len(pair) == 1 else front if front in pair else None
+        if front is None or front is self.facing:
+            return
+        for f in pair if self.facing is not None else ():  # the numbers on screen were for the other side
+            if f.shown:
+                f.shown = (round(f.shown[0] / BEHIND) if f is front else int(f.shown[0] * BEHIND), f.shown[1])
+        self.facing = front
 
     def relic_hits(self, g: Gain) -> None:
         for f in self.foes:
@@ -282,15 +335,16 @@ class Fight:
         if f.asleep or f.dazed:
             return 0, 1
         if f.shown is not None:
-            return f.shown
+            return max(0, f.shown[0] - f.sapped), f.shown[1]
         more = (0.75 if f.weak else 1.0) * (1.5 if self.vuln else 1.0)
+        more *= BEHIND if f.flank and self.facing not in (None, f) else 1.0
         if f.m is None:
             return 0, 1
         if f.state is None:  # its order is not known: the average of its moves
             sizes = [(x.get("damage") or 10) * (x.get("hits") or 1) if is_attack(x) else 0 for x in f.m.get("moves") or []]
-            return max(0, int((sum(sizes) / len(sizes) + f.strength) * more)) if sizes else 0, 1
+            return max(0, int((sum(sizes) / len(sizes) + f.strength - f.sapped) * more)) if sizes else 0, 1
         x = _move(f.m, f.state)
-        return (max(0, int(((x.get("damage") or 10) + f.strength) * more)), x.get("hits") or 1) if is_attack(x) else (0, 1)
+        return (max(0, int(((x.get("damage") or 10) + f.strength - f.sapped) * more)), x.get("hits") or 1) if is_attack(x) else (0, 1)
 
     def cost(self, r: CardRule) -> int | None:
         return r.cost if r.cost is None else max(0, r.cost - r.effects.cheaper * self.attacks)
@@ -311,12 +365,18 @@ class Fight:
             foes.append(Enemy(max(0, f.hp), f.max_hp, 0.0, 0.0, damage, hits, block=f.block,
                               statuses={k: n for k, n in (("Vulnerable", f.vuln), ("Intangible", f.ghost),
                                                         ("Thorns", f.thorns), ("Vital Spark", f.spark), ("Asleep", f.asleep),
-                                                        ("Personal Hive", f.hive), ("Skittish", f.calm), ("Reattach", f.back)) if n}))
+                                                        ("Personal Hive", f.hive), ("Skittish", f.calm), ("Reattach", f.back), ("Slippery", f.slippery),
+                                                        ("Hard to Kill", f.cap), ("Plow", f.stun), ("Minion", f.minion),
+                                                        ("Crab Rage", f.crab), ("Slow", f.slow), ("Infested", f.brood),
+                                                        ("Back Attack", f.flank)) if n}
+                              | ({"Hardened Shell": f.shell_left} if f.shell else {})))
         return Combat(self.hp, self.max_hp, self.block, self.energy, self.max_energy, self.turn, hand, foes,
-                      statuses=dict(self.curses), tender=self.tender, double_in=self.double_in,
+                      statuses={**self.curses, **({"Ringing": 1} if self.ringing else {}),
+                                **({"Sandpit": self.sandpit} if self.sandpit else {})}, tender=self.tender, double_in=self.double_in,
                       unmovable=bool(self.powers.get("double")), guarded=self.doubled,
                       double_every=self.double_every, relics=self.relics, attacks=self.attacks, skills=self.skills,
-                      played=self.played, powers=self.power_cards, exhausted=self.spent, rage=self.rage)
+                      played=self.played, powers=self.power_cards, exhausted=self.spent, rage=self.rage,
+                      facing=next((j for j, f in enumerate(self.foes) if f is self.facing), None))
 
     def play(self, i: int, target: int | None) -> bool:
         """One card. True if it drew cards."""
@@ -344,11 +404,12 @@ class Fight:
         self.played += 1
         self.hp -= e.self_loss
         hit = [f for f in self.foes if f.hp > 0] if e.all_enemies else [self.foes[target]] if target is not None else []
+        self.face(self.foes[target] if target is not None else None)
         for f in hit * e.plays:
             twice = 2 if e.twice_vulnerable and f.vuln else 1
             for _ in range(hits * twice if e.damage else 0):
                 if f.hp > 0:
-                    d = int(e.damage * (1.5 + self.relics.vulnerable)) if f.vuln else e.damage
+                    d = int(e.damage * (1.5 + self.relics.vulnerable if f.vuln else 1) * (1 + 0.1 * (self.played - 1) * f.slow) + 1e-9)
                     self.hurt(f, max(d, f.block + self.relics.boot) if d > f.block else d)
                     if f.hive and e.kind == "Attack":
                         self.daze(f.hive)
@@ -360,12 +421,14 @@ class Fight:
                 f.block, f.calm = f.block + f.calm, 0
             f.vuln += e.vulnerable
             f.weak += e.weak
+            f.sapped += e.saps
         for _ in range(e.plays):
             self.gain_block(0 if self.curses.get("No Block") else shield, card=True)
             if e.kind == "Skill":
                 self.taint += sum(f.spark for f in self.foes if f.hp > 0)
             if e.kind == "Attack":
                 self.gain_block(self.rage)
+        self.face(None)  # one of the two may be dead now
         self.rage += e.rage
         self.strength += e.strength
         for k, n in r.powers:
@@ -374,6 +437,11 @@ class Fight:
         self.keeps_block |= name.startswith("Barricade")
         if name.startswith("Anger"):
             self.discard.append(name)
+        if e.escape:
+            self.sandpit += e.escape
+            dearer = name + "'"  # this copy costs 1 more from now on
+            self.rules = {**self.rules, dearer: replace(r, cost=cost + 1)}
+            name = dearer
         if e.kind != "Power" and not r.exhausts:
             self.discard.append(name)
         elif r.exhausts and self.powers.get("ash"):
@@ -414,7 +482,7 @@ class Fight:
         if self.powers.get("plating"):
             self.gain_block(self.powers["plating"])
             self.powers["plating"] -= 1
-        self.taint = 0
+        self.taint, self.ringing = 0, False
         if burn := self.curses.get("Disintegration", 0):
             soak = min(self.block, burn)
             self.block -= soak
@@ -427,7 +495,8 @@ class Fight:
         for f, _, _ in attacks:
             f.block = 0
         for f in self.foes:
-            f.calm = f.skittish
+            f.calm, f.shell_left, f.sapped = f.skittish, f.shell, 0
+        new: list[int] = []  # the Sandpit that begins now
         for f, damage, hits in attacks:
             for _ in range(hits if damage else 0):
                 soak = min(self.block, damage)
@@ -444,7 +513,9 @@ class Fight:
                 f.plating = 0  # waking takes it away; this turn's block stays (Slumbering Beetle)
             f.vuln, f.weak, f.ghost = max(0, f.vuln - 1), max(0, f.weak - 1), max(0, f.ghost - 1)
             if f.m is not None and f.state is not None and not quiet:
-                self._effects(f, _move(f.m, f.state).get("effects") or [])
+                effects = _move(f.m, f.state).get("effects") or []
+                self._effects(f, effects)
+                new += [q.get("amount") or 4 for q in effects if q.get("power") == "Sandpit"]
                 after = _enter(f.m, _states(f.m).get(f.state, {}).get("next"), f.state)
                 f.state = self.rng.choice(sorted(after)) if after else None
         for f in self.foes:
@@ -452,8 +523,21 @@ class Fight:
             if f.back and f.hp <= 0 and not f.gone and not self.over:
                 f.hp, f.block, f.strength, f.vuln, f.weak = f.back, 0, 0, 0, 0
                 f.state = self.rng.choice(sorted(_enter(f.m, _order(f.m).get("initial"))) or [None])
+        if self.sandpit and not self.over:
+            self.sandpit -= 1
+            if not self.sandpit:
+                self.hp = 0  # eaten
+        for q in new:
+            self.sandpit = q
+            self.add_escapes(ESCAPES, self.discard)
+            self.add_escapes(ESCAPES, self.draw)
+            self.rng.shuffle(self.draw)
         if self.hp > 0:
             self.start_turn()
+
+    def add_escapes(self, n: int, pile: list[str]) -> None:
+        self.rules = {ESCAPE: card_rule(ESCAPE) or CardRule(Effects(kind="Status", escape=1, known=True), 1), **self.rules}
+        pile += [ESCAPE] * n
 
     def _effects(self, f: Foe, effects: list[dict]) -> None:
         for q in effects:
@@ -470,6 +554,10 @@ class Fight:
                 f.hive += n
             elif on == "self" and power == "Thorns":
                 f.thorns = max(0, f.thorns + n)
+            elif on == "self" and power == "Plow":
+                f.stun, f.plow = n, True
+            elif on == "player" and power == "Ringing":
+                self.ringing = True
             elif on == "player" and power == "Tender":
                 self.tender = True
             elif on == "self" and power in ("Strength", "Ritual"):
@@ -490,6 +578,15 @@ class Fight:
                 return
 
 
+def brood() -> Foe:
+    """One of the enemies that come out of an Infested one: it does nothing on the turn it appears."""
+    m = cx.monster(BROOD)
+    hp = ((m or {}).get("hp") or {}).get("min") or BROOD_HP
+    f = Foe(m, hp, hp)
+    f.dazed = True
+    return f
+
+
 def choices(c: Combat, options: list[Plan]) -> list[Plan]:
     """The planner's best turn first, then different ones."""
     plans = list(options[:3])
@@ -497,12 +594,20 @@ def choices(c: Combat, options: list[Plan]) -> list[Plan]:
         plans.append(plan_turn(c, hp_weight=w))
     if any(h.effects and h.effects.kind == "Power" for h in c.hand):
         plans.append(plan_turn(c, power_weight=POWER_WEIGHT))
+    if c.statuses.get("Sandpit") and any(h.effects and h.effects.escape for h in c.hand):
+        plans.append(plan_turn(replace(c, statuses={**c.statuses, "Sandpit": 1})))  # the best turn with Frantic Escape in it
     if any(e.statuses.get("Reattach") for e in c.enemies):
         plans += [plan_turn(c, hp_weight=w, revive_cost=REVIVE_WEIGHT) for w in (HP_LOSS_WEIGHT, *WEIGHTS)]
     out = {}
     for p in plans:
         out.setdefault(tuple(sorted((c.hand[a.card].name, a.target or 0) for a in p.actions)), p)
     return list(out.values())
+
+
+def _owed(foes: list[Foe]) -> int:
+    """The HP that must still be taken from the enemies. Minions leave without a fight when the others are dead."""
+    lead = any(not x.minion for x in foes)
+    return sum((max(0, x.hp) or x.back) + (x.brood * brood().hp if x.brood else 0) for x in foes if not (x.minion and lead))
 
 
 def play_on(start: Fight, first: Plan, rng: random.Random) -> tuple[float, bool]:
@@ -514,7 +619,7 @@ def play_on(start: Fight, first: Plan, rng: random.Random) -> tuple[float, bool]
     while not f.over and f.turn - start.turn < TURNS and steps < 30:
         f.follow(plan_turn(f.view()))
         steps += 1
-    left = 0 if f.over and f.hp > 0 else sum(max(0, x.hp) or x.back for x in f.foes)
+    left = 0 if f.over and f.hp > 0 else _owed(f.foes)
     owed = max((x.steam for x in f.foes), default=0) - BLOCK_TURN
     dead = f.hp <= 0 or (f.turn > start.turn and f.hp <= owed)  # the explosion still to come would kill
     # a death pays for the enemies too, or it would look cheaper than a turn survived against a big boss
@@ -551,6 +656,11 @@ def from_screen(c: Combat, deck, states: list[set], names: list[str], rng: rando
         f.hive = e.statuses.get("Personal Hive", 0)
         f.calm = e.statuses.get("Skittish", 0)
         f.skittish = starts_with(f.m, "Skittish") or f.calm
+        s = e.statuses
+        f.slippery, f.cap, f.shell_left = s.get("Slippery", 0), s.get("Hard to Kill", 0), s.get("Hardened Shell", 0)
+        f.shell = (starts_with(f.m, "Hardened Shell") or f.shell_left or 20) if "Hardened Shell" in s else 0
+        f.stun, f.plow, f.flank = s.get("Plow", 0) or s.get("Shriek", 0), "Plow" in s, "Back Attack" in s
+        f.minion, f.crab, f.slow, f.brood = "Minion" in s, "Crab Rage" in s, "Slow" in s, s.get("Infested", 0)
         f.asleep, f.plating = e.statuses.get("Asleep", 0), e.statuses.get("Plating", 0)
         if f.asleep:
             f.state = WAKES_WITH.get((f.m or {}).get("id"))  # what it does once awake (None: the average of its moves)
@@ -576,6 +686,15 @@ def from_screen(c: Combat, deck, states: list[set], names: list[str], rng: rando
     f.keeps_block = "Barricade" in s
     f.curses = {k: s[k] for k in CURSES if s.get(k)}
     f.hand = [h.name for h in c.hand]
+    f.ringing, f.sandpit = bool(s.get("Ringing")), s.get("Sandpit", 0)
+    if f.sandpit:  # each copy of Frantic Escape has its own cost; those that are not in hand are somewhere in the piles
+        for i, h in enumerate(c.hand):
+            if h.effects and h.effects.escape:
+                f.hand[i] = f"{ESCAPE} {i}"
+                f.rules = {**f.rules, f.hand[i]: CardRule(h.effects, h.cost)}
+        if all(n in rules for n in f.hand):
+            f.add_escapes(max(0, 2 * ESCAPES - sum(n.startswith(ESCAPE) for n in f.hand)), f.draw)
+    f.facing = f.foes[c.facing] if c.facing is not None else None
     f.relics, f.skills, f.played, f.power_cards = c.relics, c.skills, c.played, c.powers
     f.spent, f.rage = c.exhausted, c.rage
     f.flower = rng.randrange(max(1, c.relics.third_energy))  # its count is not read

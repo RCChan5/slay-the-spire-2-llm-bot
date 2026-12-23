@@ -140,6 +140,16 @@ def card_line(name: str) -> str:
 
 
 @lru_cache(maxsize=1)
+def _glossary() -> dict:
+    return (_load("sts2_monsters.json").get("meta") or {}).get("power_glossary") or {}
+
+
+def power_text(name: str) -> str:
+    """What a power does, in one line ("" if the file does not say). A number in it is an example, not this enemy's."""
+    return " ".join(str(_glossary().get(name, "")).split())
+
+
+@lru_cache(maxsize=1)
 def power_names() -> tuple[str, ...]:
     """Every power that a monster starts with or gives with a move."""
     out = set()

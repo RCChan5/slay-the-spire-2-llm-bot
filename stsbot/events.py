@@ -13,9 +13,38 @@ from .ocr import Line
 from .screen import join_text
 
 CURSES = ["Curse", "Greed", "Ascender's Bane", "Doubt", "Regret", "Shame", "Pain", "Parasite", "Injury", "Clumsy",
-          "Decay", "Normality", "Writhe"]
+          "Decay", "Normality", "Writhe", "Guilty", "Debt", "Poor Sleep", "Bad Luck", "Spore Mind", "Folly", "Enthralled",
+          "Curse of the Bell"]
 # "Receive Greed.": a named curse, not "Receive a random Curse". Groups: how many (or None), its name.
 CURSE_GIVEN = re.compile(r"\b(?:Receive|Obtain|Gain)\s+(?:an?\s+|(\d)\s+)?(" + "|".join(CURSES[1:]) + r")\b")
+
+# What an option does not say, by words of the event's title (slaythespire.wiki.gg, December 2026). Only what the option
+# boxes leave out or say too late; prices and rewards are read on screen.
+HIDDEN = {
+    "punch off": "Fighting means TWO Punch Constructs at once (about 55 HP each). Stealing the relic adds a curse.",
+    "dense vegetation": "Resting starts a fight with a group of Wrigglers right after the healing.",
+    "tea party": "Drinking the tea heals fully but leaves a harmful relic for the rest of the run. The other way is a fight.",
+    "battleworn dummy": "The dummy must be killed within 3 turns, or there is no reward: choose the strongest one that this deck "
+                        "can surely kill in that time.",
+    "lantern key": "Keeping the key means a fight against a heavily armored knight.",
+    "tablet of truth": "Each deciphering costs Max HP, more every time, and there is no way back once begun.",
+    "abyssal baths": "Bathing can be repeated, and each time costs more HP. Leave while HP is still high.",
+    "slippery bridge": "Holding on can be repeated: it costs more HP each time and only changes which card is lost.",
+    "colossal flower": "Each step deeper costs more HP than the last one.",
+    "unrest site": "Resting heals fully and adds the curse Poor Sleep.",
+    "wellspring": "Bathing removes a card and adds Guilty, a curse that leaves by itself after 5 fights.",
+}
+
+
+def hidden(title: str) -> str:
+    """What is known about an event beyond its option boxes, "" if nothing."""
+    words = re.sub(r"[^a-z ]", "", title.lower())
+    return next((note for k, note in HIDDEN.items() if k in words), "")
+
+
+def curses_in(text: str) -> list[str]:
+    """The curses named in an option."""
+    return [c for c in CURSES[1:] if re.search(rf"\b{re.escape(c)}\b", text)]
 
 
 @dataclass

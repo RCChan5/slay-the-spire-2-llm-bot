@@ -22,6 +22,7 @@ from . import context as cx
 from .review import learned_rules
 from . import giant, ideas, llm
 from .cards import parse
+from .events import curses_in, hidden
 from .planner import Action, Plan, describe, plan_with
 from .screen import Combat
 from . import shop as sh
@@ -224,6 +225,61 @@ def _potion_step(step, potions, c: Combat) -> PotionStep | None:
     return PotionStep(p.name, potion_target(p, c, t))
 
 
+# Powers with their own line in _enemy_lines (or its caller), and those that need no explaining
+EXPLAINED = {"Slippery", "Intangible", "Asleep", "Thorns", "Vital Spark", "Skittish", "Reattach", "Hard to Kill", "Hardened Shell",
+             "Steam Eruption", "Tender", "Smoggy", "Sloth", "Strength", "Dexterity", "Vulnerable", "Weak", "Frail",
+             "Minion", "Slow", "Crab Rage", "Infested", "Back Attack", "Plow", "Shriek", "Ringing", "Sandpit"}
+
+
+def _example(text: str) -> str:
+    return " (Its number is an example; the one beside the status counts.)" if re.search(r"\d", text) else ""
+
+
+def _power_lines(e, name: str, c: Combat) -> list[str]:
+    """What the enemy's powers mean: advice for those the simulator counts, the game's own text for the rest."""
+    if e.hp <= 0:
+        return []
+    out, s = [], e.statuses
+    for p in ("Plow", "Shriek"):
+        if s.get(p):
+            out.append(f"   {p.upper()} {s[p]}: the first time its HP falls to {s[p]} it is STUNNED at once and does not attack this turn "
+                       f"({max(0, e.hp - s[p])} more damage needed). Reach that on a turn when it attacks: it saves more than block does."
+                       + (" It also loses all its Strength." if p == "Plow" else "")
+                       + (" Two turns later you are Vulnerable for the rest of the fight, so have Powers and block ready by then."
+                          if p == "Shriek" else ""))
+    if e.stunned:
+        out.append("   STUNNED: it does nothing this turn. Do not block it; attack or play Powers.")
+    if s.get("Minion") and any(o.hp > 0 and not o.statuses.get("Minion") for o in c.enemies):
+        out.append("   MINION: it leaves the fight as soon as its leader (the enemy that is no minion) is dead. Put the damage "
+                   "into the leader unless killing this one stops an attack.")
+    if s.get("Slow"):
+        out.append("   SLOW: each card you play this turn makes your later attacks hit it 10% harder. Play cheap cards and block "
+                   "first and the biggest attack LAST.")
+    if s.get("Crab Rage") and sum(o.hp > 0 for o in c.enemies) > 1:
+        out.append("   CRAB RAGE: when one of the two dies, the other gains 5 Strength for good and 99 block for this turn. Wear both "
+                   "down, and make the killing hit the last attack of a turn.")
+    if s.get("Back Attack") and sum(o.hp > 0 for o in c.enemies) > 1:
+        at = None if c.facing is None else "in FRONT of you" if c.enemies[c.facing] is e else "BEHIND you"
+        out.append("   BACK ATTACK: it hits 50% harder from behind. You turn to the enemy your last single-target card was aimed at "
+                   "(cards that hit ALL enemies do not turn you), so aim the LAST one of the turn at the enemy with the bigger attack."
+                   + (f" It is {at} now." if at else ""))
+    if s.get("Infested"):
+        out.append(f"   INFESTED: when it dies, {s['Infested']} new enemies come out of it, stunned for that turn. Keep attacks on ALL "
+                   "enemies and block for them; killing it does not end the fight.")
+    m = cx.monster(name) if name != "enemy" else None
+    own = [p.get("power") for p in (m or {}).get("starting_powers") or [] if isinstance(p, dict)]
+    for p in dict.fromkeys([*s, *own]):
+        if p not in EXPLAINED and (text := cx.power_text(p or "")):
+            out.append(f"   {p}: {text}{_example(text)}")
+    return out
+
+
+def _my_power_lines(c: Combat) -> list[str]:
+    """The same for what the enemies put on the player."""
+    return [f"Your status {p}: {text}{_example(text)}" for p in c.statuses
+            if p not in EXPLAINED and (text := cx.power_text(p))]
+
+
 def _enemy_lines(c: Combat, names: list[str]) -> list[str]:
     out = []
     for i, e in enumerate(c.enemies, 1):
@@ -265,6 +321,7 @@ def _enemy_lines(c: Combat, names: list[str]) -> list[str]:
                        "count in full, so use the biggest attack or a multi-hit one first, "
                        "and spread small attacks over different enemies." if calm else
                        "   SKITTISH: it was hit this turn and has gained its block already.")
+        out += _power_lines(e, name, c)
         parts = sum(o.hp > 0 for o in c.enemies)
         if e.hp > 0 and parts > 1 and ("Reattach" in e.statuses or "decimillipede" in name.lower()):
             out.append("   REATTACH: once killed, it comes back after 2 turns with 25 HP if another part is still alive. Killing "
@@ -326,6 +383,15 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
     if c.skills_left < 99:
         lines.insert(2, "SMOGGY: you can play only ONE Skill each turn" + (
             ": choose the one that matters most." if c.skills_left else ", and it was played: only Attacks and Powers now."))
+    pit = c.statuses.get("Sandpit", 0)
+    if pit:
+        lines.insert(2, f"SANDPIT {pit}: you are EATEN AND DIE when it runs out, " + (
+            "at the END OF THIS TURN" if pit == 1 else f"{pit} turns from now, this one included")
+            + ", whatever your HP, and nothing that revives you helps. Each Frantic Escape you play adds 1 turn and then costs 1 more. "
+            + ("Play Frantic Escape NOW, before anything else, unless you can kill the boss this turn." if pit == 1 else
+               "Play one while it is cheap, and never let this get down to 1 without one in hand."))
+    if c.statuses.get("Ringing"):
+        lines.insert(2, "RINGING: you can play only ONE card this turn. Choose the single best one, whatever it costs.")
     if c.tender:
         lines.insert(2, "TENDER: each card you play lowers your Strength and Dexterity by 1 until the end of the turn. The first "
                         "card counts in full, the second gives 1 less damage per hit and 1 less block, the third 2 less. Play "
@@ -349,6 +415,7 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
         lines.append(f"- {line}" + (f" (cost read on screen: {card.cost})" if card.cost is not None else ""))
     if new_cards:
         lines.append(f"Just drawn (new since your last plan): {', '.join(new_cards)}. Re-plan the order with them.")
+    lines += _my_power_lines(c)
     lines += ["", "Enemies:"] + _enemy_lines(c, names)
     lines += potion_info
     if relics:
@@ -422,6 +489,17 @@ def _rest(plan, potions=(), c: Combat | None = None) -> list:
                 t = None
             out.append((str(step["card"]), t))
     return out
+
+
+def _eaten(c: Combat, plan: list, fallback: Plan) -> str:
+    """The Frantic Escape that a plan leaves out on the last turn before the player is eaten, "" if there is no need. The
+    simulator knows whether the boss dies first."""
+    if c.statuses.get("Sandpit") != 1 or not fallback.actions:
+        return ""
+    way_out = next((c.hand[a.card] for a in fallback.actions if c.hand[a.card].effects and c.hand[a.card].effects.escape), None)
+    if way_out is None or any(isinstance(s, dict) and str(s.get("card")) == way_out.name for s in plan):
+        return ""
+    return way_out.name
 
 
 def _wasted_block(c: Combat, e) -> bool:
@@ -500,6 +578,9 @@ def _fight_answer(c: Combat, ans, fallback: Plan, attempt: int, potions) -> tupl
         i = _match_card(str(first.get("card", "")), c, c.energy)
         if i is not None:
             e = c.hand[i].effects
+            if attempt == 0 and (way_out := _eaten(c, plan, fallback)):
+                return None, (f"\n\nWith this plan you are EATEN by the Sandpit at the end of this turn and lose the run. "
+                              f"Choose again and start with {way_out}.")
             alive = [j for j, en in enumerate(c.enemies) if en.hp > 0]
             t = None
             if e is not None and e.needs_target and alive:
@@ -715,6 +796,11 @@ def event_prompt(title: str, story: str, options: list[tuple[str, str]], deck, f
     lines += ["", "Options:"]
     for k, (t, txt) in enumerate(options, 1):
         lines.append(f"{k}. {t}: {txt}")
+    if note := hidden(title):
+        lines += ["", f"Known about this event: {note}"]
+    for name in dict.fromkeys(n for t, txt in options for n in curses_in(f"{t}: {txt}")):
+        lines.append(f"The curse {name}: " + (((cx.card(name) or {}).get("text") or "").replace("\n", " ")
+                                             or "does nothing, but takes the place of a good card when drawn."))
     return "\n".join(with_notes(lines, at, notes))
 
 
