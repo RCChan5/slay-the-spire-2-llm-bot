@@ -346,6 +346,8 @@ The bot writes `what_i_learned.md` and the `learned_rules/` folder there itself 
     Strikes), relics (the one
     `decide_relic` prefers first), and potions while one slot stays free. Every 100 gold must bring at least
     one point of value, else it is kept. Cards with Eternal (such as Ascender's Bane) are never the removal.
+    The Fake Merchant (a "?" room from act 2 on) sells only weak copies of relics: the bot buys at most two, by rules,
+    and keeps 100 gold for a real shop.
 
 ### Additions that can be switched off
 

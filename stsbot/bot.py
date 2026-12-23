@@ -2992,7 +2992,7 @@ class Bot:
                     continue  # cannot be bought: not worth a hover
                 w.name, w.text = self.ware_tooltip(w)
                 known = cx.relic(w.name, w.text) if w.kind == "relic" and w.name else None
-                w.name = known["name"] if known else w.name
+                w.name = known["name"] if known and not w.fake else w.name
             if w.name or w.kind == "removal":
                 offered[w.kind].append(w)
             else:
@@ -3006,7 +3006,11 @@ class Bot:
         for c in shop.cards:
             c.cost = c.cost if isinstance(c.cost, int) else None  # X or unplayable
         self.say(f"shop: {gold} gold; " + ", ".join(f"{w.name or 'removal'} {w.price}" for ws in offered.values() for w in ws))
-        if self.use_llm:
+        if wares[0].fake:
+            self.say("  this is the Fake Merchant: at most two of his relics, if they are worth it")
+            p = sh.plan_fakes(shop, run)
+            buys, why = p.buys, f"rules: {p.why}"
+        elif self.use_llm:
             ch = decide_shop(shop, run, st.notes.run_lines())
             buys, why = ch.buys, f"{ch.source}: {ch.reason}"
         else:
@@ -3050,7 +3054,11 @@ class Bot:
             img = self.hover_wait(region, timeout=1.0, min_wait=wait)
             H, W = img.shape[:2]
             crop = img[int(y0 * H):int(y1 * H), int(x0 * W):int(x1 * W)]
-            name, text = shopread.read_tooltip(self.ocr.read(crop), H)
+            found = self.ocr.read(crop)
+            name, text = shopread.read_tooltip(found, H)
+            if w.fake:
+                name = shopread.fake_name(found)
+                text = shopread.FAKES.get(name, "")
             if name and text:
                 return name, text
             self.move(*shopread.PARK)
