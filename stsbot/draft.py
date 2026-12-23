@@ -79,13 +79,14 @@ def deck_needs(deck: Deck) -> set[str]:
 
 def value(name: str, cost: int | None, kind: str, text: str, deck: Deck, floor: int = 1,
           ratings: dict[str, float] | None = None, in_deck: bool = False,
-          committed: str | None = None) -> tuple[float, list[str]]:
+          committed: str | None = None, tiers_of: str | None = None) -> tuple[float, list[str]]:
     """How much this card is worth in this deck, with the reasons.
 
     in_deck: valuing a card already in the deck (for the deck's average), so no bonus for what the deck
     lacks and no penalty for copies.
     committed: the build (a key of builds.BUILDS) the run has committed to, when that is already decided;
     otherwise the deck's own pieces decide.
+    tiers_of: the build whose own card tiers count (context.tier_list), None for the general ones.
     """
     ratings = ratings if ratings is not None else load_ratings()
     if name in ratings:
@@ -94,7 +95,9 @@ def value(name: str, cost: int | None, kind: str, text: str, deck: Deck, floor: 
     why: list[str] = []
     if e.unplayable:
         return -5.0, ["unplayable"]
-    tv = None if cx.is_new(name, text) else tier_value(name)  # a new card was never rated: its text decides
+    new = cx.is_new(name, text)  # never rated: its text decides
+    tv = None if new else tier_value(name, tiers_of)
+    listed = not new and cx.build_tier(name, tiers_of) is not None
     c = cost if isinstance(cost, int) else 1  # X costs (Whirlwind) come as "X" from the card list
     per = max(c, 0.5)
     dmg = e.damage * e.hits
@@ -118,7 +121,7 @@ def value(name: str, cost: int | None, kind: str, text: str, deck: Deck, floor: 
         # Known card: the guides' tier is the base; Perfected Strike still grows with more Strike cards.
         extra = 0.4 * max(0, strikes - 5) if m else 0.0
         v = tv + extra
-        why = [w for w in why if "Strike cards" in w] + [f"tier {tv:.1f}"]
+        why = [w for w in why if "Strike cards" in w] + [f"tier {tv:.1f}" + (f" in the {tiers_of} list" if listed else "")]
     if e.block:
         # User rule: block cards are judged by block per energy (Defend's 5 per energy is the baseline) and by
         # what they do besides blocking. The text formula above already counts block per energy for unknown
@@ -140,7 +143,7 @@ def value(name: str, cost: int | None, kind: str, text: str, deck: Deck, floor: 
     state = deck_builds(deck.cards)
     if committed:
         state.committed = committed
-    bonus, bwhy = build_bonus(name, text, state, deck_needs(deck))
+    bonus, bwhy = build_bonus(name, text, state, deck_needs(deck), listed)
     v += bonus
     why += bwhy
 
@@ -160,9 +163,9 @@ def value(name: str, cost: int | None, kind: str, text: str, deck: Deck, floor: 
     return round(v, 2), why
 
 
-def deck_average(deck: Deck, floor: int, ratings: dict[str, float]) -> float:
+def deck_average(deck: Deck, floor: int, ratings: dict[str, float], tiers_of: str | None = None) -> float:
     vals = [value(c.name, c.cost, c.kind, c.text, Deck([d for d in deck.cards if d is not c]), floor, ratings,
-                  in_deck=True)[0] for c in deck.cards]
+                  in_deck=True, tiers_of=tiers_of)[0] for c in deck.cards]
     return sum(vals) / max(1, len(vals))
 
 
@@ -174,12 +177,13 @@ class Choice:
     why: str
 
 
-def choose(offers, deck: Deck, floor: int = 1, can_skip: bool = True, committed: str | None = None) -> Choice:
+def choose(offers, deck: Deck, floor: int = 1, can_skip: bool = True, committed: str | None = None,
+           tiers_of: str | None = None) -> Choice:
     """offers: objects with name, cost, kind, text. can_skip=False when the screen has no Skip.
-    committed: see value()."""
+    committed, tiers_of: see value()."""
     ratings = load_ratings()
-    vals = [value(o.name, o.cost, o.kind, o.text, deck, floor, ratings, committed=committed) for o in offers]
-    avg = deck_average(deck, floor, ratings)
+    vals = [value(o.name, o.cost, o.kind, o.text, deck, floor, ratings, committed=committed, tiers_of=tiers_of) for o in offers]
+    avg = deck_average(deck, floor, ratings, tiers_of)
     margin = 0.5 + 0.1 * max(0, len(deck.cards) - 10)
     bar = round(avg + margin, 2)
     if not vals:

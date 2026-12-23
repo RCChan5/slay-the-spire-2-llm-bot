@@ -172,7 +172,8 @@ def _potion_gain(p: ShopItem, run: ShopRun) -> float:
 
 def _score(shop: Shop, run: ShopRun, best_relic: str | None) -> list[Purchase]:
     bid = build_id(run.build, run.committed_at)
-    ch = choose(shop.cards, run.deck, run.floor, committed=bid)
+    own = cx.tier_list(run.build, run.committed_at)
+    ch = choose(shop.cards, run.deck, run.floor, committed=bid, tiers_of=own)
     needs = deck_needs(run.deck)
     out = wares(shop, run)
     for b in out:
@@ -180,6 +181,10 @@ def _score(shop: Shop, run: ShopRun, best_relic: str | None) -> list[Purchase]:
             c = shop.cards[b.index]
             v, why = ch.values[b.index]
             b.gain, b.why = v - ch.bar, "; ".join(why)
+            if t := cx.build_tier(c.name, own):  # the build's own list says what the card is worth there
+                if t[0] in "CD" and not any(_meets(n, c.text) for n in needs):
+                    b.gain, b.why = 0.0, f"tier {t[0]} for {own} and fills no gap"
+                continue
             role = build_role(c.name, c.text, run)
             # A card only the user's guide names for this build is worth as much as one builds.py names.
             extra = BUILD_BONUS.get(role, 0.0) - BUILD_BONUS.get(roles(c.name, c.text).get(bid), 0.0)

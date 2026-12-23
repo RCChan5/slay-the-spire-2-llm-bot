@@ -1906,7 +1906,8 @@ class Bot:
             if body:
                 o.text = join_text(body, H)
         can_skip = any(l.text.strip().lower() == "skip" for l in lines)
-        ch = choose(offers, self.state.deck, self.state.floor, can_skip)
+        ch = choose(offers, self.state.deck, self.state.floor, can_skip,
+                    tiers_of=cx.tier_list(self.state.build, self.state.build_floor))
         if self.use_llm:
             st = self.state
             lc = decide_pick(offers, st.deck, st.floor, st.build, st.build_floor, can_skip, st.hp or 1,

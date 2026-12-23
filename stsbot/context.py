@@ -11,7 +11,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
-from . import newer
+from . import ideas, newer
 
 ROOT = Path(__file__).resolve().parent.parent
 CONTEXT = ROOT / "context"
@@ -96,15 +96,44 @@ def tier(name: str) -> str | None:
 
 
 @lru_cache(maxsize=1)
-def _win_rates() -> dict:
-    return _load("ironclad_win_rates.json")  # {"average": 25.6, "cards": {name: percent}}
+def _pick_rates() -> dict:
+    return _load("ironclad_pick_rates.json").get("cards", {})  # name: [won % when taken, runs, won % when skipped, runs]
 
 
-def win_rate(name: str) -> tuple[float, float] | None:
-    """(how many percent of real players' Ironclad runs with this card were won, the same for the middle card)"""
-    c, d = card(name), _win_rates()
-    rate = d.get("cards", {}).get(c["name"]) if c else None
-    return (rate, d["average"]) if rate is not None else None
+def rated() -> bool:
+    """Whether what taking a card did for real players takes the place of the tiers."""
+    return ideas.on("winrates") and bool(_pick_rates())
+
+
+def pick_rate(name: str) -> tuple[float, float] | None:
+    """(percent of real players' runs won when the card was offered and taken, the same when it was offered and skipped)"""
+    c = card(name)
+    r = _pick_rates().get(c["name"]) if c else None
+    return (r[0], r[2]) if r else None
+
+
+@lru_cache(maxsize=1)
+def _build_tiers() -> dict:
+    """build: {card: (tier, value)}. The file has one line per card, with its value in each of "builds"."""
+    d = _load("ironclad_build_tiers.json")
+    tier_of = lambda v: next((t for t, low in d["tiers"].items() if v >= low), "D")
+    return {b: {n: (tier_of(v[i]), v[i]) for n, v in d["cards"].items()} for i, b in enumerate(d.get("builds", []))}
+
+
+def tier_list(build: str, committed_at) -> str | None:
+    """The build whose own card tiers count now: the one the run has committed to, if there is a list for it."""
+    if not (ideas.on("buildtiers") and committed_at and build):
+        return None
+    b = find_build(build) or build
+    return b if b in _build_tiers() else None
+
+
+def build_tier(name: str, build: str | None) -> tuple[str, float] | None:
+    """The card's tier in this build's list, and the same as a value (a basic card is about 3)."""
+    cards = _build_tiers().get(build or "", {})
+    c = None if name.rstrip("+") in cards else card(name)
+    t = cards.get(c["name"] if c else name.rstrip("+"))
+    return (t[0], t[1]) if t else None
 
 
 def monster(name: str) -> dict | None:
@@ -142,18 +171,23 @@ def relic_in(tooltip: str) -> dict | None:
     return None
 
 
-def card_line(name: str) -> str:
-    """One line for a prompt: name, cost, type, tier, rules text (the upgraded text for "+" names)."""
+def card_line(name: str, rate: bool = False, build: str | None = None) -> str:
+    """One line for a prompt: name, cost, type, tier, rules text (the upgraded text for "+" names). With the switch
+    "winrates" there are no tiers; rate then adds what taking the card did for real players, where that is known.
+    build: show the tier in this build's own list (see tier_list) in place of both."""
     c = card(name)
     if c is None:
         return f"{name}: (not in the card list)"
     up = name.strip().endswith("+")
     cost = c.get("cost_upgraded" if up else "cost")
     text = c.get("text_upgraded" if up else "text") or ""
-    t = tier(name)
+    own = build_tier(name, build)
+    t = f"{own[0]} for {build}" if own else None if rated() or build else tier(name)
+    r = pick_rate(name) if rate and rated() and not own else None
     text = " ".join(text.split())  # one line: a two-line card text read as two prompt lines
     return (f"{name}: cost {cost if cost is not None else 'unplayable'}, {c.get('type', '?')}"
-            + (f", tier {t}" if t else "") + f". {text}")
+            + (f", tier {t}" if t else "") + f". {text}"
+            + (f" [real runs: {r[0]:.0f}% won when it was taken, {r[1]:.0f}% when skipped: {r[0] - r[1]:+.0f}]" if r else ""))
 
 
 @lru_cache(maxsize=1)
