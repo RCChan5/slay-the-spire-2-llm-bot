@@ -1,10 +1,11 @@
 """How long reading a fight takes, and whether two reads at once say the same. Uses the saved pictures in shots/ that
 tests/fights.json names; needs neither the game nor the LLM. Do not run it beside the bot.
 
-    python -m tools.speedcheck [--ahead]
+    python -m tools.speedcheck [--ahead | --readers]
 """
 
 import argparse
+import gc
 import json
 import resource
 import statistics
@@ -81,9 +82,37 @@ def compare_ahead(shots, note):
         print(f"{what}: peak memory so far {peak_mb()} MB")
 
 
+def compare_readers(shots, note):
+    """Full reads with one model and more and more of its groups at the same time; stops when memory gets short.
+    The first line is how the bot reads today."""
+    import psutil
+
+    want = None
+    for readers, threads in ((1, None), (2, None), (2, 1), (4, 1), (4, 2), (6, 1)):
+        if psutil.virtual_memory().percent > 80:
+            print("more than 80% of the memory is in use: stopped")
+            return
+        what = f"{readers} at once, {threads or 'default'} thread(s) each"
+        ocr = Ocr("onnx", readers=readers, threads=threads)
+        ocr.read(shots[0][1])
+        cpu, out = time.process_time(), {}
+        for n, img in shots:
+            ocr._known.clear()
+            secs, lines = timed(ocr.read, img)
+            note(what, secs)
+            out[n] = sorted((l.text, l.box) for l in lines)
+        want = want or out
+        wrong = [n for n in out if out[n] != want[n]]
+        print(f"{what}: {(time.process_time() - cpu) / len(shots):.1f} s of processor time a picture, memory now "
+              f"{psutil.Process().memory_info().rss // 1024 ** 2} MB, reads differently: {', '.join(wrong) or 'none'}")
+        del ocr
+        gc.collect()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ahead", action="store_true", help="only this: the enemies read during the full read, or after it")
+    ap.add_argument("--readers", action="store_true", help="only this: one model reading 1, 2, 4 and 6 groups at once")
     args = ap.parse_args()
     shots = [(n, cv2.imread(str(p))) for n in json.loads((ROOT / "tests" / "fights.json").read_text(encoding="utf-8"))
              if (p := ROOT / "shots" / f"{n}.png").exists()]
@@ -104,8 +133,8 @@ def main():
             out[n] = sorted((l.text, l.box) for l in lines)
         return out
 
-    if args.ahead:
-        compare_ahead(shots, note)
+    if args.ahead or args.readers:
+        (compare_ahead if args.ahead else compare_readers)(shots, note)
         for what, secs in times.items():
             print(f"{what:45} median {statistics.median(secs):.2f} s, longest {max(secs):.2f} s ({len(secs)})")
         return

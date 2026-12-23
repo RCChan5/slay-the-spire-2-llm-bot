@@ -6,14 +6,16 @@ the best answer with it, 8.67 without) and the choice of the upgrade (4.81 again
 "ahead" (two reads of the same picture at once, ahead.py) is off until its speed and memory are measured on the Mac
 (python -m tools.speedcheck --ahead).
 "digits" (the digit matcher reads along and is compared, shadow.py) changes nothing the bot does; it is for measuring.
+"readers" (one model reads several groups of crops at once, ocr.py) is off until the Mac shows what it gains
+(python -m tools.speedcheck --readers).
 The environment variables STSBOT_OFF and STSBOT_ON switch by name, for example STSBOT_OFF=lookahead STSBOT_ON=boss."""
 
 from __future__ import annotations
 
 import os
 
-NAMES = ("patterns", "lookahead", "boss", "rules", "campfire", "relics", "winrates", "ahead", "digits")
-DEFAULT_OFF = {"boss", "campfire", "winrates", "ahead", "digits"}
+NAMES = ("patterns", "lookahead", "boss", "rules", "campfire", "relics", "winrates", "ahead", "digits", "readers")
+DEFAULT_OFF = {"boss", "campfire", "winrates", "ahead", "digits", "readers"}
 
 
 def _named(var: str) -> set[str]:

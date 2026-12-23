@@ -15,10 +15,13 @@ import re
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 import cv2
 import numpy as np
+
+from . import ideas
 
 os.environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
 
@@ -40,6 +43,9 @@ class Line:
 OUT_OF = re.compile(r"^(\d{1,3})\s*%\s*(\d{1,3})$")
 WHOLE_SCREEN = 1200  # pixels; pictures at least this wide are the whole window, not a crop
 KNOWN_CROPS = 600  # a look at a fight asks for up to about 200
+READERS = 4  # with the switch "readers": groups of crops read at the same time, by one loaded model
+READER_THREADS = 1  # processor threads of each of them
+_threads: int | None = None  # threads of the model being loaded; None: ONNX Runtime decides
 
 
 def default_device() -> str:
@@ -59,13 +65,46 @@ def no_spinning():
     def quiet_options(cfg):
         options = make_options(cfg)
         options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        if _threads:
+            options.intra_op_num_threads = _threads
         return options
 
     OrtInferSession._init_sess_opts = staticmethod(quiet_options)
 
 
+class SharedReader:
+    """rapidocr's recognizer, which reads its crops in groups of six, one group after the other. Here several groups are
+    read at the same time by the same loaded model. The groups are the same as before, so the answers are too."""
+
+    def __init__(self, rec, readers: int):
+        self.rec, self.readers = rec, readers
+        self.pool = ThreadPoolExecutor(readers, thread_name_prefix="reader")
+
+    def __call__(self, args):
+        from rapidocr.ch_ppocr_rec.typings import TextRecInput
+
+        crops, size = args.img, self.rec.rec_batch_num
+        if args.return_word_box or isinstance(crops, np.ndarray) or len(crops) <= size:
+            return self.rec(args)
+        order = np.argsort(np.array([c.shape[1] / float(c.shape[0]) for c in crops]))  # as rapidocr groups them
+        groups = [order[i:i + size] for i in range(0, len(order), size)]
+        parts = list(self.pool.map(lambda g: self.rec(TextRecInput(img=[crops[i] for i in g], return_word_box=False)), groups))
+        found = {i: (t, s) for g, p in zip(groups, parts) for i, t, s in zip(g.tolist(), p.txts, p.scores)}
+        out = parts[0]
+        out.imgs = crops
+        out.txts, out.scores = zip(*(found[i] for i in range(len(crops))))
+        out.word_results = (None,) * len(crops)
+        out.elapse = sum(p.elapse for p in parts)
+        return out
+
+
 class Ocr:
-    def __init__(self, device: str | None = None, models: str = "server"):
+    def __init__(self, device: str | None = None, models: str = "server", readers: int | None = None,
+                 threads: int | None = None):
+        """readers: groups of crops read at the same time (ONNX only); threads: processor threads for each."""
+        if readers is None:
+            readers, threads = (READERS, READER_THREADS) if ideas.on("readers") else (1, None)
+        self.readers, self.threads = readers, threads
         self.device = device or default_device()
         self.models = models
         self._ocr = None
@@ -86,6 +125,13 @@ class Ocr:
             "Det.limit_type": "max",
             "Det.limit_side_len": 2560,
         })
+        if self.readers > 1 or self.threads:
+            global _threads
+            _threads = self.threads
+            try:
+                self._ocr.text_rec = SharedReader(self._ocr._load_rec_model(), self.readers)
+            finally:
+                _threads = None
 
     def _load(self):
         if self.device == "onnx":
