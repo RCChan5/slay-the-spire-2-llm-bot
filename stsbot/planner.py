@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field, replace
 
+from .lasting import BURNING, TURN, exhausts_picked, in_play, powers_of
 from .relicrules import NONE, Gain, after_card, at_end
 from .screen import Card, Combat
 
@@ -220,6 +221,10 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
     any_bound = c.bound_used or any(h.bound for h in hand)
     once_more = any(e.statuses.get("Adaptable") for e in c.enemies)
     relics = c.relics
+    # Powers in play, and in hand, that change what other cards do this turn (Corruption, Feel No Pain, Cruelty, ...)
+    ready = {k: n for k, n in in_play(c.statuses).items() if k in TURN}
+    coming_powers = {i: got for i, h in enumerate(hand) if h.effects and h.effects.kind == "Power"
+                     and (got := [(k, n) for k, n in powers_of(h.effects.text) if k in TURN])}
 
     def rate(foes: list[_Foe], used, out, block: int, strength: int, powers: int, draws: int,
              taint: int = 0) -> tuple[float, str, int]:
@@ -282,6 +287,15 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
                 by_first[first] = Plan(list(actions), s, why, block_after=after)
         if not _present(foes) and not once_more:
             return
+        on = ready
+        if coming_powers and any(i in used for i in coming_powers):
+            on = dict(ready)
+            for i in used:
+                for k, n in coming_powers.get(i, ()):
+                    on[k] = on.get(k, 0) + n
+        corrupt = "corrupt" in on
+        if not corrupt and any(k in on for k in BURNING):
+            on = {k: n for k, n in on.items() if k not in BURNING}
         tied = any_bound and (c.bound_used or any(hand[i].bound for i in used))
         only_potions = sum(1 for e in played if e.kind != "Potion") >= plays_left
         no_skills = sum(e.kind == "Skill" for e in played) >= skills_left
@@ -306,6 +320,8 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
             cost = card.cost if card.cost is not None else 99
             if e.cheaper:  # the cost read already counts the Attacks played before this plan
                 cost = max(0, cost - e.cheaper * sum(hand[j].effects.plays for j in used if hand[j].effects and hand[j].effects.kind == "Attack"))
+            if corrupt and e.kind == "Skill" and card.cost is not None:
+                cost = 0
             if e.slam:  # its number is not on the card: the block at that moment, Strength and Weak as for other Attacks
                 e = replace(e, damage=int(max(0, block + c.statuses.get("Strength", 0)) * (0.75 if c.statuses.get("Weak") else 1)))
             hits = e.hits
@@ -316,7 +332,10 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
             rest = [j for j in range(len(hand)) if j != i and j not in used and j not in out]
             gone_now = [j for j in rest if (e.exhausts_hand == "all" or not _is_attack(hand[j]))
                         and not (hand[j].effects and hand[j].effects.kind == "Potion")] if e.exhausts_hand else []
-            spent = c.exhausted or bool(out) or any(g.exhaust or g.clears_hand and "xhaust" in g.text for g in gone)
+            spent = c.exhausted or bool(out) or any(g.exhaust or g.clears_hand and "xhaust" in g.text
+                                                           or corrupt and g.kind == "Skill" for g in gone)
+            burnt = 0 if e.kind == "Potion" else len(gone_now) + min(exhausts_picked(e), len(rest)) + (
+                e.exhaust or corrupt and e.kind == "Skill")
             times = len(gone_now) if e.per_exhausted else 1
             if e.damage:
                 hits *= times
@@ -336,7 +355,7 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
             now_given = given or bool(gain) and e.kind != "Potion"
             if c.statuses.get("No Block") and e.kind != "Potion":
                 gain = again = 0
-            gain += again
+            gain += again + on.get("ash", 0) * burnt
             if e.kind == "Attack":
                 gain += (c.rage + sum(g.rage for g in gone)) * e.plays
             if card.x_cost:  # X: all the energy left, once per energy
@@ -356,29 +375,38 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
                            f.slow, f.brood, f.flank, f.artifact, f.enrage, f.lives, f.anger, f.behind) for f in foes]
                 hit_targets = [j for j, f in enumerate(nf) if f.hp > 0] if e.all_enemies else ([t] if t is not None else [])
                 left, sting = block, stung
+                grown = told = 0  # Strength gained from Vulnerable, and times that Vulnerable was applied
                 if paired:
                     _face(nf, t)
                 for j in hit_targets * e.plays:
                     if e.damage:
                         potion = e.kind == "Potion"  # Strength and Vulnerable do not change a potion's damage
-                        per = e.damage if potion else max(0, e.damage + strength - less)
+                        per = e.damage if potion else max(0, e.damage + strength - less + e.vuln_damage * nf[j].vuln)
                         if not potion and (nf[j].vuln or nf[j].slow):
-                            per = int(per * (1.5 + relics.vulnerable if nf[j].vuln else 1) * (1 + 0.1 * (c.played + len(gone)) * nf[j].slow) + 1e-9)
+                            per = int(per * (1.5 + relics.vulnerable + on.get("cruel", 0) / 100 if nf[j].vuln else 1) * (1 + 0.1 * (c.played + len(gone)) * nf[j].slow) + 1e-9)
                         for _ in range(hits * 2 if e.twice_vulnerable and nf[j].vuln else hits):
                             if nf[j].thorns and not potion and nf[j].hp > 0:  # the hit that kills it is paid for too
                                 soak = min(left, nf[j].thorns)
                                 left, sting = left - soak, sting + nf[j].thorns - soak
                             nf[j].take(per, 0 if potion else relics.boot)
                         nf[j].block, nf[j].skittish = nf[j].block + nf[j].skittish, 0
-                    nf[j].vuln += _debuff(nf[j], e.vulnerable)
+                    grown += e.vuln_strength * nf[j].vuln
+                    laid = _debuff(nf[j], e.vulnerable)
+                    nf[j].vuln += laid
+                    told += bool(laid)
                     nf[j].weak += _debuff(nf[j], e.weak)
                     if e.saps and _debuff(nf[j], e.saps):
                         nf[j].incoming = max(0, nf[j].incoming - e.saps * nf[j].hits)
                 if sting > stung and sting + sum(hand[j].effects.self_loss for j in used | {i} if hand[j].effects) >= c.hp:
                     continue  # it would kill the player
                 more = Gain()
+                if e.self_loss and on:
+                    grown += on.get("rupture", 0)
+                    for f in nf if "inferno" in on else ():
+                        if f.hp > 0:
+                            f.take(on["inferno"], 0)
                 for n in range(1, e.plays + 1) if e.kind != "Potion" else ():
-                    g = after_card(relics, e.kind, cost, len(gone_now) + e.exhaust if n == 1 else 0, attacks + n, skills + n,
+                    g = after_card(relics, e.kind, cost, burnt if n == 1 else 0, attacks + n, skills + n,
                                    c.powers + sum(g.kind == "Power" for g in gone) + n)
                     if g:
                         _relic_hits(nf, g)
@@ -393,8 +421,8 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
                 if paired:
                     _face(nf, None)  # one of the two may be dead now
                 go(used | {i}, out | set(gone_now), energy - cost + gives, nf, left + gain + more.block,
-                   strength + e.strength + more.strength, powers + (1 if e.kind == "Power" else 0),
-                   draws + (0 if relics.no_draw else e.draw * times + more.draw), actions + [Action(i, t)],
+                   strength + e.strength + grown + more.strength, powers + (1 if e.kind == "Power" else 0),
+                   draws + (0 if relics.no_draw else e.draw * times + more.draw + on.get("embrace", 0) * burnt + on.get("vicious", 0) * told), actions + [Action(i, t)],
                    taint + (sum(f.spark for f in foes if f.hp > 0) if e.kind == "Skill" else 0) * e.plays, sting, now_given)
 
     go(frozenset(), frozenset(), c.energy, start, c.block, 0, 0, 0, [])
