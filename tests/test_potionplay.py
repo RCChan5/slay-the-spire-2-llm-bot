@@ -201,7 +201,7 @@ def make_bot(game, use_llm=False, room=""):
     b.reread_intents = b.recheck_texts = lambda c: None
     b.card_text = lambda c, k: (k.effects.kind, k.effects.text)
     b.enemy_names = lambda c: []
-    b.card_was_played = lambda c: True
+    b.card_was_played = lambda *a: True
     return b
 
 

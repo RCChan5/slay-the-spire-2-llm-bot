@@ -685,6 +685,42 @@ for p in (pic, pic + 20, pic, changed, changed):
     b7.read_strip(p, 0.2)
 check("status icons are read again only when a number changed", len(reads), 2)
 
+# ---------- reads begun while the screen is read
+import threading
+from stsbot.ahead import Ahead
+
+
+def ahead(on, same=True, fails=False):
+    """The regions read, in which thread, and what a look at the enemies gets."""
+    b, seen, busy = Bot.__new__(Bot), [], threading.Event()
+
+    def read(crop, scale=1.0):
+        seen.append((crop.shape[1], scale, threading.current_thread() is threading.main_thread()))
+        busy.set()
+        if fails and threading.current_thread() is not threading.main_thread():
+            raise RuntimeError("no")
+        return [Line("12", (0, 0, 10, 10), 1.0)]
+    b.ocr, b.ahead = NS(read=read), None
+    (botmod.ideas.off.discard if on else botmod.ideas.off.add)("ahead")
+    first = np.zeros((1080, 1920, 3), np.uint8)
+    c = _C(60, 80, 0, 3, 3, 2, [], [_E(50, 50, 0.7, 0.7)])
+    c.player_x = 0.26
+    b.read_ahead(first, c, True)
+    if on:
+        busy.wait(5)
+    got = b.crop_read(first if same else first.copy(), *botmod.intents_region(c.enemies), 2.0)
+    botmod.ideas.off.add("ahead")
+    if b.ahead:
+        b.ahead.worker.shutdown()
+    return [t for t, _, _ in got], [m for w, s, m in seen if s == 2.0]
+
+
+check("off: read when needed", ahead(False), (["12"], [True]))
+check("on: read once, in the second thread", ahead(True), (["12"], [False]))
+check("another picture is read itself", ahead(True, same=False), (["12"], [False, True]))
+check("a read that failed is done again", ahead(True, fails=True), (["12"], [False, True]))
+check("it is off until it was measured", botmod.ideas.on("ahead"), False)
+
 # ---------- the pointer is not moved to where it is
 b8, moves = Bot.__new__(Bot), []
 b8.win, b8.guard, b8.pointer, b8.remember_pointer = botmod.GameWindow(1, "g", 0, 0, 1920, 1080), lambda: None, lambda: (960, 324), lambda: None

@@ -26,6 +26,7 @@ import numpy as np
 
 from . import inputs
 from . import now as doing
+from .ahead import Ahead
 from .cards import doubled_digit, effects_for, fill_from_known
 from .cardtext import derive
 from .ocr import Ocr
@@ -193,6 +194,11 @@ def around_intent(nx: float, ny: float) -> tuple[float, float, float, float]:
     return (nx - 0.3, nx + 0.3, ny - 0.15, ny + 0.2) if nx > 0.35 else (nx - 0.3, nx + 0.37, ny - 0.15, ny + 0.26)
 
 
+def strip_region(x: float) -> tuple[float, float, float, float]:
+    """Where the status icons under the health bar at x are."""
+    return max(0, x - 0.1), min(1, x + 0.1), 0.71 if x > 0.21 else 0.69, 0.77
+
+
 def intents_region(enemies) -> tuple[float, float, float, float]:
     """The part of the screen where the enemies' intent numbers can be. A tighter one was faster, but the reader then lost
     numbers it had read before (14, 23, 6x3): it scales a small picture differently."""
@@ -312,6 +318,7 @@ class Bot:
         # Speed: reads reused while nothing they depend on changed (see enrich and step).
         self.slot_cache: dict[tuple, list] = {}  # (turn, enemy x, hp, block) -> status stack numbers
         self.clear_intents: dict[tuple, tuple[int, int]] = {}  # (turn, enemy x) -> (damage, hits) last read for sure
+        self.ahead: Ahead | None = None  # reads begun early (off unless the switch "ahead" is on)
         self.intent_seen: dict[tuple, tuple] = {}  # (turn, enemy x) -> (place, attack or not, damage, hits) of its intent
         self.strips: dict[float, tuple] = {}  # x -> (picture of the status icons there, what was read)
         self.intent_read: tuple | None = None  # (key, digits) of the last intents read
@@ -640,7 +647,11 @@ class Bot:
         """OCR a region (fractions) and return (text, fx, fy) in window fractions, health bars left out."""
         H, W = img.shape[:2]
         out = []
-        for l in self.ocr.read(img[int(y0 * H):int(y1 * H), int(x0 * W):int(x1 * W)], scale=scale):
+        place = int(x0 * W), int(x1 * W), int(y0 * H), int(y1 * H)
+        lines = self.ahead.take(img, place, scale) if self.ahead else None
+        if lines is None:
+            lines = self.ocr.read(img[place[2]:place[3], place[0]:place[1]], scale=scale)
+        for l in lines:
             if FRAC.match(l.text.strip()):
                 continue
             out.append((l.text.strip(), x0 + l.center[0] / W, y0 + l.center[1] / H))
@@ -649,7 +660,7 @@ class Bot:
     def read_strip(self, img, x: float) -> list:
         """The numbers under the health bar at x. A strip that looks the same as at the last look is not read again: a
         number that changed differs strongly in some pixels, a glow or a moving background only a little."""
-        x0, x1, y0, y1 = max(0, x - 0.1), min(1, x + 0.1), 0.71 if x > 0.21 else 0.69, 0.77
+        x0, x1, y0, y1 = strip_region(x)
         H, W = img.shape[:2]
         now = img[int(y0 * H):int(y1 * H), int(x0 * W):int(x1 * W)]
         before = self.strips.get(round(x, 2))
@@ -1115,9 +1126,22 @@ class Bot:
         return [(p["power"], p.get("amount")) for p in (m or {}).get("starting_powers") or []
                 if isinstance(p, dict) and p.get("power")]
 
-    def card_was_played(self, before: Combat) -> bool:
+    def read_ahead(self, img, before: Combat, hits: bool) -> None:
+        """While the screen is read after a card: begin the reads that the next look needs from the same picture."""
+        if not ideas.on("ahead"):
+            return
+        self.ahead = self.ahead or Ahead(self.ocr)
+        H, W = img.shape[:2]
+        regions = [(strip_region(before.player_x), 3.0)]
+        if hits and before.enemies:  # their numbers are read again only if something can have changed
+            regions.insert(0, (intents_region(before.enemies), 2.0))
+        self.ahead.start(img, [((int(x0 * W), int(x1 * W), int(y0 * H), int(y1 * H)), scale)
+                               for (x0, x1, y0, y1), scale in regions])
+
+    def card_was_played(self, before: Combat, hits: bool = True) -> bool:
         """After a drag: did energy drop or the hand shrink? (A missed drop sends the card back.)"""
         img = self.settled_frame(timeout=2.5)
+        self.read_ahead(img, before, hits)
         lines, W, H = self.read(img)
         self.reuse = (time.time(), img, lines, W, H)  # the next step starts from this read
         if screen_kind(lines, W, H) != "combat":
@@ -1732,7 +1756,7 @@ class Bot:
                 inputs.drag(self.win, card.grab_point, target)
                 self.remember_pointer()
                 self.move(*REST)
-                if self.card_was_played(c):
+                if self.card_was_played(c, self.intent_read is None or bool(e.damage)):
                     aim = "" if a.target is None else f" -> enemy {a.target + 1}"
                     self.state.notes.played(c.turn, card.name + aim)
                     self.watch.played(c, a.card)
