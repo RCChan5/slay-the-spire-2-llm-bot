@@ -201,9 +201,11 @@ def around_intent(nx: float, ny: float) -> tuple[float, float, float, float]:
     return (nx - 0.3, nx + 0.3, ny - 0.15, ny + 0.2) if nx > 0.35 else (nx - 0.3, nx + 0.37, ny - 0.15, ny + 0.26)
 
 
-def strip_region(x: float) -> tuple[float, float, float, float]:
-    """Where the status icons under the health bar at x are."""
-    return max(0, x - 0.1), min(1, x + 0.1), 0.71 if x > 0.21 else 0.69, 0.77
+def strip_region(x: float, others=()) -> tuple[float, float, float, float]:
+    """Where the status icons under the health bar at x are: they start at its left end. others: where the others stand.
+    A big enemy's bar is up to 0.29 wide, and none of the Waterfall Giant's icons was read for a whole fight (run 18)."""
+    wide = others and all(o > x or x - o > 0.26 for o in others)
+    return max(0, x - (0.16 if wide else 0.1)), min(1, x + 0.1), 0.71 if x > 0.21 else 0.69, 0.77
 
 
 def long_row(x: float, bar_y: float, enemies=()) -> tuple[float, float, float, float]:
@@ -700,10 +702,10 @@ class Bot:
             out.append((l.text.strip(), x0 + l.center[0] / W, y0 + l.center[1] / H))
         return out
 
-    def read_strip(self, img, x: float) -> list:
+    def read_strip(self, img, x: float, others=()) -> list:
         """The numbers under the health bar at x. A strip that looks the same as at the last look is not read again: a
         number that changed differs strongly in some pixels, a glow or a moving background only a little."""
-        x0, x1, y0, y1 = strip_region(x)
+        x0, x1, y0, y1 = strip_region(x, others)
         H, W = img.shape[:2]
         now = img[int(y0 * H):int(y1 * H), int(x0 * W):int(x1 * W)]
         before = self.strips.get(round(x, 2))
@@ -763,7 +765,7 @@ class Bot:
             if key is not None and key in self.slot_cache:
                 who.status_slots.extend(self.slot_cache[key])
                 continue
-            for t, fx, fy in self.read_strip(img, x):
+            for t, fx, fy in self.read_strip(img, x, () if who is c else [o for o, w in owners if w is not who and (w is c or w.hp > 0)]):
                 if who is c and fy - c.player_y < 0.02:
                     continue  # the block number, read a second time beside the bar
                 if DIGITS.match(t) and int(t) < 100:  # stacks are small; a big number is a misread

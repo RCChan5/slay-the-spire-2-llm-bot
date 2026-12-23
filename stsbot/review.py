@@ -164,15 +164,15 @@ def fight_story(f: Fight, n: int, final_hp: int | None, is_last: bool) -> str:
     sim = [str(r.get("error") or "") for r in plays if r.get("source") == "simulator"]
     slow = sum(1 for e in sim if NO_ANSWER.search(e))  # run 22's review made a rule against "illegal plays" of these
     if slow:
-        lines.append(f"  the LLM's answer took too long or did not come {slow} time(s); the simulator played instead (no mistake in play)")
+        lines.append(f"  the LLM's answer took too long or did not come {slow} time(s); the simulator played (no mistake)")
     if len(sim) > slow:
         lines.append(f"  the LLM gave no legal play {len(sim) - slow} time(s); the simulator played instead")
     failed = [r.get("card") for r in f.records if r.get("kind") == "play_failed"]
     if failed:
         lines.append(f"  cards that would not play: {', '.join(failed)}")
-    for r in f.records:
-        if r.get("kind") == "potion":
-            lines.append(f"  potion: {r.get('potion')} ({r.get('why', '')[:80]})")
+    drunk = [f"{r.get('potion')} ({r.get('why', '')[:80]})" for r in f.records if r.get("kind") == "potion"]
+    if drunk:
+        lines.append("  potions: " + "; ".join(drunk))
     if is_last and final_hp is not None and final_hp <= 0:
         last = next((r for r in reversed(f.records) if r.get("kind") == "combat"), None)
         if last:
@@ -209,6 +209,25 @@ def event_story(r: dict) -> list[str]:
     picked = [f"{n} ({t})" for n, t in options if n == r.get("pick")] or [str(r.get("pick"))]
     others = [f"{n} ({t})" for n, t in options if n != r.get("pick")]
     return [f"Event {r.get('title')}: picked {picked[0]}." + (f" NOT picked: {'; '.join(others)}." if others else "")]
+
+
+SHORTER = 5
+
+
+def shortened(part: str, step: int) -> str:
+    """A part of the story (a line, or a whole fight) made shorter; "" leaves it out."""
+    if step == 0:
+        return "" if part.startswith("Map:") else part
+    if step == 1:
+        return re.sub(r"(Why: .{40}).+", r"\1...", part)
+    if step == 2:
+        return re.sub(r"(Last plan: .{60}).+", r"\1...", part)
+    if step == 4:
+        return re.sub(r" Why: .*", "", part)
+    if not part.startswith("Fight") or "DIED" in part:  # the fight that killed stays as it is
+        return part
+    lines = [re.sub(r" Last plan: .*", "", x) for x in part.split("\n") if not x.startswith("  enemies at the last decision")]
+    return "\n".join(re.sub(r" \([^;]*\)(?=;|$)", "", x) if x.startswith("  potions:") else x for x in lines)
 
 
 def run_story(run: list[dict], deck: list[str] | None = None, build: str = "", won: bool | None = None) -> str:
@@ -248,7 +267,9 @@ def run_story(run: list[dict], deck: list[str] | None = None, build: str = "", w
             out.append(f"Card reward (floor {r.get('floor')}): offered {offers}; took {r.get('pick') or 'nothing (skip)'}. "
                        f"Why: {str(r.get('why', ''))[:160]}")
         elif k == "llm_pick" and r.get("committed_at"):
-            out.append(f"Build: {r.get('build')} (committed on floor {r.get('committed_at')})")
+            line = f"Build: {r.get('build')} (committed on floor {r.get('committed_at')})"
+            if line not in out:
+                out.append(line)
         elif k == "campfire":
             out.append(f"Campfire at HP {r.get('hp')}/{r.get('max_hp')}: {r.get('pick')}")
         elif k == "upgrade":
@@ -263,12 +284,10 @@ def run_story(run: list[dict], deck: list[str] | None = None, build: str = "", w
             out.append(f"Neow: picked {r.get('pick')}")
         elif k == "map" and r.get("choice"):
             out.append(f"Map: went to {r.get('choice')} ({str(r.get('why', ''))[:100]})")
-    # A long run: first the map goes, then the long reasons, and only then a piece of the run (run 22: all of act 2).
-    for shorter in (lambda x: "" if x.startswith("Map:") else x,
-                    lambda x: re.sub(r"(Why: .{40}).+", r"\1...", x),
-                    lambda x: re.sub(r"(Last plan: .{60}).+", r"\1...", x)):
+    # A long run: the least important goes first, and only at the very end a piece of the run (run 22: all of act 2).
+    for step in range(SHORTER):
         if len("\n".join(out)) > STORY_CHARS:
-            out = [y for y in (shorter(x) for x in out) if y]
+            out = [y for x in out if (y := shortened(x, step))]
     story = "\n".join(out)
     if len(story) > STORY_CHARS:  # keep the start (deck, build) and the end (the death)
         story = story[:STORY_CHARS // 3] + "\n[... middle of the run left out ...]\n" + story[-2 * STORY_CHARS // 3:]

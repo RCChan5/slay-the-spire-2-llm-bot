@@ -60,6 +60,10 @@ longer = [r for n in range(1, 41) for r in (
 told = review.run_story(longer)
 check("a long run keeps every fight, without the map", (len(told) <= review.STORY_CHARS, "left out" in told, "Map:" in told,
       all(f"(floor {n})" in told for n in range(1, 41))), (True, False, False, True))
+check("a fight made shorter keeps its potions and losses, the last one everything",
+      [review.shortened(x, 3) for x in ("Fight 1: A.\n  enemies at the last decision: 5/9\n  turn 2: lost 9 HP. Last plan: Strike\n"
+                                        "  potions: Fire Potion (kills (now)); Ashwater (junk)", "Fight 2: B.\n  DIED here. Last plan: Strike")],
+      ["Fight 1: A.\n  turn 2: lost 9 HP.\n  potions: Fire Potion; Ashwater", "Fight 2: B.\n  DIED here. Last plan: Strike"])
 check("enemy names come from the LLM records", fights[0].names, ["Shrinker Beetle"])
 
 story = review.run_story(run, ["Strike", "Body Slam"], "")

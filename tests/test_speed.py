@@ -687,6 +687,9 @@ for p in (pic, pic + 20, pic, changed, changed):
     b7.read_strip(p, 0.2)
 check("status icons are read again only when a number changed", len(reads), 2)
 
+check("a big enemy's icons start far left of its middle; beside another enemy the crop stays narrow",
+      [round(botmod.strip_region(0.764, o)[0], 3) for o in ([0.25], [0.25, 0.55], [0.25, 0.9], [])], [0.604, 0.664, 0.604, 0.664])
+
 # ---------- the player's long row of icons (the Queen, run 20: a low bar and about 8 icons, 3 of them read)
 b8, regions = Bot.__new__(Bot), []
 b8.strips, b8.watch = {}, botmod.TurnWatch()
