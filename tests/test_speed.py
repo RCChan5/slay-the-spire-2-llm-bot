@@ -830,5 +830,18 @@ reading, count, waiting = b9.split["details"]
 check("the split of a decision's time", (-0.01 <= reading - sum(naps[:2]) < 0.05, count, 0.03 <= waiting < 0.1, b9.times), (True, 2, True, {"details": 0.2, "think": 0.1}))
 check("a read in another thread holds nobody up, and each part starts from zero", b9.split["think"], [0.0, 0, 0.0])
 
+# A card that may change the enemies' numbers costs a new look at them, others do not.
+def again(kind, text, target=None, **statuses):
+    foe = NS(hp=50, statuses={k.replace("_", " "): v for k, v in statuses.items()})
+    return botmod.changes_intents(NS(enemies=[foe]), botmod.effects_for("X", text, kind), target)
+
+
+check("Tainted: a Skill against Vital Spark, and only that", [
+    again("Skill", "Gain 5 Block.", Vital_Spark=2), again("Attack", "Deal 6 damage.", 0, Vital_Spark=2), again("Skill", "Gain 5 Block.")],
+    [True, False, False])
+check("Weak, turning around, a text not understood", [
+    again("Attack", "Deal 6 damage. Apply 1 Weak.", 0), again("Attack", "Deal 6 damage.", 0, Back_Attack=1),
+    again("Skill", "Gain 5 Block.", Back_Attack=1), again("Skill", "?")], [True, True, False, True])
+
 print(f"test_speed: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

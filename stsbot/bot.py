@@ -28,7 +28,7 @@ from . import inputs
 from . import now as doing
 from .ahead import Ahead
 from .shadow import Shadow
-from .cards import doubled_digit, effects_for, fill_from_known
+from .cards import Effects, doubled_digit, effects_for, fill_from_known
 from .cardtext import derive
 from .ocr import Ocr
 from .draft import choose
@@ -230,6 +230,13 @@ def intents_region(enemies) -> tuple[float, float, float, float]:
 SHIELD = re.compile(r"fensive|\bto\s*(?:gain\s*)?Block\b", re.I)
 WITH_SHIELD = 4  # smaller numbers beside a shield may count status cards
 BOSS_DX = 0.028  # the boss's picture is this far right of the floor number (measured on the Mac at 1867x1050)
+
+
+def changes_intents(c: Combat, e: Effects | None, target: int | None) -> bool:
+    """May the enemies' numbers be others after this card?"""
+    on = {s for x in c.enemies if x.hp > 0 for s in x.statuses}
+    return (e is None or not e.known or bool(e.vulnerable or e.weak or e.enemy_strength or e.saps)
+            or target is not None and "Back Attack" in on or e.kind == "Skill" and "Vital Spark" in on)  # Tainted
 
 
 def boss_name(text: str, act: int) -> str:
@@ -1877,9 +1884,7 @@ class Bot:
             a = first
             card = c.hand[a.card]
             e = card.effects
-            turns = a.target is not None and any("Back Attack" in x.statuses for x in c.enemies) or (
-                e is not None and e.kind == "Skill" and any("Vital Spark" in x.statuses for x in c.enemies))  # Tainted
-            if e is None or not e.known or e.vulnerable or e.weak or e.enemy_strength or e.saps or turns:
+            if changes_intents(c, e, a.target):
                 self.intent_read = None  # it may debuff the enemies: read their numbers again
                 self.slot_cache.clear()
             drops = c.enemies[a.target].drop_points if a.target is not None else [(0.5, 0.42), (0.5, 0.3)]
