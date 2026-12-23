@@ -951,13 +951,15 @@ def still_to_come(f: Fight) -> float:
     return cost - min(cost / 2, shields)
 
 
-def play_on(start: Fight, first: Plan, rng: random.Random) -> tuple[float, bool]:
-    """(what the turn costs over the next turns, whether the player died)"""
+def play_on(start: Fight, first: Plan, rng: random.Random, end: float | None = None) -> tuple[float, bool] | None:
+    """(what the turn costs over the next turns, whether the player died). None if the time.time() end passed before that."""
     f = start.fork(rng)
     f.rng.shuffle(f.draw)
     f.follow(first)
     steps = 0
     while not f.over and f.turn - start.turn < TURNS and steps < 30:
+        if end is not None and time.time() > end:
+            return None
         f.follow(plan_turn(f.view()))
         steps += 1
     left = 0 if f.over and f.hp > 0 else still_to_come(f)
@@ -1080,10 +1082,10 @@ def ranked(c: Combat, options: list[Plan], deck, states: list[set], names: list[
     compare or the fight cannot be played on: an erupting Waterfall Giant takes no damage, which Fight does not know."""
     if any(giant.ERUPTING in e.statuses for e in c.enemies):
         return options
+    end = time.time() + LIMIT
     plans = choices(c, options)
     if len(plans) < 2 or not any(e.hp > 0 for e in c.enemies):
         return options
-    end = time.time() + LIMIT
     cost, deaths, n = [0.0] * len(plans), [0] * len(plans), 0
     for k in range(SAMPLES):
         if k and time.time() > end:
@@ -1092,8 +1094,14 @@ def ranked(c: Combat, options: list[Plan], deck, states: list[set], names: list[
         if start is None:
             return options
         # the same draws for every plan, so that they differ by the plan and not by luck
-        for i, p in enumerate(plans):
-            x, dead = play_on(start, p, random.Random(seed * 1000 + k))
+        tries = []
+        for p in plans:
+            tries.append(play_on(start, p, random.Random(seed * 1000 + k), end if k else None))
+            if tries[-1] is None:
+                break
+        if tries[-1] is None:  # out of time: a round that not every plan has played counts for none of them
+            break
+        for i, (x, dead) in enumerate(tries):
             cost[i] += x
             deaths[i] += dead
         n += 1
