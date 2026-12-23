@@ -184,6 +184,11 @@ class Stuck(Exception):
     """Something the bot cannot get past by itself; it stops so the user can look."""
 
 
+def around_intent(nx: float, ny: float) -> tuple[float, float, float, float]:
+    """Where the tooltip of an intent number is, on both sides of it. At the left edge (Crusher) it is wide and low."""
+    return (nx - 0.3, nx + 0.3, ny - 0.15, ny + 0.2) if nx > 0.35 else (nx - 0.3, nx + 0.37, ny - 0.15, ny + 0.26)
+
+
 BOSS_DX = 0.028  # the boss's picture is this far right of the floor number (measured on the Mac at 1867x1050)
 
 
@@ -604,7 +609,7 @@ class Bot:
         if c.enemies:
             key = (c.turn, tuple((round(e.x, 2), e.hp, e.block) for e in c.enemies))
             if self.intent_read is None or self.intent_read[0] != key:
-                self.intent_read = (key, self.crop_read(img, 0.45, 1.0, 0.12, 0.665, 2.0))
+                self.intent_read = (key, self.crop_read(img, max(0, min(0.45, *(e.x - 0.12 for e in c.enemies))), 1.0, 0.12, 0.665, 2.0))
             assign_intents(c.enemies, self.intent_read[1])
         owners = [(c.player_x, c)] + [(e.x, e) for e in c.enemies]
         for x, who in owners:
@@ -614,7 +619,7 @@ class Bot:
             if key is not None and key in self.slot_cache:
                 who.status_slots.extend(self.slot_cache[key])
                 continue
-            for t, fx, fy in self.crop_read(img, max(0, x - 0.1), min(1, x + 0.1), 0.71, 0.77, 3.0):
+            for t, fx, fy in self.crop_read(img, max(0, x - 0.1), min(1, x + 0.1), 0.71 if x > 0.21 else 0.69, 0.77, 3.0):
                 if who is c and fy - c.player_y < 0.02:
                     continue  # the block number, read a second time beside the bar
                 if DIGITS.match(t) and int(t) < 100:  # stacks are small; a big number is a misread
@@ -690,12 +695,14 @@ class Bot:
                 e.intent_attack, dmg, hits = self.intent_cache[key]
             elif self.play:
                 red = red_icon(img, nx, ny)
-                text = self.tooltip(nx + 0.016, ny - 0.02, (nx - 0.3, nx + 0.08, ny - 0.1, ny + 0.14))
+                # At the left edge (Crusher) the tooltip stands right of the enemy.
+                text = self.tooltip(nx + 0.016, ny - 0.02, (nx - 0.3, nx + 0.08, ny - 0.1, ny + 0.14) if nx > 0.35
+                                    else (nx, nx + 0.37, ny - 0.1, ny + 0.26))
                 hovered = True
                 attack, dmg, hits = parse_intent_tooltip(text)
                 if attack is None or (red and not attack):  # once more, nearer the number, on both sides of it
                     first = text
-                    text = self.tooltip(nx + 0.007, ny - 0.015, (nx - 0.3, nx + 0.3, ny - 0.15, ny + 0.2))
+                    text = self.tooltip(nx + 0.007, ny - 0.015, around_intent(nx, ny))
                     attack, dmg, hits = parse_intent_tooltip(text)
                     number = e.intent_damage
                     if red and not attack:
@@ -726,7 +733,7 @@ class Bot:
         self.move(*REST)
         pause(0.6)
         img = self.frame()
-        digits = self.crop_read(img, 0.45, 1.0, 0.12, 0.665, 2.0)
+        digits = self.crop_read(img, max(0, min(0.45, e.x - 0.12)), 1.0, 0.12, 0.665, 2.0)
         if self.intent_read is not None:
             self.intent_read = (self.intent_read[0], digits)
         e.intent_pos, e.intent_damage, e.intent_hits, e.intent_attack = None, 0, 1, None
@@ -752,7 +759,7 @@ class Bot:
         pause(0.5)
         img = self.frame()
         self.intent_read = None
-        assign_intents(c.enemies, self.crop_read(img, 0.45, 1.0, 0.12, 0.665, 2.0))
+        assign_intents(c.enemies, self.crop_read(img, max(0, min([0.45] + [e.x - 0.12 for e in c.enemies])), 1.0, 0.12, 0.665, 2.0))
         if self.intent_details(img, c):
             self.move(*REST)
             pause(0.2)
@@ -1313,7 +1320,7 @@ class Bot:
             return None
         nx, ny = place
         attack, dmg, hits = parse_intent_tooltip(
-            self.tooltip(nx + 0.007, ny - 0.015, (nx - 0.3, nx + 0.3, ny - 0.15, ny + 0.2)))
+            self.tooltip(nx + 0.007, ny - 0.015, around_intent(nx, ny)))
         self.move(*REST)
         if attack and dmg:
             e.intent_damage, e.intent_hits, e.intent_attack = dmg, hits, True

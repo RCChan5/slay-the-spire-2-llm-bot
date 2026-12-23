@@ -101,6 +101,8 @@ def add_numbers(recognize, img: np.ndarray, lines: list[Line]) -> list[Line]:
     def read(crops):
         return [(t.strip().lower().replace("×", "x"), float(c)) for t, c in recognize(crops)] if crops else []
 
+    top = next((m for m in (HP.match(l.text) for l in lines if at(l)[1] < 0.06 and at(l)[0] < 0.2) if m), None)
+    mine = None  # the player's bar: the same HP as in the top bar; not always the leftmost (Crusher)
     bars = []  # x, y, share of health left, text width, how bright a number here must be
     for l in lines:
         x, y = at(l)
@@ -109,12 +111,16 @@ def add_numbers(recognize, img: np.ndarray, lines: list[Line]) -> list[Line]:
             l.text = f"{m[1]}/{m[2]}"
             tw = l.box[2] / W
             bars.append((x, y, int(m[1]) / max(1, int(m[2])), tw, 0.75 * brightness(cut(x, y, tw, 0.02))))
+            if top and mine is None and (m[1], m[2]) == (top[1], top[2]):
+                mine = bars[-1]
         if 0.76 < y < 0.93 and 0.18 < x < 0.84 and NAME.match(l.text):
             # The cost gem, turned with the card. d: the next card may cover the end of the name.
             for d in (0, 0.005, 0.010):
                 want("cost", (x, y), x + d - 0.0555, y - 0.0111 - 0.0747 * (x + d - 0.5), 0.012, 0.026)
     bars.sort()
-    own = bars.pop(0) if bars and bars[0][0] < 0.45 else None
+    own = mine or (bars[0] if bars and 0.21 < bars[0][0] < 0.45 else None)
+    if own:
+        bars.remove(own)
     guess = 1.0  # the zoom, from the width of the player's bar
     if own:
         cx, cy, _, tw, bright = own
@@ -181,6 +187,12 @@ def add_numbers(recognize, img: np.ndarray, lines: list[Line]) -> list[Line]:
         return sum(v[0] for k, v in hits.items() if k[0] in ("block", "stack") and k[1] == z) - 2 * abs(z - guess)
 
     zoom = max(ZOOMS, key=votes)
+    # A shield whose crop cut a digit off: the whole picture's number stays (against Crusher 32 became 3).
+    for k in [k for k in hits if k[0] == "block"]:
+        _, n, x, y, w, h = hits[k]
+        if any(NUM.match(l.text) and len(l.text) > len(n) and l.text.startswith(n)
+               and abs(at(l)[0] - x) < 0.012 and abs(at(l)[1] - y) < 0.02 for l in lines):
+            del hits[k]
     new = [Line(t, (int((x - w / 2) * W), int((y - h / 2) * H), int(w * W), int(h * H)), min(1.0, score))
            for k, (score, t, x, y, w, h) in hits.items() if k[0] in ("cost", "intent") or k[1] == zoom]
 

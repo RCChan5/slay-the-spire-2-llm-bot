@@ -285,6 +285,7 @@ check("a power's text beside it is no intent", [parse_intent_tooltip(t) for t in
     "Strength Increases attack damage by 2. Aggressive This enemy intends to Attack for 7 damage 3 times.")],
       [(None, 0, 1), (None, 0, 1), (True, 7, 3)])
 check("a cut-off tooltip of an attack", parse_intent_tooltip("s to Attack 14/140 Terror Eel"), (True, 0, 1))
+check("cut off within Attack", parse_intent_tooltip("20 Aggressive This enemy intends to At"), (True, 0, 1))  # Crusher, run 16
 
 
 def blind(looks, last_turn=3, name="Bowlbug"):
