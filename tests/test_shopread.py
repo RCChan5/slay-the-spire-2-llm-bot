@@ -186,6 +186,24 @@ check("three things bought, gold and shop agree", (g.gold, b.state.gold, sorted(
 check("the deck: one card in, one Strike out", (sum(c.name == "True Grit" for c in b.state.deck.cards),
                                                 sum(c.name == "Strike" for c in b.state.deck.cards)), (1, 4))
 g = Game()
+real_see, looks = Bot.see_wares, []
+
+
+def misread(self):
+    """The second and third look read a card's name wrongly."""
+    wares, gold, img = real_see(self)
+    looks.append(1)
+    if len(looks) in (2, 3):
+        for w in wares:
+            w.name = "Tru Gri" if w.name == "True Grit" else w.name
+    return wares, gold, img
+
+
+Bot.see_wares = misread
+b = visit(g, pick("True Grit"))
+Bot.see_wares = real_see
+check("a card misread before the purchase is looked at again", (g.gold < 154, sum(c.name == "True Grit" for c in b.state.deck.cards)), (True, 1))
+g = Game()
 b = visit(g, pick())
 check("nothing to buy: out again", (g.gold, b.done, len(b.state.deck.cards)), (154, True, 10))
 g = Game(stuck=True)

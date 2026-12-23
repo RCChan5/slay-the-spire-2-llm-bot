@@ -2679,13 +2679,22 @@ class Bot:
                  buys=[b.__dict__ for b in buys], why=why)
         for b in buys:
             want = offered[b.kind][b.index]
-            wares, gold, img = self.see_wares()
-            if not wares:
-                return False  # another screen is up: the main loop deals with it, then comes back here
-            now = next((w for w in wares if (w.kind, w.slot) == (want.kind, want.slot)), None)
-            if (now is None or gold is None or now.price > min(gold, want.price)
-                    or (now.kind == "card" and now.name != want.name)):
+            for look in range(3):  # one look can misread a name, a price or the gold (Inflame, run 11)
+                wares, gold, img = self.see_wares()
+                if not wares:
+                    return False  # another screen is up: the main loop deals with it, then comes back here
+                now = next((w for w in wares if (w.kind, w.slot) == (want.kind, want.slot)), None)
+                sure = (now is not None and gold is not None and now.price <= min(gold, want.price)
+                        and (now.kind != "card" or now.name == want.name))
+                if sure:
+                    break
+                read = "not there" if now is None else f"{now.name or now.kind} for {now.price}"
+                self.say(f"  {b.name} for {want.price}: now read as {read}, with {gold} gold")
+                pause(0.5)
+            if not sure:
                 self.say(f"  {b.name}: no longer as it was read; left")
+                self.log(kind="shop_left", name=b.name, price=want.price, read=read, gold=gold)
+                self.save_shot(img, "shop_left")
                 continue
             if not self.buy(want, now.price, gold, b.target):
                 self.save_shot(self.frame(), "shop_failed")
