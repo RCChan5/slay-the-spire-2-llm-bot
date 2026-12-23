@@ -229,13 +229,17 @@ def read_combat(lines: list[Line], W: int, H: int) -> Combat | None:
     if energy is None or hp is None:
         return None
 
-    # Player's bar is the leftmost health bar; enemies are the rest.
+    # The player's bar shows the same HP as the top bar. It is not always the leftmost: Crusher stands left of the
+    # player (run 16). Only when no bar fits, because it was misread, is it the leftmost.
     bars.sort(key=lambda b: b[2])
     player_x, bar_y = 0.25, 0.698
     enemies: list[Enemy] = []
-    if bars and bars[0][2] < 0.45:
-        player_x, bar_y = bars[0][2:]
-        bars = bars[1:]
+    own = next((b for b in bars if b[:2] == (hp, max_hp)), None) or next((b for b in bars if b[1] == max_hp and b[2] < 0.6), None)
+    if own is None and bars and bars[0][2] < 0.45:
+        own = bars[0]
+    if own is not None:
+        player_x, bar_y = own[2:]
+        bars.remove(own)
     for a, b, fx, fy in bars:
         enemies.append(Enemy(a, b, fx, fy))
 
