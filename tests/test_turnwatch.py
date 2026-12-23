@@ -155,6 +155,38 @@ for _ in range(2):
     f.end_turn()
 check("awake again two turns later", f.double_in, 0)
 
+# ---------- Unmovable (run 8)
+def unmovable(w, turn, *cards, bases, block=0, **statuses):
+    c = fight(turn, cards, 60, 40)
+    c.block, c.statuses = block, {"Unmovable": 1, **statuses}
+    w.see(c)
+    c.double_in, c.double_every = w.doubles_in([])
+    w.mark(c, [None], list(bases))
+    return c
+
+
+w = TurnWatch()
+c = unmovable(w, 8, defend(5), shrug(16), bases=(5, 8))
+check("a text from before and one from after the doubling", [x.effects.block for x in c.hand], [5, 8])
+check("the first one counts double: 16 + 5", plan_turn(c).block_after, 21)
+w.played(c, 1)
+c = unmovable(w, 8, defend(5), bases=(5,), block=16)
+check("the second one does not", plan_turn(c).block_after, 21)
+w.end_turn(fight(8, [], energy=0))
+c = unmovable(w, 9, defend(12), defend(12), bases=(5, 5), Dexterity=1)
+check("next turn, with Dexterity: 12 + 6", ([x.effects.block for x in c.hand], plan_turn(c).block_after), ([6, 6], 18))
+check("Speed Potion: Defend shows 22", unmovable(TurnWatch(), 4, defend(22), bases=(5,), Dexterity=6).hand[0].effects.block, 11)
+c = fight(3, [card("Unmovable", 2, "The first time you gain Block from a card each turn, double the amount gained.", "Power"),
+              defend()], 60, 40)
+check("Unmovable and then a Defend in one turn", (names(c, plan_turn(c)), plan_turn(c).block_after), (["Unmovable", "Defend"], 10))
+f = la.Fight(rules, [la.Foe(None, 60, 60)], random.Random(1), 60, 80, ["Defend"] * 5)
+f.powers, f.hand = {"double": 1}, ["Defend", "Defend"]
+check("the turns played ahead plan with it", plan_turn(f.view()).block_after, 0)
+f.foes[0].shown = (30, 1)
+check("and count it once", plan_turn(f.view()).block_after, 15)
+f.play(0, None)
+check("then no more", (f.block, plan_turn(f.view()).block_after), (10, 15))
+
 # ---------- relics and their fakes
 real_data = cx._data
 TABLE = {"anchor": {"name": "Anchor", "text": "Start each combat with 10 Block."},

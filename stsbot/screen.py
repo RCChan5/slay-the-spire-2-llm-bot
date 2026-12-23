@@ -84,6 +84,8 @@ class Combat:
     status_slots: list[tuple[float, float, int]] = field(default_factory=list)
     tender: bool = False  # each card played lowers Strength and Dexterity by 1 until the end of the turn
     double_in: int | None = None  # turns until the next block card is doubled (0: now, None: never; turnwatch.py)
+    unmovable: bool = False  # Unmovable is in play: the first block card of each turn is doubled
+    guarded: bool = False  # a card has given block this turn
     double_every: int = 0  # turns that doubling then sleeps (0: it does not come back)
     relics: Rules = NONE  # what the relics do in a fight (relicrules.py)
     attacks: int = 0  # Attacks, Skills and all cards played this turn, and Powers this fight
@@ -141,7 +143,8 @@ def screen_kind(lines: list[Line], W: int, H: int) -> str:
         return "remove_select"
     if re.search(r"choose a card(?!\s*to\b)", texts):
         return "card_choice"
-    if "loot!" in texts or texts.startswith("loot") or " | loot" in texts:
+    # "Mugged..." is the title when a thief got away with gold (Gremlin Merc, run 9).
+    if "loot!" in texts or texts.startswith("loot") or " | loot" in texts or re.search(r"(^|\| )mugged\b", texts):
         return "loot"
     if "legend" in texts and "unknown" in texts:
         return "map"
@@ -315,10 +318,16 @@ def parse_intent_tooltip(text: str) -> tuple[bool | None, int, int]:
     say: an unread tooltip once counted as "not an attack", and the bot died without blocking."""
     if re.search(r"\bdoing\s*nothing\b|\bsleeping\b", text, re.I):  # its powers' texts may name attacks and damage
         return False, 0, 1
-    dmg = re.search(r"(\d+)\s*damage", text)
-    attack = True if dmg or re.search(r"\battack", text, re.I) else False if re.search(r"\bintends?\b", text, re.I) else None
-    hits = re.search(r"(\d+)\s*times", text)
-    return attack, int(dmg.group(1)) if dmg else 0, int(hits.group(1)) if hits else 1
+    # Only what it intends counts: beside it may stand the tooltip of a power ("Increases attack damage by 2.", which
+    # made the Knowledge Demon attack when it did not).
+    m = re.search(r"\bintends?|\bto\s+attack\b|\battack\s*for\b", text, re.I)  # "intends" may be cut off
+    if m is None:
+        return None, 0, 1
+    says = text[m.start():]
+    dmg = re.search(r"\bfor\s*(\d+)|(\d+)\s*damage", says)
+    attack = bool(dmg or re.search(r"\battack", says, re.I))
+    hits = re.search(r"(\d+)\s*times", says)
+    return attack, int(dmg.group(1) or dmg.group(2)) if dmg else 0, int(hits.group(1)) if hits else 1
 
 
 def join_text(lines: list[Line], H: int, tol: float = 0.009) -> str:

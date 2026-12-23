@@ -291,8 +291,8 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
              f"Incoming damage this enemy turn: {incoming} (read from the intents on screen)"
              + (". Nothing is attacking: spend the turn on damage, Powers and setup, not block." if incoming == 0 else "."),
              "", "Hand:"]
-    if c.double_in == 0:
-        lines.insert(2, "The FIRST block card you play now gives DOUBLE its block (a relic), the others do not: play the one "
+    if c.double_in == 0 or c.unmovable and not c.guarded:
+        lines.insert(2, "The FIRST block card you play now gives DOUBLE its block, the others do not: play the one "
                         "with the most block first.")
     if c.plays_left < 99:
         lines.insert(2, f"You can play only {c.plays_left} more card(s) this turn: choose the ones that matter most.")

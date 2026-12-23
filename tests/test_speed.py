@@ -171,6 +171,28 @@ check("intent tooltips: attack, other, unread", [parse_intent_tooltip(t)[0] for 
     "Aggressive This enemy intends to Attack for 15 damage.", "This enemy intends to gain Block.", "", "Bowlbug",
     "Sleeping zz This enemy is doing nothing this turn. Slumber Awakens upon taking attack damage 3 times.")],
       [True, False, None, None, False])
+check("a power's text beside it is no intent", [parse_intent_tooltip(t) for t in (
+    "Increases attack damage by 2. 203/379 Knowledge Demon", "Thorns Deals 5 damage when attacked.",
+    "Strength Increases attack damage by 2. Aggressive This enemy intends to Attack for 7 damage 3 times.")],
+      [(None, 0, 1), (None, 0, 1), (True, 7, 3)])
+check("a cut-off tooltip of an attack", parse_intent_tooltip("s to Attack 14/140 Terror Eel"), (True, 0, 1))
+
+
+def blind(looks, last_turn=3, name="Bowlbug"):
+    """Looks at a fight in which no enemy is read: what the bot does each time, and the enemies it then counts on."""
+    b = Bot.__new__(Bot)
+    b.name_cache, b.blind, b.fighting, b.say = {(0.7, 20): name}, 0, True, lambda m: None
+    b.last_fight = _C(46, 88, 0, 3, 3, last_turn, [], [_E(4, 20, 0.7, 0.7, 15, 1), _E(0, 20, 0.5, 0.7)])
+    out = []
+    for _ in range(looks):
+        c = _C(46, 88, 0, 3, 3, 4, [], [])
+        out.append(b.nobody_there(c))
+    return out, [(e.hp, e.incoming) for e in c.enemies]
+
+
+botmod.pause = lambda s: None
+check("no enemy read: three more looks, then the last one's", [blind(1), blind(4), blind(4, last_turn=1), blind(1, name="Waterfall Giant")],
+      [([True], []), ([True] * 3 + [False], [(4, 0)]), ([True] * 3 + [False], []), ([False], [])])
 real_red = botmod.red_icon
 
 
@@ -240,6 +262,26 @@ check("the last campfire: on to the boss", map_choice([fire, Room("rest", 0.4, 0
 check("the boss click did nothing: back to the campfire", map_choice([fire], tries=1), ["back"])
 check("rooms above that cannot be entered: back to the campfire", map_choice([fire, Room("elite", 0.5, 0.4, 0.9)]), ["back"])
 
+def closed_room(failures, there=True):
+    """The planned room cannot be entered: (what the map step gets, whether it plans again, whether it counts as closed)."""
+    b, rooms = Bot.__new__(Bot), [Room("elite", 0.6, 0.4, 0.9, reachable=True), Room("enemy", 0.5 if there else 0.8, 0.4, 0.9)]
+    b.state = NS(route=[{"kind": "enemy", "x": 0.5, "y": 0.4}], route_pos=0, route_map=[], save=lambda: None)
+    b.say, b.log, b.move, b.save_shot, b.sync_route = lambda m: None, lambda **k: None, *[lambda *a: None] * 3
+    b.frame, b.force_replan, b.route_failures = lambda: None, False, failures
+    saved = botmod.read_map, botmod.mapfull, botmod.pause
+    botmod.read_map, botmod.mapfull, botmod.pause = lambda img: NS(rooms=rooms), NS(view_offset=lambda *a: 0.0), lambda s: None
+    out = b.walk_route()
+    botmod.read_map, botmod.mapfull, botmod.pause = saved
+    return out, b.force_replan, b.room_closed
+
+
+check("a closed room: plan again once, then choose from the screen", [closed_room(0), closed_room(1), closed_room(5)],
+      [(False, True, True), (None, False, True), (None, False, True)])
+
+
+check("a room that was not read is not closed", closed_room(0, there=False), (False, True, False))
+
+
 def asks_llm(kind, secs, in_fight=False, thought=0.0):
     """Has the LLM been asked what to press after this many seconds on one screen?"""
     b, asked = Bot.__new__(Bot), []
@@ -273,8 +315,8 @@ def asks_idle(kind, secs, thought=0.0):
 
 
 check("text that flickers does not hide a screen where nothing works", [asks_idle(*a) for a in (
-    ("card_choice", 91), ("card_choice", 60), ("card_choice", 130, 60), ("combat", 200), ("map", 200))],
-      [True, False, False, False, False])
+    ("card_choice", 91), ("card_choice", 60), ("card_choice", 130, 60), ("combat", 200), ("map", 200), ("unknown", 91))],
+      [True, False, False, False, False, True])
 
 # "Choose 2 cards to Remove." (the Amalgamator event), as read on the Mac.
 def card_at(x, name):

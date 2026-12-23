@@ -112,7 +112,7 @@ class Fight:
         self.max_energy = self.energy = energy
         self.block = self.strength = self.dexterity = self.vuln = self.weak = self.frail = 0
         self.powers: dict[str, int] = {}  # POWERS in play
-        self.doubled = False  # Unmovable has done its work this turn
+        self.doubled = False  # a card has given block this turn: Unmovable has done its work
         self.keeps_block = False
         self.attacks = 0  # Attacks played this turn (Stomp gets cheaper with each)
         self.tender = False  # each card lowers Strength and Dexterity by 1 until the end of the turn
@@ -191,10 +191,12 @@ class Fight:
         self.pull(cards)
 
     def gain_block(self, n: int, card: bool = False) -> None:
-        if card and n and self.powers.get("double") and not self.doubled:
-            n, self.doubled = 2 * n, True
-        if card and n and self.double_in == 0:
-            n, self.double_in = 2 * n, self.double_every or None
+        if card and n:
+            twice = self.powers.get("double") and not self.doubled
+            self.doubled = True
+            n = 2 * n if twice else n
+            if self.double_in == 0:
+                n, self.double_in = 2 * n, self.double_every or None
         self.block += n
         foes = [f for f in self.foes if f.hp > 0]
         if n and foes and self.powers.get("jugger"):
@@ -276,6 +278,7 @@ class Fight:
                                                         ("Thorns", f.thorns), ("Vital Spark", f.spark)) if n}))
         return Combat(self.hp, self.max_hp, self.block, self.energy, self.max_energy, self.turn, hand, foes,
                       statuses=dict(self.curses), tender=self.tender, double_in=self.double_in,
+                      unmovable=bool(self.powers.get("double")), guarded=self.doubled,
                       double_every=self.double_every, relics=self.relics, attacks=self.attacks, skills=self.skills,
                       played=self.played, powers=self.power_cards, exhausted=self.spent, rage=self.rage)
 
@@ -487,6 +490,9 @@ def from_screen(c: Combat, deck, states: list[set], names: list[str], rng: rando
     f.double_in, f.double_every = c.double_in, c.double_every
     f.vuln, f.weak, f.frail = s.get("Vulnerable", 0), s.get("Weak", 0), s.get("Frail", 0)
     f.powers = {k: s[shown] or 1 for k, (_, shown) in POWERS.items() if shown in s}
+    if c.unmovable:
+        f.powers["double"] = 1
+    f.doubled = c.guarded
     f.keeps_block = "Barricade" in s
     f.curses = {k: s[k] for k in CURSES if s.get(k)}
     f.hand = [h.name for h in c.hand]
