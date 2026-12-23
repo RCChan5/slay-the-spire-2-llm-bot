@@ -11,6 +11,8 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
+from . import ideas
+
 ROOT = Path(__file__).resolve().parent.parent
 CONTEXT = ROOT / "context"
 
@@ -82,15 +84,20 @@ def tier(name: str) -> str | None:
 
 
 @lru_cache(maxsize=1)
-def _win_rates() -> dict:
-    return _load("ironclad_win_rates.json")  # {"average": 25.6, "cards": {name: percent}}
+def _pick_rates() -> dict:
+    return _load("ironclad_pick_rates.json").get("cards", {})  # name: [won % when taken, runs, won % when skipped, runs]
 
 
-def win_rate(name: str) -> tuple[float, float] | None:
-    """(how many percent of real players' Ironclad runs with this card were won, the same for the middle card)"""
-    c, d = card(name), _win_rates()
-    rate = d.get("cards", {}).get(c["name"]) if c else None
-    return (rate, d["average"]) if rate is not None else None
+def rated() -> bool:
+    """Whether what taking a card did for real players takes the place of the tiers."""
+    return ideas.on("winrates") and bool(_pick_rates())
+
+
+def pick_rate(name: str) -> tuple[float, float] | None:
+    """(percent of real players' runs won when the card was offered and taken, the same when it was offered and skipped)"""
+    c = card(name)
+    r = _pick_rates().get(c["name"]) if c else None
+    return (r[0], r[2]) if r else None
 
 
 def monster(name: str) -> dict | None:
@@ -128,18 +135,21 @@ def relic_in(tooltip: str) -> dict | None:
     return None
 
 
-def card_line(name: str) -> str:
-    """One line for a prompt: name, cost, type, tier, rules text (the upgraded text for "+" names)."""
+def card_line(name: str, rate: bool = False) -> str:
+    """One line for a prompt: name, cost, type, tier, rules text (the upgraded text for "+" names). With the switch
+    "winrates" there are no tiers; rate then adds what taking the card did for real players, where that is known."""
     c = card(name)
     if c is None:
         return f"{name}: (not in the card list)"
     up = name.strip().endswith("+")
     cost = c.get("cost_upgraded" if up else "cost")
     text = c.get("text_upgraded" if up else "text") or ""
-    t = tier(name)
+    t = None if rated() else tier(name)
+    r = pick_rate(name) if rate and rated() else None
     text = " ".join(text.split())  # one line: a two-line card text read as two prompt lines
     return (f"{name}: cost {cost if cost is not None else 'unplayable'}, {c.get('type', '?')}"
-            + (f", tier {t}" if t else "") + f". {text}")
+            + (f", tier {t}" if t else "") + f". {text}"
+            + (f" [real runs: {r[0]:.0f}% won when it was taken, {r[1]:.0f}% when skipped: {r[0] - r[1]:+.0f}]" if r else ""))
 
 
 @lru_cache(maxsize=1)

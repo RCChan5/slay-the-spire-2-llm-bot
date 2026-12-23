@@ -662,17 +662,19 @@ def deck_stats(deck) -> str:
             f"{scaling} scale (Strength or Powers).")
 
 
-WIN_RATE_HINT = ("(Win rates come from real players' runs that held the card, all builds mixed. They say more than a tier when two "
-                 "cards fit the deck equally well; the build and what the deck lacks still come first.)")
-
-
-def win_rate_note(name: str) -> str:
-    r = cx.win_rate(name)
-    return f" [real runs with it: {r[0]:.0f}% won, middle card {r[1]:.0f}%]" if r else ""
+# With the switch "winrates": no tiers, but what taking a card did for real players.
+PICK_SYSTEM_RATES = PICK_SYSTEM.replace("(front-loaded damage and AoE, S and A tier first)", "(front-loaded damage and AoE)").replace(
+    "Never take D or F tier cards unless they are core to the current build.",
+    "Do not take a card that real players won clearly less often with (3 points or more) unless the build or an urgent gap "
+    "needs it.")
+PICK_RATE_HINT = (
+    "(The number after a card compares real players' runs: those that took it when it was offered against those that skipped it, "
+    "all builds mixed. A difference under 3 is noise. Use these numbers wherever the guide speaks of tiers. A card the "
+    "committed build is made of is worth more than its number; a card without its partners in this deck is worth less.)")
 
 
 def block_build_note(offers, deck, build: str, committed_at: int | None) -> str:
-    """Barricade was offered twice in 16 runs and declined twice, and Body Slam was always judged alone (D tier): what the
+    """Barricade was offered twice in 16 runs and declined twice, and Body Slam was always judged alone: what the
     two are worth for this deck. "" if neither matters now."""
     if committed_at and "barricade" not in build.lower():
         return ""
@@ -682,7 +684,7 @@ def block_build_note(offers, deck, build: str, committed_at: int | None) -> str:
         return (f"(Barricade is what the block build starts from, and it is rarely offered. The deck has {n} block cards besides "
                 "Defend" + ("; that is enough of a start: take it unless another card is clearly better.)" if n >= 3 else ".)"))
     if "Body Slam" in names and "Barricade" in held:
-        return "(The deck has Barricade: Body Slam hits for all the block kept from turn to turn. A key card here, whatever its tier.)"
+        return "(The deck has Barricade: Body Slam hits for all the block kept from turn to turn. A key card here, whatever its rating.)"
     return ""
 
 
@@ -705,11 +707,9 @@ def pick_prompt(offers, deck, floor: int, build: str, committed_at: int | None, 
         lines.append("Relics: " + "; ".join(cx.relic_line(r) or r for r in relics))
     at = len(lines)
     lines += ["", "Offered cards:"]
-    rates = ideas.on("winrates")
-    for o in offers:
-        lines.append(f"- {cx.card_line(o.name)}" + (win_rate_note(o.name) if rates else ""))
-    if rates and any(cx.win_rate(o.name) for o in offers):
-        lines.append(WIN_RATE_HINT)
+    lines += [f"- {cx.card_line(o.name, rate=True)}" for o in offers]
+    if cx.rated() and any(cx.pick_rate(o.name) for o in offers):
+        lines.append(PICK_RATE_HINT)
     if note := block_build_note(offers, deck, build, committed_at):
         lines.append(note)
     if not can_skip:
@@ -730,7 +730,7 @@ class PickChoice:
 def decide_pick(offers, deck, floor: int, build: str, committed_at: int | None, can_skip: bool, hp: int,
                 max_hp: int, fallback_pick: int | None, relics: list[str] = (),
                 notes: list[str] = ()) -> PickChoice:
-    ans = llm.ask(PICK_SYSTEM, pick_prompt(offers, deck, floor, build, committed_at, can_skip, hp, max_hp, relics,
+    ans = llm.ask(PICK_SYSTEM_RATES if cx.rated() else PICK_SYSTEM, pick_prompt(offers, deck, floor, build, committed_at, can_skip, hp, max_hp, relics,
                                              notes),
                   kind=f"card pick, floor {floor}", careful="pick" in llm.CAREFUL_FOR)
     if isinstance(ans, dict):
@@ -1046,7 +1046,7 @@ def shop_prompt(shop: sh.Shop, run: sh.ShopRun, rules: sh.ShopPlan, relic: str |
     for b in sh.wares(shop, run):
         if b.kind == "card":
             o = shop.cards[b.index]
-            known = cx.card_line(o.name) if cx.card(o.name) else f"{o.name}: cost {o.cost}, {o.kind}. {o.text}"
+            known = cx.card_line(o.name, rate=True) if cx.card(o.name) else f"{o.name}: cost {o.cost}, {o.kind}. {o.text}"
         elif b.kind == "relic":
             known = "Relic " + (cx.relic_line(b.name) or f"{b.name}: {shop.relics[b.index].text}")
         elif b.kind == "potion":
@@ -1054,6 +1054,8 @@ def shop_prompt(shop: sh.Shop, run: sh.ShopRun, rules: sh.ShopPlan, relic: str |
         else:
             known = f"{sh.REMOVAL}: removes {b.target} from the deck"
         lines.append(f"- {known} PRICE {b.price}" + ("" if b.price <= run.gold else " (too expensive)"))
+    if cx.rated() and any(cx.pick_rate(o.name) for o in shop.cards):
+        lines.append(PICK_RATE_HINT)
     if relic:
         lines.append(f"\nOf the relics you can afford, {relic} fits this deck best.")
     lines.append("\nThe built-in rules would buy: " + (", ".join(b.name for b in rules.buys) or "nothing") + ".")

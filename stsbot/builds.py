@@ -79,6 +79,9 @@ def tier_value(name: str) -> float | None:
     the built-in list."""
     base = name.rstrip("+")
     from . import context as cx
+    if cx.rated() and (r := cx.pick_rate(base)):
+        # What taking it did for real players, on the same scale: 0 points are an average card.
+        return min(8.5, max(2.0, 5.0 + 0.35 * (r[0] - r[1]))) + (0.8 if name.endswith("+") else 0.0)
     t = cx.tier(base) if cx.available() else None
     if t == "F":
         t = "D"
