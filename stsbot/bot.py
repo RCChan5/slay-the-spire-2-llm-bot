@@ -1942,7 +1942,8 @@ class Bot:
             st = self.state
             lc = decide_pick(offers, st.deck, st.floor, st.build, st.build_floor, can_skip, st.hp or 1,
                              st.max_hp or 1, ch.pick, self.relics, st.notes.run_lines())
-            if lc.build != st.build:
+            commits = lc.build != "flexible" and st.floor >= 4 and not st.build_floor  # also a build named before floor 4
+            if lc.build != st.build or commits:
                 if lc.build != "flexible" and st.floor >= 4:
                     st.build_floor = st.floor  # committed (or a commitment with no pieces changed): it sticks
                 self.say(f"  build: {st.build} -> {lc.build}" + (" (committed)" if st.build_floor else ""))
