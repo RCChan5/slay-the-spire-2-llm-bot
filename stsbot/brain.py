@@ -143,7 +143,7 @@ FIGHT_SYSTEM = """You are playing Slay the Spire 2 as the Ironclad. Decide the o
 
 Rules, in priority order:
 1. Avoid losing HP. If enemies will attack, block enough to take as little damage as possible, unless killing an attacker this turn prevents at least as much damage as blocking would.
-2. Spend all energy and play every useful card by the end of the turn. Only hold a card if playing it is harmful (for example self-damage that would leave HP unsafe).
+2. Spend all energy and play every useful card by the end of the turn. Only hold a card if playing it is harmful (for example self-damage that would leave HP unsafe, or an attack that wakes a sleeping enemy).
 3. Play Powers first unless lethal or a big incoming attack needs an answer now. Play draw cards before spending energy on attacks.
 4. Apply Vulnerable before attacks; finish enemies that can die.
 5. Only play cards that are in the hand and whose cost fits the energy left. Unplayable cards cannot be played.
@@ -242,6 +242,13 @@ def _enemy_lines(c: Combat, names: list[str]) -> list[str]:
         if "Intangible" in e.statuses:
             out.append("   INTANGIBLE: every hit on it deals only 1 damage this turn. Spend the energy on block, Powers and "
                        "getting rid of bad cards; keep big attacks for later.")
+        asleep = e.statuses.get("Asleep", 0)
+        if asleep > 1:
+            out.append(f"   ASLEEP {asleep}: it does nothing for {asleep} turns unless it loses HP, which wakes it at once. Do NOT "
+                       "attack it now: these turns are free for Powers and card draw. Damage that its block takes does not "
+                       "wake it. Ending the turn with energy left is fine.")
+        elif asleep:
+            out.append("   ASLEEP 1: it wakes after this turn anyway, so attack it now with everything.")
         thorns = e.statuses.get("Thorns", 0)
         if thorns:
             out.append(f"   THORNS {thorns}: every hit of an Attack on it costs you {thorns} HP, the killing one too, and a "
@@ -289,7 +296,9 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
     lines = [f"Turn {c.turn}. HP {c.hp}/{c.max_hp}, block {c.block}, energy {c.energy}/{c.max_energy}."
              + (f" Your statuses: {', '.join(f'{k} {v}' for k, v in c.statuses.items())}." if c.statuses else ""),
              f"Incoming damage this enemy turn: {incoming} (read from the intents on screen)"
-             + (". Nothing is attacking: spend the turn on damage, Powers and setup, not block." if incoming == 0 else "."),
+             + ("." if incoming else ". Nothing is attacking: spend the turn on Powers, card draw and setup; block is not needed."
+                if any(e.hp > 0 and e.statuses.get("Asleep", 0) > 1 for e in c.enemies)
+                else ". Nothing is attacking: spend the turn on damage, Powers and setup, not block."),
              "", "Hand:"]
     if c.double_in == 0 or c.unmovable and not c.guarded:
         lines.insert(2, "The FIRST block card you play now gives DOUBLE its block, the others do not: play the one "

@@ -254,7 +254,9 @@ lost HP it could have blocked (turns where it lost more than the plan predicted)
 campfire choices (rest or upgrade), potion use, and what killed it. Be concrete: name cards, enemies, floors.
 State only facts the story shows: do not invent builds, upgrades, relics or cards that are not in it. The line "How it
 died" is certain: when it names a cause, one lesson must be about that. An
-enemy whose Strength rises over the fight is scaling: the lesson there is usually to kill it faster.
+enemy whose Strength rises over the fight is scaling: the lesson there is usually to kill it faster. But an enemy with
+Asleep (the Lagavulin Matriarch) wakes when it loses HP: attacking it on the first turns is a mistake, and the lesson is
+to play Powers and draw while it sleeps.
 
 Reply with JSON only:
 {"summary": "<two sentences on what happened>",

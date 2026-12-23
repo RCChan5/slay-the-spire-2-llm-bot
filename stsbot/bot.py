@@ -2277,9 +2277,9 @@ class Bot:
             text = " ".join(l.text for l in lines)
             self.say(f"game over screen: {text[:120]}")
             won = bool(re.search(r"\bvictory\b", text, re.I))
-            self.log(kind="game_over", floor=self.state.floor, hp=self.state.hp, deck=len(self.state.deck.cards),
-                     won=won, version=VERSION, off=sorted(ideas.off))
-            if not self.state.reviewed:
+            if not self.state.reviewed:  # once per run, also when the bot is started again on this screen
+                self.log(kind="game_over", floor=self.state.floor, hp=self.state.hp, deck=len(self.state.deck.cards),
+                         won=won, version=VERSION, off=sorted(ideas.off))
                 runlog.add(self.state, won)
             if self.use_llm and not self.state.reviewed:
                 # The user's rule: after every run (death or win) the LLM learns from the log.

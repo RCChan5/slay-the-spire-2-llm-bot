@@ -86,7 +86,7 @@ def card_rule(name: str, saved: tuple[str, str] | None = None) -> CardRule | Non
 
 class Foe:
     __slots__ = ("m", "hp", "max_hp", "block", "strength", "vuln", "weak", "state", "shown", "steam", "fuse", "ghost",
-                 "thorns", "spark")
+                 "thorns", "spark", "asleep", "dazed", "plating")
 
     def __init__(self, m: dict | None, hp: int, max_hp: int, state: str | None = None):
         self.m, self.hp, self.max_hp, self.state = m, hp, max_hp, state
@@ -95,6 +95,9 @@ class Foe:
         self.ghost = 0  # Intangible: turns in which every hit on it deals 1
         self.thorns = 0  # damage to the player for every hit of an Attack
         self.spark = 0  # Vital Spark: what a Skill adds to every enemy hit this turn
+        self.asleep = 0  # Asleep: turns until it wakes by itself; losing HP wakes it at once
+        self.dazed = False  # woken this turn: it does nothing until the next one
+        self.plating = 0  # block at the end of its turn, one less each time
         self.fuse = 0  # fallen: the player's turns until it explodes
         self.shown: tuple[int, int] | None = None  # this turn's attack as read on screen: (damage, hits)
 
@@ -210,6 +213,8 @@ class Fight:
         soak = min(f.block, d)
         f.block -= soak
         f.hp -= d - soak
+        if f.asleep and d > soak:
+            f.asleep, f.dazed = 0, True
         if f.hp <= 0 and f.steam and not f.fuse:
             f.fuse = 2  # it does nothing this turn and explodes at the end of the next one
 
@@ -249,6 +254,8 @@ class Fight:
         return damage + self.taint if damage else 0, hits
 
     def _attack(self, f: Foe) -> tuple[int, int]:
+        if f.asleep or f.dazed:
+            return 0, 1
         if f.shown is not None:
             return f.shown
         more = (0.75 if f.weak else 1.0) * (1.5 if self.vuln else 1.0)
@@ -278,7 +285,7 @@ class Fight:
                 continue
             foes.append(Enemy(max(0, f.hp), f.max_hp, 0.0, 0.0, damage, hits, block=f.block,
                               statuses={k: n for k, n in (("Vulnerable", f.vuln), ("Intangible", f.ghost),
-                                                        ("Thorns", f.thorns), ("Vital Spark", f.spark)) if n}))
+                                                        ("Thorns", f.thorns), ("Vital Spark", f.spark), ("Asleep", f.asleep)) if n}))
         return Combat(self.hp, self.max_hp, self.block, self.energy, self.max_energy, self.turn, hand, foes,
                       statuses=dict(self.curses), tender=self.tender, double_in=self.double_in,
                       unmovable=bool(self.powers.get("double")), guarded=self.doubled,
@@ -395,8 +402,13 @@ class Fight:
                 hit = damage - soak
                 self.lost(min(hit, max(0, r.most_loss - (before - self.hp))) if r.most_loss else hit)
             f.shown = None
+            if f.plating:
+                f.block += f.plating
+                f.plating -= 1
+            f.dazed = False
+            quiet, f.asleep = f.asleep, max(0, f.asleep - 1)
             f.vuln, f.weak, f.ghost = max(0, f.vuln - 1), max(0, f.weak - 1), max(0, f.ghost - 1)
-            if f.m is not None and f.state is not None:
+            if f.m is not None and f.state is not None and not quiet:
                 self._effects(f, _move(f.m, f.state).get("effects") or [])
                 after = _enter(f.m, _states(f.m).get(f.state, {}).get("next"), f.state)
                 f.state = self.rng.choice(sorted(after)) if after else None
@@ -490,6 +502,9 @@ def from_screen(c: Combat, deck, states: list[set], names: list[str], rng: rando
         f.vuln, f.weak = e.statuses.get("Vulnerable", 0), e.statuses.get("Weak", 0)
         f.ghost = e.statuses.get("Intangible", 0)
         f.thorns, f.spark = e.statuses.get("Thorns", 0), e.statuses.get("Vital Spark", 0)
+        f.asleep, f.plating = e.statuses.get("Asleep", 0), e.statuses.get("Plating", 0)
+        if f.asleep:
+            f.state = None  # what it does once awake: the average of its moves
         f.steam = e.statuses.get(giant.POWER, 0) or (giant.Eruption.expected(c.turn) if name == giant.NAME else 0)
         f.shown = (e.intent_damage if e.incoming else 0, e.intent_hits)
         foes.append(f)
