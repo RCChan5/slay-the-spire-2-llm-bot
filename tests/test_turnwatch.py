@@ -416,5 +416,30 @@ check("cards that exhaust themselves: the known ones, and those whose text on sc
       [la.card_rule("Strike", ("Attack", t)).exhausts if cx.available() else e for t, e in
        (("Deal 6 damage.", False), ("Deal 6 damage. Exhaust.", True))], [False, True])
 
+# Run 20, the Queen: Foul Potion takes the player's block too, and her 99 Frail, Weak and Vulnerable are no misreads
+from stsbot.potions import make_potion
+w = TurnWatch()
+c = fight(2, [], 60, 28, energy=2)
+c.block = 7
+w.see(c)
+w.own_block(c)
+w.aimed(c, None, make_potion(0, "Foul Potion", "Deal 12 damage to ALL players and enemies.").effects)
+c.block = 0
+check("Foul Potion has taken the block", (w.own_block(c), c.block, w.hurt), ("", 0, True))
+QUEEN = {"name": "Queen", "moves": [{"id": "YOUR_MINE_MOVE", "effects": [
+    {"type": "apply_power", "power": p, "amount": 99, "target": "player"} for p in ("Frail", "Weak", "Vulnerable")]}]}
+w = TurnWatch()
+c = fight(3, [], 60, 28, energy=2)
+w.see(c)
+check("79 is a misread, and 99 from anyone else", [w.for_good("Frail", 79, [QUEEN]), w.for_good("Frail", 99, [None, {"name": "Nibbit"}]),
+                                                 w.for_good("Slippery", 99, [QUEEN]), w.until], [False, False, False, {}])
+check("99 from the Queen is right", w.for_good("Frail", 99, [None, QUEEN]), True)
+c.statuses["Frail"] = 99
+w.mark(c, [QUEEN], [])
+check("and the other two came with it", {k: c.statuses.get(k) for k in ("Frail", "Weak", "Vulnerable")}, {"Frail": 99, "Weak": 99, "Vulnerable": 99})
+c = fight(5, [], 60, 28, energy=2)
+w.mark(c, [QUEEN], [])
+check("still there when no icon is read", c.statuses.get("Weak"), 97)
+
 print(f"{passed} passed, {failed} failed")
 raise SystemExit(1 if failed else 0)

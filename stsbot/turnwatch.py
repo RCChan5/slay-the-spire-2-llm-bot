@@ -22,6 +22,7 @@ TENDER = "Tender"
 SMOGGY = "Smoggy"
 STUNS = ("Plow", "Shriek")  # the first time its HP falls to this number the enemy is stunned
 BACK_IN = 2  # Reattach: a part killed on turn 1 stands there again on turn 3 (seen in runs 6, 11 and 13)
+FOR_GOOD = 80  # a debuff this high lasts the whole fight (the Queen and the Terror Eel give 99); lower ones can be misreads
 DOUBLERS = {"Pael's Legion": 2, "Vambrace": 0}  # relic -> turns until it doubles again (0: not in this fight)
 
 
@@ -71,6 +72,7 @@ class TurnWatch:
         self.unchecked = False  # a card was played since the last look at the energy
         self.unpaid = 0  # cards in a row that should have cost energy and did not
         self.block_doubted = False  # the number read was lower than that, and the screen is looked at once more
+        self.until: dict[str, int] = {}  # debuffs that last the whole fight -> the turn they would end on
 
     def see(self, c: Combat) -> int | None:
         """Put the turn number right. Returns the number that was read if it was wrong."""
@@ -128,6 +130,20 @@ class TurnWatch:
         self.sloth |= self.chosen == "Sloth" or "Sloth" in c.statuses
         if self.sloth:
             c.statuses["Sloth"] = SLOTH
+
+    def for_good(self, name: str, n: int, monsters: list[dict | None]) -> bool:
+        """This number of a debuff on the player is no misread: an enemy here gives that much. The debuffs that come with
+        it are noted too, as not every icon in a long row is read (the Queen: 99 Frail, Weak and Vulnerable, run 20)."""
+        if n < FOR_GOOD:
+            return False
+        for x in (x for m in monsters if m for x in m.get("moves") or []):
+            much = {q["power"]: q["amount"] for q in x.get("effects") or [] if q.get("type") == "apply_power"
+                    and q.get("target") == "player" and (q.get("amount") or 0) >= FOR_GOOD}
+            if n <= much.get(name, 0):
+                for q in much:
+                    self.until.setdefault(q, (self.turn or 1) + n)
+                return True
+        return False
 
     def end_turn(self, c: Combat) -> None:
         self.ended = _hand(c), c.energy
@@ -265,6 +281,9 @@ class TurnWatch:
         """A card or potion was aimed at this enemy: the player looks at it now (Back Attack)."""
         if target is not None:
             self.aim = c.enemies[target].x
+        if effects is not None and effects.kind == "Potion" and effects.self_loss:  # Foul Potion: it hits the player's block too
+            self.hurt |= not self.block or self.block < effects.self_loss
+            self.block = None
         n = sum(bool(x) for x in (effects.vulnerable, effects.weak, effects.saps)) * effects.plays if effects is not None else 0
         for j, e in enumerate(c.enemies):
             if n and e.hp > 0 and (j == target or effects.all_enemies):
@@ -390,6 +409,8 @@ class TurnWatch:
     def mark(self, c: Combat, monsters: list[dict | None], bases: list[int]) -> None:
         """Fill in Tender and the doubled block. monsters: the enemies' data; bases: each card's block without statuses
         (0: not known). Block that shows doubled is put back to what the card itself gives."""
+        for p, t in self.until.items():
+            c.statuses[p] = max(1, t - c.turn)
         self.tender |= TENDER in c.statuses or c.turn > 1 and any(_gives(m, TENDER) for m in monsters if m)
         if self.tender:
             c.tender = True

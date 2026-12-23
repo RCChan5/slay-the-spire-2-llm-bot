@@ -767,7 +767,9 @@ class Bot:
                         same = [p for p, k in self.foresight.gained(c.turn, self.name_cache.get((round(x, 2), who.max_hp), ""),
                                                                     who.max_hp, x) if n in (k, k - 1) and p not in who.statuses]
                     name = same[0] if len(same) == 1 else None
-                if name in STATUS_CAP and n > STATUS_CAP[name]:
+                if name in STATUS_CAP and n > STATUS_CAP[name] and not (who is c and self.watch.for_good(name, n, [
+                        cx.monster(m) if (m := self.name_cache.get((round(e.x, 2), e.max_hp))) and cx.available() else None
+                        for e in c.enemies])):
                     self.say(f"  {name} {n} looks misread; counting it as 1")
                     n = 1
                 who.statuses[name or "?"] = who.statuses.get(name or "?", 0) + n
