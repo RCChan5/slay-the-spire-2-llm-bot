@@ -121,5 +121,19 @@ pulse = base.copy()
 pulse[710:730, 1270:1290] = (30, 30, 30)  # the room icon itself pulsing (dark, inside the ring)
 check("the room's own pulsing icon does not count", team_mark(base, pulse, 0.5, 0.5), 0)
 
+# A path is dots all the way; the ring and the arrow of the room the player is in are not one (runs 8 and 10).
+import cv2
+from stsbot.mapread import Room, path_dots
+page = np.full((1080, 1920, 3), (110, 140, 160), np.uint8)
+here = Room("enemy", 0.5, 0.6, 1.0, visited=True)
+there, nowhere = Room("elite", 0.56, 0.46, 1.0), Room("enemy", 0.5, 0.46, 1.0)
+cv2.circle(page, (960, 648), 42, (30, 30, 30), 8)  # the ring
+cv2.rectangle(page, (945, 590), (975, 615), (30, 30, 200), -1)  # the arrow
+for t in np.linspace(0, 1, 14):
+    cv2.circle(page, (int(960 + 115 * t), int(648 - 151 * t)), 5, (40, 40, 40), -1)
+check("ring and arrow make no path, dots do", [path_dots(page, here, r) >= 0.3 for r in (nowhere, there)], [False, True])
+check("without knowing the ring it looked like one", path_dots(page, Room("enemy", 0.5, 0.6, 1.0), nowhere) >= 0.3, True)
+check("323 gold (run 10): a shop counts as much as an elite", (pp.rich(279), 6 <= pp.rich(323) < 9, pp.rich(1000)), (0.0, True, 16.0))
+
 print(f"test_pathplan: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

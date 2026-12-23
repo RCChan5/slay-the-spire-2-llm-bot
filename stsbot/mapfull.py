@@ -110,6 +110,7 @@ def build(frames: list[np.ndarray], offsets: list[float], min_path: float = 0.3)
                 rooms.append(Room(r.kind, r.x, my, r.score, r.dark, r.reachable, r.visited))
                 seen_in.append([(f, r)])
             else:
+                r.visited = rooms[match].visited
                 seen_in[match].append((f, r))
     # Rows: rooms within ROW_GAP of each other in map y, bottom first (largest y first).
     order = sorted(range(len(rooms)), key=lambda i: -rooms[i].y)

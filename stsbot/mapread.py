@@ -113,16 +113,21 @@ def rows_of(rooms: list[Room], gap: float = 0.07) -> list[list[int]]:
     return rows
 
 
-def path_dots(img: np.ndarray, a: Room, b: Room, skip: float = 0.017) -> float:
-    """Share of points along the straight line a -> b (icons left out) that sit on a dark dot."""
+ICON, RINGED = 0.017, 0.034  # how much of a path's end the room itself covers, as a share of the width
+
+
+def path_dots(img: np.ndarray, a: Room, b: Room) -> float:
+    """Share of points along the straight line a -> b (icons left out) that sit on a dark dot. A visited room's ink
+    ring and the red arrow over the current one are left out too: they counted as dots, and made paths of nothing
+    (runs 8 and 10 planned a way that did not exist)."""
     H, W = img.shape[:2]
     g = _gray(img)
     ax, ay, bx, by = a.x * W, a.y * H, b.x * W, b.y * H
     length = float(np.hypot(bx - ax, by - ay))
     if length < 1:
         return 0.0
-    s0 = skip * W / length
-    ts = np.linspace(s0, 1 - s0, 60)
+    s0, s1 = ((RINGED if r.visited else ICON) * W / length for r in (a, b))
+    ts = np.linspace(s0, 1 - s1, 60)
     hit = 0
     for t in ts:
         x, y = int(ax + (bx - ax) * t), int(ay + (by - ay) * t)

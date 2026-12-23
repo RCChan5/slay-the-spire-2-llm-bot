@@ -159,8 +159,9 @@ def facts(nodes: list[Node], path: list[int], st: State) -> Route:
 
 def rich(gold: int) -> float:
     """What a shop on the route is worth more with much gold: gold left at the end of the run is lost. (Run 8 of
-    2026-12-22 died with 1000 on a route without a shop, 12 points ahead of one that had it.)"""
-    return min(16.0, max(0.0, (gold - RICH) / 30))
+    2026-12-22 died with 1000 on a route without a shop, 12 points ahead of one that had it; run 10 with 416, after
+    passing by a shop with 323.) From RICH on it buys about as much as an elite gives."""
+    return 0.0 if gold < RICH else min(16.0, 6.0 + (gold - RICH) / 25)
 
 
 def score(r: Route, st: State) -> Route:
@@ -273,8 +274,10 @@ def route_prompt(routes: list[Route], st: State, deck_note: str, notes: list[str
     lines = [guide_text(st.act), "",
              *(["HP is below 75%: the player's rule is to head for a campfire and heal. Prefer the route that reaches "
                 "a campfire soonest with the fewest fights (and no elite) before it.", ""] if low else []),
-             *([f"{st.gold} gold is a lot, and it is worth nothing once the run ends. Prefer a route with a shop unless the "
-                "HP is too low to get there.", ""] if st.gold >= RICH and any(r.shops for r in routes) else []),
+             *([f"{st.gold} gold is a lot, and it is worth nothing once the run ends. Do not save it for the next "
+                "act: most runs so far died with hundreds of gold unspent, often to the boss of this act, which a relic, a "
+                "potion and a better card would have helped to beat. Prefer a route with a shop unless the HP is too low to "
+                "get there.", ""] if st.gold >= RICH and any(r.shops for r in routes) else []),
              f"Act {st.act}. HP {st.hp}/{st.max_hp}, gold {st.gold}. Deck: {deck_note} "
              f"({'strong' if st.strong else 'weak'} for now). Normal fights already taken this act: "
              f"{st.fights_done}; elites: {st.elites_done}."]
