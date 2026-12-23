@@ -59,7 +59,7 @@ from .route import deck_power
 from .brain import (FightChoice, PotionStep, decide_fight, decide_pick, decide_swap, match_potion, next_queued,
                     potion_target)
 from .builds import deck_builds
-from .handpick import discard_pick, read_prompt, upgrade_pick
+from .handpick import discard_pick, read_prompt, top_pick, upgrade_pick
 from .deckview import DECK_ICON, clean_name, merge_pages, page_names, preview_names, same_card
 from .campfire import (CONFIRM, SMITH_FIRST, best_removal, best_upgrade, campfire_options, read_grid,
                        should_rest, upgrade_order)
@@ -2889,7 +2889,8 @@ class Bot:
             i, why = upgrade_pick(hand, self.pending_play)
             picks = [(i, why)] if i is not None else []
         else:
-            picks = discard_pick(hand, self.pending_play, energy, prompt.count)
+            choose_from = top_pick if prompt.action == "put" else discard_pick
+            picks = choose_from(hand, self.pending_play, energy, prompt.count)
         self.say(f"  hand prompt: {prompt.action} {prompt.count}: "
                  + ", ".join(f"{hand[i].name} ({why})" for i, why in picks))
         self.log(kind="hand_prompt", action=prompt.action, picks=[hand[i].name for i, _ in picks], play=self.play)

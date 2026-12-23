@@ -502,6 +502,12 @@ for f in (14, 14, 57, 14, 15, 16):
     floors.append(run.floor)
 check("a floor count left behind catches up, a misread does not count", floors, [10, 10, 10, 10, 15, 16])
 
+run.floor, floors = 5, []
+for f in (5, 16, 17, 9, 10, 11):
+    run.see(TopBar(floor=f, deck_count=20))
+    floors.append(run.floor)
+check("run 14: 6 and 7 read as 16 and 17", floors, [5, 6, 7, 9, 10, 11])
+
 _real, _real_caps = _llm.ask, _llm.capabilities
 _llm.capabilities = lambda model: {"completion", "vision"}  # no Ollama needed
 _llm.ask = lambda *a, **k: {"choice": 1, "reason": "proceed"}
