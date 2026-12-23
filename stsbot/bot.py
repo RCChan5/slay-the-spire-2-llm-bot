@@ -1735,6 +1735,8 @@ class Bot:
             acted = self.route_step(m)
             if acted is not None:
                 return acted
+            img = self.frame()  # the route may have scrolled the map
+            m = read_map(img)
         at_top = False
         if self.play and m.current is not None and not any(r.reachable for r in m.rooms):
             # Reachable rooms pulse in size; a look mid-pulse can miss one (a campfire was missed three
@@ -2064,7 +2066,8 @@ class Bot:
             starts = list(fm.rows[0])
         else:
             cur = min(range(len(fm.rooms)), key=lambda i: abs(fm.rooms[i].x - here["x"]) + abs(fm.rooms[i].y - here["y"]))
-            starts = list(fm.rooms[cur].up)
+            starts = pp.first_rooms(fm.rows, cur, list(fm.rooms[cur].up),
+                                    [i for i, r in enumerate(fm.rooms) if r.reachable], self.route_failures)
         nodes = [pp.Node(r.kind, next(k for k, row in enumerate(fm.rows) if i in row), r.x, list(r.up))
                  for i, r in enumerate(fm.rooms)]
         if self.mapping == "random":
@@ -2141,8 +2144,9 @@ class Bot:
             s.route_pos = last + 1
             s.save()
 
-    def walk_route(self, fm=None) -> bool:
-        """Click the next planned room: scroll so it is on screen, check it is reachable there, click."""
+    def walk_route(self, fm=None) -> bool | None:
+        """Click the next planned room: scroll so it is on screen, check it is reachable there, click. None: the route
+        does not lead on, and the room is chosen from the screen."""
         s = self.state
         known = [tuple(q) for q in s.route_map] or [(q["kind"], q["x"], q["y"]) for q in s.route]
         img = self.frame()
@@ -2178,13 +2182,13 @@ class Bot:
             self.log(kind="route_unreachable", planned=nxt, offset=off,
                      rooms=[(r.kind, round(r.x, 3), round(r.y, 3), round(r.dark, 2), r.reachable) for r in here.rooms])
             self.say(f"  the planned {nxt['kind']} is not reachable on screen; planning again")
-            self.force_replan = True
             self.route_failures += 1
-            if self.route_failures >= 2:
-                self.say("  the route does not match the map twice; using the step-by-step route this act")
+            self.force_replan = self.route_failures < 2
+            if not self.force_replan:
+                self.say("  the route does not match the map twice; choosing the next room by itself")
                 s.route_pos = len(s.route)
             s.save()
-            return False
+            return False if self.force_replan else None
         self.route_failures = 0
         r = near[0]
         self.say(f"route: next {nxt['kind']} (room {s.route_pos + 1} of {len(s.route)})")

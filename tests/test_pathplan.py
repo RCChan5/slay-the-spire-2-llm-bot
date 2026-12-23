@@ -91,6 +91,11 @@ r = pp.shop_first(shop_nodes, [0], st)
 check("the nearest shop, past the event instead of the elite", (r.nodes, r.shops[0]), ([0, 2, 4, 6], 2))
 check("no shop ahead", pp.shop_first(nodes, [0, 1], st), None)
 
+# A path read wrong: room 2 looks connected, but only room 1 can be entered (run 8, floor 29).
+rows = [[0], [1, 2], [3]]
+check("the paths decide, until a planned room was closed", [pp.first_rooms(rows, 0, [1, 2], [1], n) for n in (0, 1)], [[1, 2], [1]])
+check("nothing open was read: the paths again", pp.first_rooms(rows, 0, [1, 2], [], 1), [1, 2])
+
 # Much gold (run 8 of 2026-12-22): the left lane has two elites and a rest, the right one a shop instead of them.
 lanes = [pp.Node(k, 0, 0.0, u) for k, u in (("enemy", [1, 2]), ("rest", [3]), ("merchant", [4]), ("elite", [5]), ("unknown", [5]), ("rest", []))]
 

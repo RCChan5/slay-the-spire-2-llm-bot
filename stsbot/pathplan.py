@@ -85,6 +85,14 @@ class Route:
         return f"{seq}\n   {'; '.join(facts)}"
 
 
+def first_rooms(rows: list[list[int]], cur: int, up: list[int], open_now: list[int], failed: int) -> list[int]:
+    """The rooms the route can begin with, from room cur. After a planned room could not be entered, the paths were read
+    wrong: then the rooms that the screen shows as open count instead (run 8 planned the same closed room ten times)."""
+    above = next((rows[k + 1] for k, row in enumerate(rows[:-1]) if cur in row), [])
+    really = [i for i in above if i in open_now]
+    return really if failed and really else up
+
+
 def routes_from(nodes: list[Node], starts: list[int]) -> list[list[int]]:
     """Every route from a start node to a node with nothing above it (the boss row)."""
     out: list[list[int]] = []
