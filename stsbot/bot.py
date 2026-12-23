@@ -72,7 +72,7 @@ from .ocr import Line
 from .route import RunInfo, choose_room
 from .run import Run, read_top_bar
 from .screen import (DIGITS, FRAC, INTENT, Card, Combat, Enemy, assign_intents, join_text, parse_intent_tooltip,
-                     last_row, read_card_choice, read_combat, screen_kind, settle_slots)
+                     last_row, read_card_choice, read_combat, screen_kind, settle_slots, without_campfire)
 from .status import StatusBook, icon_center, name_from_tooltip, red_icon
 from .window import GameWindow, bring_to_front, find_game, find_settled, grab, is_foreground
 
@@ -3529,6 +3529,7 @@ class Bot:
                 self.idle_since = time.time()
             return False
         if kind in ("loot", "card_choice"):
+            lines = without_campfire(lines)
             # OCR of the same screen varies a little between frames; compare what matters only.
             if kind == "card_choice":
                 sig = kind + "|" + "|".join(o.name for o in read_card_choice(lines, W, H))
