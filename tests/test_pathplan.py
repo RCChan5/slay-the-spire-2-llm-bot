@@ -110,6 +110,19 @@ check("without a shop on the map nothing is said", "gold is a lot" in pp.route_p
 check("a treasure of 600 gold: re-plan", [pp.should_replan(pp.State(2, 70, 80, g, False), pp.State(2, 70, 80, 300, False), "treasure")
       for g in (830, 340)], ["much more gold", None])
 
+def picked(gold):
+    """Qwen4 asks for the route without a shop: (whether the one taken has a shop, how many times it was asked)."""
+    s, asked = pp.State(2, 70, 80, gold, False, elites_done=1), []
+    routes = pp.top_routes(lanes, [0], s)
+    no_shop = next(k for k, r in enumerate(routes, 1) if not r.shops)
+    real, llm.ask = llm.ask, lambda *a, **k: asked.append(1) or {"route": no_shop, "reason": "more elites"}
+    out = pp.pick_route(routes, s, "x")
+    llm.ask = real
+    return bool(out.route.shops), len(asked)
+
+
+check("run 13: with 500 gold or more a shop is not passed by", [picked(g) for g in (100, 830)], [(False, 1), (True, 0)])
+
 import numpy as np
 from stsbot.mapfull import team_mark
 base = np.full((1440, 2560, 3), (110, 140, 160), np.uint8)  # parchment

@@ -287,6 +287,11 @@ check("Asleep and Plating go on when their icons are not read", [sleeps(1, Aslee
       [{"Asleep": 3, "Plating": 12}, {"Asleep": 2, "Plating": 12}, {"Asleep": 1, "Plating": 11}, {}])
 sleeps(1, Asleep=3)
 check("not after it lost HP, or when it attacks", (sleeps(2, 50), sleeps(1, Asleep=3), sleeps(2, damage=19)), ({}, {"Asleep": 3}, {}))
+c = fight7(["Strike"], 40, 5)
+c.enemies.append(Enemy(42, 42, 0.85, 0.7, 5, 1))
+parts = ["Decimillipede", "Decimillipede"]
+check("a part that comes back", (brain.fight_prompt(c, [], parts, []).count("REATTACH"), c.enemies.pop() and
+      brain.fight_prompt(c, [], parts[:1], []).count("REATTACH")), (2, 0))
 c = fight7(["Strike"], 60, 19)
 c.turn = 3
 w.sleepers(c)

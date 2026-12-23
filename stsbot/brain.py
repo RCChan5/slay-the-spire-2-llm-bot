@@ -259,6 +259,11 @@ def _enemy_lines(c: Combat, names: list[str]) -> list[str]:
         if spark:
             out.append(f"   VITAL SPARK {spark}: every Skill you play makes each enemy hit this turn deal {spark} more. "
                        "Against a multi-hit attack a small block card can cost more than it blocks.")
+        parts = sum(o.hp > 0 for o in c.enemies)
+        if e.hp > 0 and parts > 1 and ("Reattach" in e.statuses or "decimillipede" in name.lower()):
+            out.append("   REATTACH: once killed, it comes back after 2 turns with 25 HP if another part is still alive. Killing "
+                       "one part alone gains only its attacks of two turns. Wear all parts down evenly (attacks on ALL enemies "
+                       "are best), then kill them all within two turns.")
         cap = e.statuses.get("Hard to Kill", 0)
         if cap:
             out.append(f"   HARD TO KILL {cap}: no single hit takes more than {cap} HP. Big hits (Bash, Ultimate Strike) "

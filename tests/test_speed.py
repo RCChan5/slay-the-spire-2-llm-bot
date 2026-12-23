@@ -223,6 +223,19 @@ def bath(hp, leave=True, damage=14):
 check("the way out of an event that hurts is seen", [bath(60), bath(10), bath(10, leave=False), bath(60, damage=3)],
       [["Exit Baths"], ["Exit Baths"], ["stuck"], ["Linger"]])
 
+
+def boxes(*texts):
+    return [Line(t, (int(x * 1867) - 60, int(y * 1050) - 10, 120, 20), 1.0) for t, x, y in texts]
+
+
+KEY = [("You come upon a faintly glowing key and go to pick it up.", 0.5, 0.2), ("This person looks like bad news.", 0.5, 0.25),
+       ("Return the Key", 0.117, 0.75), ("Gain 100 Gold.", 0.117, 0.78), ("Keep the Key", 0.11, 0.846),
+       ("Fight to obtain the Key.", 0.12, 0.876)]
+key = boxes(*KEY)
+check("run 13: an event with its boxes at the bottom left", (botmod.low_event(key, 1867, 1050)[:21], [o.title for o in botmod.read_options(
+    key, 1867, 1050, botmod.LOW_EVENT)]), ("You come upon a faint", ["Return the Key", "Keep the Key"]))
+check("not in a fight, nor without a story", [botmod.low_event(boxes(*t), 1867, 1050) for t in (KEY + [("50/80", 0.25, 0.7)], KEY[2:])], ["", ""])
+check("its way on", [botmod.low_proceed(boxes(("Proceed", x, 0.86)), 1867, 1050) for x in (0.1, 0.89)], [True, False])
 # An intent tooltip that was not read must not turn an attack into "nothing is attacking".
 from stsbot.screen import Combat as _C, Enemy as _E, parse_intent_tooltip
 check("intent tooltips: attack, other, unread", [parse_intent_tooltip(t)[0] for t in (

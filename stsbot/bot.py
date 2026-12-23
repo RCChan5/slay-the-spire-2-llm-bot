@@ -81,6 +81,7 @@ CHAR_CONFIRM = (0.955, 0.72)  # the check mark on the character screen
 IRONCLAD_PORTRAIT = (0.347, 0.875)
 NEOW_REGION = (0.24, 0.8, 0.68, 0.97)
 EVENT_REGION = (0.47, 0.92, 0.53, 0.95)  # event option boxes, right half
+LOW_EVENT = (0.03, 0.47, 0.7, 0.93)  # some events have no title, and their boxes are at the bottom left (a glowing key)
 GAME_OVER_BUTTONS = ("continue", "main menu", "return", "proceed", "done", "ok", "menu")
 MAPPING_MODES = ("plan", "random", "teammates", "off")
 # Debuff stacks above these are misreads of the small stack number (seen: "Vulnerable 79").
@@ -149,6 +150,20 @@ def looks_like_event(lines, W, H) -> bool:
         if FRAC.match(l.text.strip()) and 0.55 < fy < 0.8:
             return False  # a health bar: this is a fight
     return any(0.5 < l.center[0] / W < 0.9 and 0.17 < l.center[1] / H < 0.29 and re.search(r"[A-Za-z]{3}", l.text)
+               for l in lines)
+
+
+def low_event(lines, W, H) -> str:
+    """The story of an event without a title, whose options are at the bottom left; "" if this is none."""
+    at = [(l, l.center[0] / W, l.center[1] / H) for l in lines]
+    if any(FRAC.match(l.text.strip()) and 0.55 < fy < 0.8 for l, fx, fy in at) or len(read_options(lines, W, H, LOW_EVENT)) < 2:
+        return ""
+    story = join_text([l for l, fx, fy in at if 0.25 < fx < 0.75 and 0.1 < fy < 0.6], H)
+    return story if len(story) >= 40 else ""
+
+
+def low_proceed(lines, W, H) -> bool:
+    return any(l.text.strip().lower() == "proceed" and l.center[0] / W < LOW_EVENT[1] and l.center[1] / H > LOW_EVENT[2]
                for l in lines)
 
 
@@ -2389,28 +2404,31 @@ class Bot:
 
     def event_step(self, img, lines, W, H) -> bool | None:
         """An event: option boxes on the right. None if this screen has none."""
-        if not looks_like_event(lines, W, H):
+        low = "" if looks_like_event(lines, W, H) else low_event(lines, W, H)
+        if not low and not looks_like_event(lines, W, H):
             return None
-        opts = read_options(lines, W, H, EVENT_REGION)
+        region = LOW_EVENT if low else EVENT_REGION
+        opts = read_options(lines, W, H, region)
         if not opts:
             return None
         title = next((l.text for l in sorted(lines, key=lambda l: l.center[1])
-                      if 0.5 < l.center[0] / W < 0.9 and 0.15 < l.center[1] / H < 0.3), "event")
-        story = self.event_story(img, title)
+                      if 0.5 < l.center[0] / W < 0.9 and 0.15 < l.center[1] / H < 0.3), "event") if not low else (
+            "An event without a title")
+        story = low or self.event_story(img, title)
         if self.play and self.event_seen != (title, len(opts)):
             # The story types itself out letter by letter: read it again once it has had time to finish.
             self.event_seen = (title, len(opts))
             pause(1.5)
             img = self.frame()
             lines2, W, H = self.read(img)
-            again = self.event_story(img, title)
+            again = low_event(lines2, W, H) if low else self.event_story(img, title)
             if len(again) > len(story):
                 story = again
-            opts = read_options(lines2, W, H, EVENT_REGION) or opts
+            opts = read_options(lines2, W, H, region) or opts
             lines = lines2
         if all(option_hp_cost(o.text) for o in opts):
             # Every option hurts: the way out has only a title (Abyssal Baths; run 12 bathed until it died).
-            opts = read_options(lines, W, H, EVENT_REGION, bare=True) or opts
+            opts = read_options(lines, W, H, region, bare=True) or opts
         hp = self.state.hp or 1
         deadly = [o for o in opts if option_hp_cost(o.text) >= hp]
         if deadly:
@@ -3206,7 +3224,7 @@ class Bot:
             self.shop_step(kind, img, lines, W, H)
             self.idle_since = time.time()
             return False
-        if kind == "proceed" and self.play:
+        if self.play and (kind == "proceed" or kind == "reward" and low_proceed(lines, W, H)):
             btn = next((l for l in lines if l.text.strip().lower() == "proceed"), None)
             if btn is not None:
                 self.say("proceed")
@@ -3218,8 +3236,9 @@ class Bot:
                 return False
         # An event option can promise a "card reward" (Brain Leech).
         # A shop has none: a click meant for one once bought a relic there.
-        if kind in ("unknown", "reward") and self.shop_tries[0] != self.state.floor and looks_like_event(lines, W, H):
-            sig = "event|" + "|".join(sorted(o.title for o in read_options(lines, W, H, EVENT_REGION)))
+        if kind in ("unknown", "reward") and self.shop_tries[0] != self.state.floor and (
+                looks_like_event(lines, W, H) or not self.fighting and low_event(lines, W, H)):
+            sig = "event|" + "|".join(sorted(o.title for r in (EVENT_REGION, LOW_EVENT) for o in read_options(lines, W, H, r)))
             if sig != "event|" and (self.play or sig != self.last_summary):
                 self.last_summary = sig
                 if self.event_step(img, lines, W, H):
