@@ -53,7 +53,7 @@ NEXT = 60 * MIN  # between two tries once the first ones did not help
 TRIES = 24  # in a row without anything new, then it ends
 NOTE = 30 * MIN  # an "installing a fix" older than this was left behind
 GAME_GONE = 10 * MIN  # someone closed it
-CRASHED = 12 * 60 * MIN  # it closed by itself (run 13): wait for it to be opened again
+CRASHED = 12 * 60 * MIN  # it closed by itself (run 13): wait for it to be opened again, and play on if it is the bot's run
 WEEK = 7 * 24 * 60 * MIN
 DISK_GB = 15.0  # free
 MEMORY, TO_START = 50.0, 60.0  # percent free: below the first the bot is stopped, and it is started only above the second
@@ -95,7 +95,7 @@ class Keeper:
     def __init__(self, now: float):
         self.begun = self.news = self.moved = self.floor_since = self.progress = now
         self.stopped = self.gone = self.memory = None
-        self.crashed = False
+        self.crashed = self.returned = False  # returned: after a crash, and the bot has not played since
         self.tries, self.last_try = 0, float("-inf")
         self.floor, self.pointer = None, None
         self.seen: deque = deque(maxlen=400)
@@ -128,6 +128,7 @@ class Keeper:
             self.pointer, self.moved = f.pointer, now
         self.stopped = None if f.running else self.stopped or now
         self.gone = None if f.game else self.gone or now
+        self.returned = (self.returned or self.crashed and f.game) and not f.running
         self.crashed = not f.game and (self.crashed or f.crashed)
 
         if now - self.begun > WEEK:
@@ -188,6 +189,8 @@ class Keeper:
         """How it went (see do)."""
         if what == "not given up":  # try again in an hour, and only start the bot until then
             self.tries, self.last_try, self.given_up = 3, now, now
+        elif what == "not ours":  # the user plays: look again in an hour
+            self.tries, self.last_try, self.progress = 3, now, now
         elif what == "no memory":  # not the run's fault: its 15 minutes begin when the bot plays
             self.tries, self.progress = 0, now
 
@@ -291,6 +294,22 @@ def room_to_start(free=free_memory, sleep=time.sleep) -> bool:
     return False
 
 
+def own_run() -> bool:
+    """The game shows the main menu or the solo run the bot began, not a run of the user's."""
+    from stsbot import solo
+    from stsbot.ocr import Ocr
+    from stsbot.run import read_top_bar
+    from stsbot.screen import screen_kind
+    from stsbot.window import find_game, grab
+    win = find_game()
+    if win is None:
+        return False
+    img = grab(win)
+    H, W = img.shape[:2]
+    lines = Ocr().read(img)
+    return screen_kind(lines, W, H) == "main_menu" or not solo.why_not(lines, read_top_bar(lines, W, H))
+
+
 def do(what: str, why: str) -> str:
     """"" if it worked, "not given up" if the game did not go along, "no memory" if the bot could not be started."""
     stop_bot()
@@ -323,7 +342,10 @@ def watch() -> None:
                     say(f"{what}: {why}")
                 if what == "end":
                     return
-                if what:
+                if what in ("start", "give up") and k.returned and not own_run():
+                    say("  the game was opened again after its crash, but it does not show the bot's own run; left alone")
+                    k.result(time.time(), "not ours")
+                elif what:
                     k.result(time.time(), do(what, why))
                 errors = 0
             except Exception as e:  # one failed look must not end the night

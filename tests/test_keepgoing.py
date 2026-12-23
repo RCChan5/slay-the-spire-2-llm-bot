@@ -102,6 +102,13 @@ check("a locked screen is waited for", play(Keeper(0), 600, lambda m: Facts(stat
 # the end
 check("the game crashed: on it goes once it is open again", play(Keeper(0), 60, lambda m: Facts(
     running=m < 5, game=m < 5 or m > 40, crashed=5 <= m < 15)), [(46, "start"), (52, "start"), (58, "start")])
+k = Keeper(0)
+play(k, 45, lambda m: Facts(running=m < 5, game=m < 5 or m > 40, crashed=5 <= m < 15))
+was = k.returned
+k.result(45 * MIN, "not ours")
+check("opened again for a run of the user's: an hour of peace", (was, play(k, 50, lambda m: Facts(running=False), start=45)), (True, []))
+play(k, 1, lambda m: Facts(), start=100)
+check("once the bot plays, the crash is over", k.returned, False)
 check("the game was closed", play(Keeper(0), 60, lambda m: Facts(running=m < 5, game=m < 5)), [(16, "end")])
 check("a moment without the game's window is not that", play(Keeper(0), 30, lambda m: Facts(**{**busy(m).__dict__, "game": not 5 < m < 9})), [])
 check("the disk is full", play(Keeper(0), 10, lambda m: Facts(free_gb=9)), [(0, "end")])
