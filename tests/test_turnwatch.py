@@ -142,8 +142,9 @@ check("three Strikes on one: 6, 0, 6", p.why.split(",")[0], "deal 12")
 p = plan_turn(gardeners(3, strike(), strike(), strike()))
 check("spread over three", (p.why.split(",")[0], len({a.target for a in p.actions})), ("deal 18", 3))
 twin = card("Twin Strike", 1, "Deal 5 damage twice.", "Attack")
-check("the second hit of one card meets the block", plan_turn(gardeners(1, twin)).why.split(",")[0], "deal 5")
-check("told to Qwen4", "SKITTISH: after the first hit" in fight_prompt(gardeners(1, strike()), [], ["Phantasmal Gardener"], []), True)
+check("all hits of one card count, the next card meets the block", [plan_turn(gardeners(1, *x)).why.split(",")[0] for x in (
+    [twin], [twin, twin], [twin, strike()])], ["deal 10", "deal 14", "deal 10"])
+check("told to Qwen4", "SKITTISH: after the first card" in fight_prompt(gardeners(1, strike()), [], ["Phantasmal Gardener"], []), True)
 sim = la.Fight({"Strike": la.CardRule(strike().effects, 1)}, [la.Foe(None, 31, 31)], random.Random(1), 60, 80, [])
 sim.foes[0].skittish = sim.foes[0].calm = 6
 sim.hand = ["Strike"] * 3

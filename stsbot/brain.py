@@ -261,8 +261,9 @@ def _enemy_lines(c: Combat, names: list[str]) -> list[str]:
                        "Against a multi-hit attack a small block card can cost more than it blocks.")
         if "Skittish" in e.statuses and e.hp > 0:
             calm = e.statuses["Skittish"]
-            out.append(f"   SKITTISH: after the first hit it takes this turn it gains {calm} block. One big hit is better than several "
-                       "small ones; spread small hits over different enemies." if calm else
+            out.append(f"   SKITTISH: after the first card that hits it this turn it gains {calm} block. All hits of that card "
+                       "count in full, so use the biggest attack or a multi-hit one first, "
+                       "and spread small attacks over different enemies." if calm else
                        "   SKITTISH: it was hit this turn and has gained its block already.")
         parts = sum(o.hp > 0 for o in c.enemies)
         if e.hp > 0 and parts > 1 and ("Reattach" in e.statuses or "decimillipede" in name.lower()):

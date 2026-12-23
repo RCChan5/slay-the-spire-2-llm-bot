@@ -103,7 +103,7 @@ class Foe:
         self.hive = 0  # Personal Hive (Entomancer): Dazed that each hit of an Attack puts into the draw pile
         self.dazed = False  # woken this turn: it does nothing until the next one
         self.plating = 0  # block at the end of its turn, one less each time
-        self.skittish = 0  # block it gains after the first hit of each turn
+        self.skittish = 0  # block it gains after the first card that hits it in a turn
         self.calm = 0  # as much of it as is still to come this turn
         self.back = comes_back(m)  # Reattach: the HP it comes back with after it was killed
         self.gone = 0  # killed: the enemy turns until then
@@ -341,13 +341,14 @@ class Fight:
                 if f.hp > 0:
                     d = int(e.damage * (1.5 + self.relics.vulnerable)) if f.vuln else e.damage
                     self.hurt(f, max(d, f.block + self.relics.boot) if d > f.block else d)
-                    f.block, f.calm = f.block + f.calm, 0
                     if f.hive and e.kind == "Attack":
                         self.daze(f.hive)
                     if f.thorns and e.kind != "Potion":
                         soak = min(self.block, f.thorns)
                         self.block -= soak
                         self.lost(f.thorns - soak)
+            if e.damage:  # Skittish: once the whole card has hit
+                f.block, f.calm = f.block + f.calm, 0
             f.vuln += e.vulnerable
             f.weak += e.weak
         for _ in range(e.plays):

@@ -178,8 +178,9 @@ class TurnWatch:
         c.down = [max(1, t + BACK_IN - c.turn) for t in self.fallen]
 
     def skittish(self, c: Combat, monsters: list[dict | None]) -> None:
-        """Skittish: after the first hit of each turn the enemy gains block. The status is the block still to come this
-        turn, 0 once it was hit (run 15: Phantasmal Gardeners, second and third hits counted in full)."""
+        """Skittish: after the first card that hits it in a turn (all hits of it) the enemy gains block. The status is
+        the block still to come this turn, 0 once it was hit (run 15: Phantasmal Gardeners, whose block the plans did
+        not count)."""
         for e, m in zip(c.enemies, monsters):
             n = starts_with(m, "Skittish") or e.statuses.get("Skittish", 0)
             if not n or e.hp <= 0:

@@ -56,7 +56,7 @@ class _Foe:
     spark: int = 0  # Vital Spark: every Skill played makes each enemy hit this turn deal so much more
     hits: int = 1  # of its attack
     asleep: int = 0  # Asleep: turns until it wakes by itself
-    skittish: int = 0  # Skittish: block it gains after the first hit of the turn (0: none, or it has it already)
+    skittish: int = 0  # Skittish: block it gains after the first card that hits it in a turn (0: none, or it has it already)
     back: int = 0  # Reattach: killed, it comes back with this HP while another part lives
 
     def take(self, hit: int, boot: int = 0) -> None:
@@ -280,8 +280,7 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
                                 soak = min(left, nf[j].thorns)
                                 left, sting = left - soak, sting + nf[j].thorns - soak
                             nf[j].take(per, 0 if potion else relics.boot)
-                            if nf[j].skittish:
-                                nf[j].block, nf[j].skittish = nf[j].block + nf[j].skittish, 0
+                        nf[j].block, nf[j].skittish = nf[j].block + nf[j].skittish, 0
                     nf[j].vuln += e.vulnerable
                     nf[j].weak += e.weak
                 if sting > stung and sting + sum(hand[j].effects.self_loss for j in used | {i} if hand[j].effects) >= c.hp:
