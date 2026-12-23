@@ -73,7 +73,7 @@ from .route import RunInfo, choose_room
 from .run import Run, read_top_bar
 from .screen import (DIGITS, FRAC, INTENT, Card, Combat, Enemy, assign_intents, join_text, parse_intent_tooltip,
                      last_row, read_card_choice, read_combat, screen_kind, settle_slots, without_campfire)
-from .status import StatusBook, icon_center, name_from_tooltip, red_icon
+from .status import PLAYERS, StatusBook, icon_center, name_from_tooltip, red_icon
 from .window import GameWindow, bring_to_front, find_game, find_settled, grab, is_foreground
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -239,6 +239,7 @@ def intents_region(enemies) -> tuple[float, float, float, float]:
 SHIELD = re.compile(r"fensive|\bto\s*(?:gain\s*)?Block\b", re.I)
 WITH_SHIELD = 4  # smaller numbers beside a shield may count status cards
 ROW_ABOVE = 0.07  # a room this much higher on the map is in the next row: rows are 0.13 apart, rooms of one row up to 0.044 (run 23)
+COMMON = {"Strength", "Artifact", "Plating", "Thorns", "Intangible", "Weak", "Vulnerable"}  # any enemy may come by these
 BOSS_DX = 0.028  # the boss's picture is this far right of the floor number (measured on the Mac at 1867x1050)
 
 
@@ -350,6 +351,7 @@ class Bot:
         self.name_cache: dict = {}  # enemy names this fight  # cards the current plan still means to play this turn
         self.prompt_tries = 0
         self.statuses = StatusBook()
+        self.told_powers: set = set()  # (enemy, power) that a tooltip named in this fight
         self.intent_cache: dict[tuple, tuple[bool, int, int]] = {}
         self.left: tuple | None = None  # (turn, energy, cards in hand) that the last card played should have left, at least
         self.over_doubted: tuple | None = None  # (turn, cards played) when such a look was repeated
@@ -799,7 +801,11 @@ class Bot:
                 if steam and n >= giant.MIN_STEAM and giant.POWER not in who.statuses:
                     who.statuses[giant.POWER] = n  # the only number of this boss that gets so high
                     continue
-                name = self.statuses.identify(img, fx, fy)
+                name = looks = self.statuses.identify(img, fx, fy)
+                if looks is not None and who is not c and looks in (never := self.not_its_own(who)):
+                    # The Skulking Colony's Hardened Shell passed for Minion, Intangible for Demon Form, and hits were wasted on
+                    # both (run 23). Go by the other pictures, else hover it as a new icon.
+                    name = self.statuses.identify(img, fx, fy, but=never)
                 if name is None and self.play and not self.statuses.is_unknown(img, fx, fy):
                     ix, iy = icon_center(fx, fy)
                     where = (ix - 0.3, ix + 0.3, iy - 0.35, iy + 0.12)
@@ -819,6 +825,7 @@ class Bot:
                         name = left[0]
                         self.say(f"  status icon taken from the monster data: {name}")
                     elif name:
+                        self.told_powers.add((round(x, 2), name))
                         self.statuses.learn(name, img, fx, fy)
                         self.say(f"  learned status icon: {name}")
                     else:
@@ -830,6 +837,9 @@ class Bot:
                         same = [p for p, k in self.foresight.gained(c.turn, self.name_cache.get((round(x, 2), who.max_hp), ""),
                                                                     who.max_hp, x) if n in (k, k - 1) and p not in who.statuses]
                     name = same[0] if len(same) == 1 else None
+                    if name is None and looks is not None:  # it looks like a power it cannot have: the one of its own not seen yet
+                        left = [p for p in powers if p not in who.statuses]
+                        name = left[0] if len(left) == 1 else looks if looks not in PLAYERS else None
                 if name in STATUS_CAP and n > STATUS_CAP[name] and not (who is c and self.watch.for_good(name, n, [
                         cx.monster(m) if (m := self.name_cache.get((round(e.x, 2), e.max_hp))) and cx.available() else None
                         for e in c.enemies])):
@@ -1241,6 +1251,17 @@ class Bot:
         name = self.name_cache.get((round(e.x, 2), e.max_hp), "")
         m = cx.monster(name) if name else None
         return [p.get("power") for p in (m or {}).get("starting_powers") or [] if isinstance(p, dict) and p.get("power")]
+
+    def not_its_own(self, e) -> frozenset:
+        """The powers this enemy cannot have: those of the player's cards, and those that other monsters start with, unless it
+        starts with them too, gets them from a move, or a tooltip has named them."""
+        name = self.name_cache.get((round(e.x, 2), e.max_hp), "")
+        m = cx.monster(name) if name and cx.available() else None
+        own = {p for x, p in self.told_powers if abs(x - e.x) < 0.02}
+        if m:
+            own |= set(self.monster_powers(e)) | {q.get("power") for v in m.get("moves") or [] for q in v.get("effects") or []
+                                                  if isinstance(q, dict)}
+        return (PLAYERS | (cx.starting_powers() if m else frozenset())) - own - COMMON
 
     def power_amounts(self, e) -> list[tuple[str, int]]:
         """(name, amount) of the powers this enemy starts with."""
@@ -3491,6 +3512,7 @@ class Bot:
             self.intent_places.clear()
             self.doubts_checked.clear()
             self.statuses.unknown.clear()
+            self.told_powers.clear()
             self.slot_cache.clear()
             self.forget_texts()
         if note and note != self.last_note:

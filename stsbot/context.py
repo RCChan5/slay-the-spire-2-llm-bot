@@ -177,6 +177,13 @@ def power_names() -> tuple[str, ...]:
     return tuple(sorted(p for p in out if isinstance(p, str) and len(p) > 2))
 
 
+@lru_cache(maxsize=1)
+def starting_powers() -> frozenset:
+    """Every power that some monster starts with."""
+    return frozenset(p["power"] for m in _data()[2].values() for p in m.get("starting_powers") or []
+                     if isinstance(p, dict) and p.get("power"))
+
+
 def monster_names() -> list[str]:
     return [m["name"] for m in _data()[2].values()]
 

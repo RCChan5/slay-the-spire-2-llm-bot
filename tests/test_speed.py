@@ -719,6 +719,43 @@ b7.crop_read = lambda img, x0, *a: [("21", 0.62, 0.74), ("9", 0.668, 0.74), ("7"
 check("both crops together: no number twice, none from outside the bar", b7.read_strip(pic, 0.764, [0.25]),
       [("21", 0.62, 0.74), ("2", 0.67, 0.74)])
 
+# ---------- an icon taken for a power that this enemy cannot have (run 23: Hardened Shell read as Minion)
+def named(tooltip, looks="Minion", own=("Hardened Shell",), other=None, given=(), n=20, looks_taken=2):
+    """The statuses of a lone enemy after two looks at its one icon, and how often it was hovered."""
+    b, hovers = Bot.__new__(Bot), []
+    b.play, b.intent_read, b.slot_cache, b.told_powers, b.shell_seen = True, None, {}, set(), None
+    b.name_cache, b.say, b.move, b.crop_read = {(0.7, 75): "X"}, lambda m: None, lambda *a: None, lambda *a: []
+    b.whole_row = lambda *a: None
+    b.intent_details = lambda *a: False
+    b.read_strip = lambda img, x, others=(): [(str(n), 0.68, 0.74)] if x == 0.7 else []
+    b.foresight = NS(gained=lambda *a: list(given))
+    b.watch = NS(for_good=lambda *a: False)
+    b.tooltip = lambda *a: hovers.append(1) or tooltip
+    learnt = []
+    b.statuses = NS(identify=lambda img, x, y, but=(): next((k for k in [*learnt, looks, other] if k and k not in but), None),
+                    is_unknown=lambda *a: not tooltip and bool(hovers), learn=lambda k, *a: learnt.append(k), mark_unknown=lambda *a: None)
+    m = {"name": "X", "starting_powers": [{"power": p, "amount": 20} for p in own], "moves": []}
+    saved = {k: getattr(botmod.cx, k) for k in ("monster", "available", "starting_powers", "power_names")}
+    botmod.cx.monster, botmod.cx.available = lambda name: m, lambda: True
+    botmod.cx.starting_powers, botmod.cx.power_names = lambda: frozenset(("Minion", "Hardened Shell")), lambda: ("Minion", "Hardened Shell")
+    try:
+        for _ in range(looks_taken):
+            c = _C(50, 80, 0, 3, 3, 2, [], [_E(75, 75, 0.7, 0.7)])
+            b.enrich(np.zeros((90, 160, 3), dtype=np.uint8), c)
+    finally:
+        for k, v in saved.items():
+            setattr(botmod.cx, k, v)
+    return c.enemies[0].statuses, len(hovers)
+
+
+check("the icon's own picture is taken instead", named("", other="Hardened Shell"), ({"Hardened Shell": 20}, 0))
+check("else it is hovered, once", named("Hardened Shell Can only lose 20 more HP this turn."), ({"Hardened Shell": 20}, 1))
+check("no tooltip: the enemy's own power", named("", n=7), ({"Hardened Shell": 7}, 2))
+check("no tooltip and a power of the player's cards: unknown", named("", looks="Demon Form", own=(), n=1)[0], {"?": 1})
+check("its last move gave it one", named("", looks="Demon Form", own=(), n=1, given=[("Intangible", 2)])[0], {"Intangible": 1})
+check("the tooltip says it is one all the same", named("Minion Leaves with its leader.", own=(), n=1), ({"Minion": 1}, 1))
+check("nothing in question: no hover", named("", looks="Minion", own=("Minion",), n=1), ({"Minion": 1}, 0))
+
 # ---------- the player's long row of icons (the Queen, run 20: a low bar and about 8 icons, 3 of them read)
 b8, regions = Bot.__new__(Bot), []
 b8.strips, b8.watch = {}, botmod.TurnWatch()

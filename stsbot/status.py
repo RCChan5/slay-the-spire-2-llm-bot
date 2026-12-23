@@ -29,6 +29,11 @@ KNOWN = ["Vulnerable", "Weak", "Strength", "Dexterity", "Frail", "Artifact", "Ri
          # Given to the player by monsters; most of them are missing in the monster list.
          "Tainted", "Mind Rot", "Sloth", "Disintegration", "Tangled", "No Block", "Vital Spark", "Skittish", "Smoggy"]
 
+# Only the player's cards give these. An enemy's icon that looks like one is another power (Soul Fysh's Intangible, run 23).
+PLAYERS = frozenset(("Rupture", "Demon Form", "Feel No Pain", "Dark Embrace", "Corruption", "Juggernaut", "Flame Barrier",
+                     "Crimson Mantle", "Aggression", "Hellraiser", "Juggling", "Inferno", "Pyre", "Stampede", "Unmovable",
+                     "Vicious", "Cruelty", "Barricade", "Rage"))
+
 # Icon position relative to its stack number, and sizes, as fractions of the window.
 ICON_DX, ICON_DY = -0.009, -0.012
 HALF_W, HALF_H = 0.009, 0.013  # the saved picture
@@ -71,12 +76,14 @@ class StatusBook:
                 if img is not None:
                     self.icons.setdefault(name, []).append(img)
 
-    def identify(self, img: np.ndarray, dx: float, dy: float, min_score: float = 0.8) -> str | None:
-        """The status whose saved icon best matches the icon beside the stack number at (dx, dy)."""
+    def identify(self, img: np.ndarray, dx: float, dy: float, min_score: float = 0.8, but: frozenset = frozenset()) -> str | None:
+        """The status whose saved icon best matches the icon beside the stack number at (dx, dy). but: none of these."""
         cx, cy = icon_center(dx, dy)
         window = _crop(img, cx, cy, HALF_W + PAD_W, HALF_H + PAD_H)
         best, best_s = None, min_score
         for name, temps in self.icons.items():
+            if name in but:
+                continue
             for t in temps:
                 if t.shape[0] > window.shape[0] or t.shape[1] > window.shape[1]:
                     t = cv2.resize(t, (min(t.shape[1], window.shape[1]), min(t.shape[0], window.shape[0])))
