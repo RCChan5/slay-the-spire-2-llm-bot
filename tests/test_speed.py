@@ -784,7 +784,17 @@ else:
 # ---------- how much of a decision is reading and how much waiting
 from stsbot.pause import pause as real_pause
 b9, o9 = Bot.__new__(Bot), Ocr("onnx")
-o9._read = lambda image, scale: time.sleep(0.05) or []
+naps = []  # how long each read really took: macOS can stretch a sleep to three times its length
+
+
+def nap(image, scale):
+    t = time.perf_counter()
+    time.sleep(0.05)
+    naps.append(time.perf_counter() - t)
+    return []
+
+
+o9._read = nap
 b9.ocr, b9.times, b9.split = o9, {}, {}
 b9.lap_from = o9.spent, o9.reads, botmod.waits.waited
 o9.read(None)
@@ -796,7 +806,7 @@ other.start()
 other.join()
 b9.lap("think", 0.1)
 reading, count, waiting = b9.split["details"]
-check("the split of a decision's time", (0.1 <= reading < 0.2, count, 0.03 <= waiting < 0.1, b9.times), (True, 2, True, {"details": 0.2, "think": 0.1}))
+check("the split of a decision's time", (0 <= reading - sum(naps[:2]) < 0.05, count, 0.03 <= waiting < 0.1, b9.times), (True, 2, True, {"details": 0.2, "think": 0.1}))
 check("a read in another thread holds nobody up, and each part starts from zero", b9.split["think"], [0.0, 0, 0.0])
 
 print(f"test_speed: {passed} passed, {failed} failed")
