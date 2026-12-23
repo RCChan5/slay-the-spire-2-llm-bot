@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 
 from .foresee import comes_back
+from .planner import CRAB_RAGE
 from .screen import SLOTH, Combat
 
 TENDER = "Tender"
@@ -49,6 +50,7 @@ class TurnWatch:
         self.above: list[tuple] = []  # (x, max HP) of enemies still above the HP at which they are stunned
         self.stunned: dict[tuple, int] = {}  # and the turn in which they fell to it
         self.aim: float | None = None  # x of the enemy the last aimed card or potion went to
+        self.raging = False  # both enemies with Crab Rage have been seen alive
         self.escapes = 0  # turns that Frantic Escape has added to the Sandpit
         self.first: dict[tuple, tuple] = {}  # (x, max HP) of an enemy -> (turn, HP, block) at the first look of that turn
         self.unmovable = False  # the Power Unmovable is in play
@@ -267,9 +269,18 @@ class TurnWatch:
                     self.stunned[k] = c.turn
                 e.stunned = e.hp <= n and self.stunned.get(k) == c.turn
 
+    def rage_left(self, c: Combat) -> None:
+        """The Strength that the last crab gained when the other one died, if its icon was not read (run 16)."""
+        crabs = [e for e in c.enemies if e.hp > 0 and "Crab Rage" in e.statuses]
+        self.raging |= len(crabs) > 1
+        if self.raging and len(crabs) == 1:
+            crabs[0].statuses["Strength"] = max(crabs[0].statuses.get("Strength", 0), CRAB_RAGE[0])
+
     def look(self, c: Combat) -> None:
         """Which way the player looks, where that matters (after traits)."""
         pair = [i for i, e in enumerate(c.enemies) if e.hp > 0 and "Back Attack" in e.statuses]
+        if self.aim is None and len(pair) > 1 and c.turn <= 1:
+            self.aim = max(c.enemies[i].x for i in pair)  # the fight starts facing right (run 16)
         near = [i for i in pair if self.aim is not None and abs(c.enemies[i].x - self.aim) < 0.06]
         c.facing = pair[0] if len(pair) == 1 else near[0] if near else None
 

@@ -39,6 +39,7 @@ DEATH = 40  # a death counts as this many HP more than were left
 FOE_HP = 0.45
 DAZED = "Dazed"
 ESCAPE = "Frantic Escape"
+SLIP_HP = 8  # the HP that one more Slippery is worth to the enemy: about what the hit it swallows would have done
 ESCAPES = 3  # The Insatiable shuffles so many into the draw pile and as many into the discard pile (wiki; the file has 1)
 BROOD = "Wriggler"  # what comes out of an Infested enemy
 BROOD_HP = 19  # if the monster file does not say
@@ -609,7 +610,7 @@ def choices(c: Combat, options: list[Plan]) -> list[Plan]:
 def _owed(foes: list[Foe]) -> int:
     """The HP that must still be taken from the enemies. Minions leave without a fight when the others are dead."""
     lead = any(not x.minion for x in foes)
-    return sum((max(0, x.hp) or x.back) + (x.brood * brood().hp if x.brood else 0) for x in foes if not (x.minion and lead))
+    return sum((max(0, x.hp) or x.back) + (x.slippery * SLIP_HP if x.hp > 0 else 0) + (x.brood * brood().hp if x.brood else 0) for x in foes if not (x.minion and lead))
 
 
 def play_on(start: Fight, first: Plan, rng: random.Random) -> tuple[float, bool]:

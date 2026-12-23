@@ -188,6 +188,10 @@ w = world(f)
 w.hurt(f, 6)
 check("turns ahead: four more, stunned", (w.over, len(w.foes), {w.attack(x)[0] for x in w.foes[1:]}), (False, 5, {0}))
 
+f = la.Foe(None, 100, 100)
+f.slippery = 2
+check("Slippery left counts as HP still to take", la._owed([f]), 100 + 2 * la.SLIP_HP)
+
 # ---------- Slippery, Hard to Kill, Hardened Shell on later turns
 deck = [type("D", (), {"name": "Strike", "kind": "Attack", "text": "Deal 6 damage."})()] * 5
 
@@ -258,6 +262,16 @@ tw.traits(c, [CLAW, CLAW]); tw.look(c)
 before = c.facing
 tw.aimed(c, 1); tw.look(c)
 check("the last enemy aimed at is remembered", (before, c.facing), (None, 1))
+start = TurnWatch()
+one = fight([], foe(209, 18, x=0.18), foe(199, 3, x=0.82), turn=1)
+start.traits(one, [CLAW, CLAW]); start.look(one)
+check("the fight starts facing right", one.facing, 1)
+rage = TurnWatch()
+both = fight([], foe(100, x=0.18, Crab_Rage=1), foe(100, x=0.82, Crab_Rage=1))
+rage.rage_left(both)
+both.enemies[1].hp = 0
+rage.rage_left(both)
+check("the last crab has its Strength, also when the icon was not read", both.enemies[0].statuses.get("Strength"), 6)
 c.enemies[1].hp = 0
 tw.look(c)
 check("the last one alive is in front", c.facing, 0)

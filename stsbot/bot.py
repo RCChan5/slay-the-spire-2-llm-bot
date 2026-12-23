@@ -1426,6 +1426,7 @@ class Bot:
         monsters = [cx.monster(n) if n and cx.available() else None for n in names]
         self.watch.traits(c, monsters, self.state.ascension or 0)
         self.watch.look(c)
+        self.watch.rage_left(c)
         self.check_patterns(img, c, names)
         for p, n in self.foresight.given():
             if p == "Ringing":  # one card this turn, also where its icon was not read
