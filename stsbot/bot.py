@@ -194,9 +194,9 @@ def around_intent(nx: float, ny: float) -> tuple[float, float, float, float]:
 
 
 def intents_region(enemies) -> tuple[float, float, float, float]:
-    """The part of the screen where the enemies' intent numbers can be (see assign_intents), with room to spare."""
-    return (max(0, min(e.x for e in enemies) - 0.12), min(1, max(e.x for e in enemies) + 0.12),
-            0.12, min(0.665, max(e.y for e in enemies) - 0.06))
+    """The part of the screen where the enemies' intent numbers can be. A tighter one was faster, but the reader then lost
+    numbers it had read before (14, 23, 6x3): it scales a small picture differently."""
+    return max(0, min([0.45] + [e.x - 0.12 for e in enemies])), 1.0, 0.12, 0.665
 
 
 SHIELD = re.compile(r"fensive|\bto\s*(?:gain\s*)?Block\b", re.I)

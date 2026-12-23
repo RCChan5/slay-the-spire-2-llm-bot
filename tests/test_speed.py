@@ -673,7 +673,7 @@ check("nothing known, or an enemy that can be stunned: as before",
       [popups([popup], seen=None), popups([popup], above=[(0.7, 50)])], [(["9"], 9)] * 2)
 check("a number that changed in its place stays", popups([("8x2", 0.705, 0.41)]), (["8x2"], 16))
 check("the intents' part of the screen", [round(v, 3) for v in botmod.intents_region([_E(1, 1, 0.55, 0.7), _E(1, 1, 0.95, 0.68)])],
-      [0.43, 1, 0.12, 0.64])
+      [0.43, 1, 0.12, 0.665])
 
 # ---------- status icons that look the same are read once
 b7, reads = Bot.__new__(Bot), []
