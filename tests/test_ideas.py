@@ -263,6 +263,13 @@ f.end_turn()
 check("then it wakes by itself", (f.hp, f.foes[0].asleep, f.attack(f.foes[0])[0] > 0), (55, 0, True))
 f = goes_on(fight7(["Strike"], Asleep=3), "Strike", end=True)
 check("a hit wakes it: quiet this turn, awake the next", (f.hp, f.foes[0].asleep, f.attack(f.foes[0])[0] > 0), (55, 0, True))
+f = goes_on(fight7(["Twin Strike", "Strike"], Personal_Hive=1), "Twin Strike")
+check("Personal Hive: a Dazed in the draw pile for each hit", (f.draw.count("Dazed"), f.view().enemies[0].statuses["Personal Hive"]), (2, 1))
+f.draw = ["Dazed"] * 9
+f.end_turn()
+check("a drawn Dazed cannot be played and is gone after the turn", (f.hand, plan_turn(f.view()).actions), (["Dazed"] * 5, []))
+f.end_turn()
+check("it does not come back", "Dazed" in f.discard, False)
 cx.monster = real_monster
 from stsbot.turnwatch import TurnWatch  # noqa: E402
 

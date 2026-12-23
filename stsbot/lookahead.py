@@ -33,6 +33,7 @@ POWER_WEIGHT = 5.0  # what a Power weighs in the turn that plays one while it ca
 BLOCK_TURN = 12  # the block a usual turn gives, against the Waterfall Giant's explosion
 DEATH = 40  # a death counts as this many HP more than were left
 FOE_HP = 0.15  # HP that each HP left on the enemies will still cost
+DAZED = "Dazed"
 LIMIT = 1.5  # seconds; the turns played out by then decide
 
 
@@ -86,7 +87,7 @@ def card_rule(name: str, saved: tuple[str, str] | None = None) -> CardRule | Non
 
 class Foe:
     __slots__ = ("m", "hp", "max_hp", "block", "strength", "vuln", "weak", "state", "shown", "steam", "fuse", "ghost",
-                 "thorns", "spark", "asleep", "dazed", "plating")
+                 "thorns", "spark", "asleep", "hive", "dazed", "plating")
 
     def __init__(self, m: dict | None, hp: int, max_hp: int, state: str | None = None):
         self.m, self.hp, self.max_hp, self.state = m, hp, max_hp, state
@@ -96,6 +97,7 @@ class Foe:
         self.thorns = 0  # damage to the player for every hit of an Attack
         self.spark = 0  # Vital Spark: what a Skill adds to every enemy hit this turn
         self.asleep = 0  # Asleep: turns until it wakes by itself; losing HP wakes it at once
+        self.hive = 0  # Personal Hive (Entomancer): Dazed that each hit of an Attack puts into the draw pile
         self.dazed = False  # woken this turn: it does nothing until the next one
         self.plating = 0  # block at the end of its turn, one less each time
         self.fuse = 0  # fallen: the player's turns until it explodes
@@ -227,6 +229,11 @@ class Fight:
             if alive:
                 self.hurt(self.rng.choice(alive), d)
 
+    def daze(self, n: int) -> None:
+        self.rules = {**self.rules, DAZED: CardRule(Effects(kind="Status", unplayable=True, known=True), None)}
+        for _ in range(n):
+            self.draw.insert(self.rng.randrange(len(self.draw) + 1), DAZED)
+
     def lost(self, n: int) -> None:
         """The player lost HP."""
         self.hp -= n
@@ -285,7 +292,8 @@ class Fight:
                 continue
             foes.append(Enemy(max(0, f.hp), f.max_hp, 0.0, 0.0, damage, hits, block=f.block,
                               statuses={k: n for k, n in (("Vulnerable", f.vuln), ("Intangible", f.ghost),
-                                                        ("Thorns", f.thorns), ("Vital Spark", f.spark), ("Asleep", f.asleep)) if n}))
+                                                        ("Thorns", f.thorns), ("Vital Spark", f.spark), ("Asleep", f.asleep),
+                                                        ("Personal Hive", f.hive)) if n}))
         return Combat(self.hp, self.max_hp, self.block, self.energy, self.max_energy, self.turn, hand, foes,
                       statuses=dict(self.curses), tender=self.tender, double_in=self.double_in,
                       unmovable=bool(self.powers.get("double")), guarded=self.doubled,
@@ -324,6 +332,8 @@ class Fight:
                 if f.hp > 0:
                     d = int(e.damage * (1.5 + self.relics.vulnerable)) if f.vuln else e.damage
                     self.hurt(f, max(d, f.block + self.relics.boot) if d > f.block else d)
+                    if f.hive and e.kind == "Attack":
+                        self.daze(f.hive)
                     if f.thorns and e.kind != "Potion":
                         soak = min(self.block, f.thorns)
                         self.block -= soak
@@ -374,6 +384,7 @@ class Fight:
             self.relic_hits(g)
             self.next_energy = (r.calm_energy if not self.attacks else 0) + (r.spare_energy if self.energy > 0 else 0)
             self.next_draw += r.few_draw if self.played <= 3 else 0
+        self.hand = [n for n in self.hand if n != DAZED]  # Ethereal
         if not r.keeps_hand:
             self.discard += self.hand
             self.hand = []
@@ -428,6 +439,8 @@ class Fight:
                 f.steam += n
             elif on == "self" and power == "Intangible":
                 f.ghost = max(1, n - 1)  # the turn it is gained in counts, and it covers the player's next one
+            elif on == "self" and power == "Personal Hive":
+                f.hive += n
             elif on == "self" and power == "Thorns":
                 f.thorns = max(0, f.thorns + n)
             elif on == "player" and power == "Tender":
@@ -504,6 +517,7 @@ def from_screen(c: Combat, deck, states: list[set], names: list[str], rng: rando
         f.vuln, f.weak = e.statuses.get("Vulnerable", 0), e.statuses.get("Weak", 0)
         f.ghost = e.statuses.get("Intangible", 0)
         f.thorns, f.spark = e.statuses.get("Thorns", 0), e.statuses.get("Vital Spark", 0)
+        f.hive = e.statuses.get("Personal Hive", 0)
         f.asleep, f.plating = e.statuses.get("Asleep", 0), e.statuses.get("Plating", 0)
         if f.asleep:
             f.state = None  # what it does once awake: the average of its moves
