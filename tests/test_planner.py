@@ -313,6 +313,19 @@ check("one beside the bar is block, both are read", fight_of(0.68, ("8", 0.19, 0
 check("the block number read twice is no status (run 11)", fight_of(0.733, ("5", 0.196, 0.733), ("5", 0.215, 0.733), ("2", 0.207, 0.758)), (5, [2]))
 check("the usual size", fight_of(0.698, ("5", 0.187, 0.697), ("2", 0.207, 0.738)), (5, [2]))
 
+
+
+def between(own="37/80"):
+    """The player stands between two enemies (Crusher and Rocket, run 16)."""
+    c = read_combat([Line(t, (int(x * 1920) - 10, int(y * 1080) - 10, 20, 20), 1.0) for t, x, y in (
+        ("37/80", 0.08, 0.03), ("3/3", 0.08, 0.82), ("150/209", 0.2, 0.7), (own, 0.45, 0.7), ("180/199", 0.75, 0.7),
+        ("Turn 2", 0.9, 0.8))], 1920, 1080)
+    return round(c.player_x, 2), [e.hp for e in c.enemies]
+
+
+check("run 16: the left bar is an enemy's, the player's is the one with their HP", (between(), between("87/80")),
+      ((0.45, [150, 180]), (0.45, [150, 180])))
+
 # Cards whose effect depends on the hand or on what was played before (run 7: Second Wind).
 SW = ("Second Wind", 1, "Exhaust all non-Attack cards in your Hand. Gain 5 Block for each card Exhausted.", "Skill")
 
