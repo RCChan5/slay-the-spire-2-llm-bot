@@ -71,6 +71,7 @@ check("a full belt: no potion", plan(Shop(potions=[FIRE, BLOCK]), run(500, potio
 check("the last free slot stays free", plan(Shop(potions=[FIRE, BLOCK]), run(500, potions_held=2)).buys, [])
 check("one slot to spare: one potion", len(plan(Shop(potions=[FIRE, BLOCK]), run(500, potions_held=1)).buys), 1)
 check("two slots (A4), one potion held: none", plan(Shop(potions=[FIRE]), run(500, potions_held=1, potion_slots=2)).buys, [])
+check("Sozu: no potion", plan(Shop(potions=[FIRE]), run(500, relics=["Sozu"])).buys, [])
 check("a potion the bot cannot judge is not bought", plan(Shop(potions=[ODD]), run(500)).buys, [])
 check("the relic that fits the build", names(plan(Shop(relics=[RELIC, ASHES]), run(150)).buys), ["Made-up Ashes"])
 check("the relic the LLM prefers", names(plan(Shop(relics=[RELIC, RELIC.__class__("Other", "Gain 1 gold.", 150)]),
@@ -126,6 +127,10 @@ ch = decide(small, run(100), *[{"buy": ["Feel No Pain", "Card removal"]}] * 2)
 check("over budget twice: what fits is bought", (names(ch.buys), ch.source), (["Feel No Pain"], "llm"))
 ch = decide(small, run(100), *[{"buy": ["Whirlwind"]}] * 2)
 check("not for sale, twice: the rules", (names(ch.buys), ch.source), (["Feel No Pain"], "rules"))
+short = Shop([FNP], [RELIC.__class__("Anchor", "Start each combat with 10 Block.", 166)],
+             [FIRE.__class__("Potion of Binding", FIRE.text, 50)], 75)
+got = [names(brain._match_buys([n], short, run(334))[0]) for n in ("Relic Anchor", "Potion of Binding", "Potion Potion of Binding", "Relic Red Mask")]
+check("names as the list writes them (run 11: Relic Anchor was refused)", got, [["Anchor"], ["Potion of Binding"], ["Potion of Binding"], []])
 ch = decide(small, run(100), {"buy": "Feel No Pain"})
 check("an answer that is not a list: the rules", ch.source, "rules")
 ch = decide(small, run(100), None)

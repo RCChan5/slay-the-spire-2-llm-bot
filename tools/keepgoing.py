@@ -18,6 +18,7 @@ gives up at most one an hour. It leaves the bot alone
 - while someone moves the mouse, and while the screen is locked,
 - during a --hold, or while "installing a fix" is on the dashboard (python -m stsbot.now --installing).
 
+After a crash of the game it waits up to 12 hours for someone to open it again, and then goes on.
 It ends by itself when the game has been closed, the disk is nearly full, macOS takes its permissions away, nothing has
 helped for a day, or after a week.
 Macs only stay awake for it (caffeinate); it changes no setting. Its log is logs/keepgoing.txt.
@@ -51,7 +52,8 @@ AWAY = 15 * MIN  # paused, and the mouse has not moved for this long: nobody is 
 NEXT = 60 * MIN  # between two tries once the first ones did not help
 TRIES = 24  # in a row without anything new, then it ends
 NOTE = 30 * MIN  # an "installing a fix" older than this was left behind
-GAME_GONE = 10 * MIN
+GAME_GONE = 10 * MIN  # someone closed it
+CRASHED = 12 * 60 * MIN  # it closed by itself (run 13): wait for it to be opened again, and play on if it is the bot's run
 WEEK = 7 * 24 * 60 * MIN
 DISK_GB = 15.0  # free
 MEMORY, TO_START = 50.0, 60.0  # percent free: below the first the bot is stopped, and it is started only above the second
@@ -73,6 +75,7 @@ class Facts:
     run: tuple = ()  # HP and gold: a change is progress
     pointer: tuple = (0, 0)
     game: bool = True
+    crashed: bool = False  # the game is gone, and macOS has written a report about it
     held: bool = False
     locked: bool = False
     allowed: bool = True  # macOS lets this process see the screen and use the mouse
@@ -92,6 +95,7 @@ class Keeper:
     def __init__(self, now: float):
         self.begun = self.news = self.moved = self.floor_since = self.progress = now
         self.stopped = self.gone = self.memory = None
+        self.crashed = self.returned = False  # returned: after a crash, and the bot has not played since
         self.tries, self.last_try = 0, float("-inf")
         self.floor, self.pointer = None, None
         self.seen: deque = deque(maxlen=400)
@@ -124,6 +128,8 @@ class Keeper:
             self.pointer, self.moved = f.pointer, now
         self.stopped = None if f.running else self.stopped or now
         self.gone = None if f.game else self.gone or now
+        self.returned = (self.returned or self.crashed and f.game) and not f.running
+        self.crashed = not f.game and (self.crashed or f.crashed)
 
         if now - self.begun > WEEK:
             return "end", "a week is over"
@@ -137,7 +143,11 @@ class Keeper:
             self.stopped = None if f.running else now
             return "", ""
         if self.gone:
-            return ("end", "the game is closed") if now - self.gone > GAME_GONE else ("", "")
+            self.news = self.floor_since = self.progress = now
+            self.stopped = None if f.running else now
+            if now - self.gone > (CRASHED if self.crashed else GAME_GONE):
+                return "end", "the game is closed"
+            return "", ""
         if f.free_memory < MEMORY and (self.memory is None or now - self.memory > MEMORY_AGAIN):
             self.memory = self.progress = now
             return "memory", f"only {f.free_memory:.0f}% of memory free"
@@ -179,6 +189,8 @@ class Keeper:
         """How it went (see do)."""
         if what == "not given up":  # try again in an hour, and only start the bot until then
             self.tries, self.last_try, self.given_up = 3, now, now
+        elif what == "not ours":  # the user plays: look again in an hour
+            self.tries, self.last_try, self.progress = 3, now, now
         elif what == "no memory":  # not the run's fault: its 15 minutes begin when the bot plays
             self.tries, self.progress = 0, now
 
@@ -214,10 +226,21 @@ def facts(now: float) -> Facts:
     if not game and sys.platform == "darwin":  # on another desktop its window is not in the list
         from stsbot.window_mac import is_game_name
         game = any(is_game_name(p.info["name"]) for p in psutil.process_iter(["name"]))
+    crashed = not game and sys.platform == "darwin" and crash_report(now)
     locked, allowed = mac_session() if sys.platform == "darwin" else (False, True)
     return Facts(running, state.get("state", ""), state.get("why", ""), (read_says(running) or {}).get("lines", []),
-                 run.get("floor") or 0, (run.get("hp"), run.get("gold")), pointer, game, held(now), locked, allowed,
+                 run.get("floor") or 0, (run.get("hp"), run.get("gold")), pointer, game, crashed, held(now), locked, allowed,
                  shutil.disk_usage(ROOT).free / 1e9, free_memory())
+
+
+def crash_report(now: float, folder: Path = Path.home() / "Library/Logs/DiagnosticReports") -> bool:
+    """macOS wrote a report about a crash of the game in the last 15 minutes."""
+    from stsbot.window_mac import is_game_name
+    try:
+        return any(is_game_name(re.split(r"[-_]\d{4}-", p.name)[0]) and now - p.stat().st_mtime < 15 * MIN
+                   for p in folder.glob("*.ips"))
+    except OSError:
+        return False
 
 
 def mac_session() -> tuple[bool, bool]:
@@ -271,6 +294,22 @@ def room_to_start(free=free_memory, sleep=time.sleep) -> bool:
     return False
 
 
+def own_run() -> bool:
+    """The game shows the main menu or the solo run the bot began, not a run of the user's."""
+    from stsbot import solo
+    from stsbot.ocr import Ocr
+    from stsbot.run import read_top_bar
+    from stsbot.screen import screen_kind
+    from stsbot.window import find_game, grab
+    win = find_game()
+    if win is None:
+        return False
+    img = grab(win)
+    H, W = img.shape[:2]
+    lines = Ocr().read(img)
+    return screen_kind(lines, W, H) == "main_menu" or not solo.why_not(lines, read_top_bar(lines, W, H))
+
+
 def do(what: str, why: str) -> str:
     """"" if it worked, "not given up" if the game did not go along, "no memory" if the bot could not be started."""
     stop_bot()
@@ -303,7 +342,10 @@ def watch() -> None:
                     say(f"{what}: {why}")
                 if what == "end":
                     return
-                if what:
+                if what in ("start", "give up") and k.returned and not own_run():
+                    say("  the game was opened again after its crash, but it does not show the bot's own run; left alone")
+                    k.result(time.time(), "not ours")
+                elif what:
                     k.result(time.time(), do(what, why))
                 errors = 0
             except Exception as e:  # one failed look must not end the night

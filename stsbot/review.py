@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import llm, rulecheck
+from .events import option_hp_cost
 
 ROOT = Path(__file__).resolve().parent.parent
 LOGS = ROOT / "logs"
@@ -180,6 +181,17 @@ def fight_death(f: Fight) -> rulecheck.Death | None:
     return rulecheck.death(states, names, f.floor)
 
 
+def event_death(run: list[dict]) -> dict | None:
+    """The event that killed the player: the last thing before the end, and its picked option cost HP. (Run 12 died in
+    a bath, and the review blamed the fight before it.)"""
+    over = next((r for r in reversed(run) if r.get("kind") == "game_over"), {})
+    last = next((r for r in reversed(run) if r.get("kind") in ("combat", "event")), {})
+    if over.get("won") or over.get("hp") is None or last.get("kind") != "event":
+        return None
+    costs = [option_hp_cost(t) for n, t in rulecheck.real_options(last) if n == last.get("pick")]
+    return last if costs and max(costs) > 0 and max(costs) >= over["hp"] else None
+
+
 def event_story(r: dict) -> list[str]:
     """What was picked, apart from what was not: the LLM once blamed the picked option for the other one's HP cost."""
     options = rulecheck.real_options(r)
@@ -205,7 +217,7 @@ def run_story(run: list[dict], deck: list[str] | None = None, build: str = "", w
            + (f", ascension {asc}" if asc not in (None, "?") else "") + (f". Build: {build}." if build else ".")]
     if deck:
         out.append("Final deck: " + ", ".join(sorted(deck)))
-    fights = split_fights(run)
+    fights, in_event = split_fights(run), event_death(run)
     fight_ids = {id(r): (i, f) for i, f in enumerate(fights) for r in f.records}
     told = set()
     n_fight = 0
@@ -216,7 +228,7 @@ def run_story(run: list[dict], deck: list[str] | None = None, build: str = "", w
             if i not in told:
                 told.add(i)
                 n_fight += 1
-                s = fight_story(f, n_fight, final_hp, i == len(fights) - 1 and not won)
+                s = fight_story(f, n_fight, final_hp, i == len(fights) - 1 and not won and in_event is None)
                 if s:
                     out.append(s)
             continue
@@ -234,6 +246,8 @@ def run_story(run: list[dict], deck: list[str] | None = None, build: str = "", w
             out.append(f"Removed {r.get('card')}")
         elif k == "event":
             out += event_story(r)
+            if r is in_event:
+                out.append("  DIED here, in this event, from the HP this option cost. No fight killed the player.")
         elif k == "neow":
             out.append(f"Neow: picked {r.get('pick')}")
         elif k == "map" and r.get("choice"):
@@ -254,7 +268,9 @@ lost HP it could have blocked (turns where it lost more than the plan predicted)
 campfire choices (rest or upgrade), potion use, and what killed it. Be concrete: name cards, enemies, floors.
 State only facts the story shows: do not invent builds, upgrades, relics or cards that are not in it. The line "How it
 died" is certain: when it names a cause, one lesson must be about that. An
-enemy whose Strength rises over the fight is scaling: the lesson there is usually to kill it faster.
+enemy whose Strength rises over the fight is scaling: the lesson there is usually to kill it faster. But an enemy with
+Asleep (the Lagavulin Matriarch) wakes when it loses HP: attacking it on the first turns is a mistake, and the lesson is
+to play Powers and draw while it sleeps.
 
 Reply with JSON only:
 {"summary": "<two sentences on what happened>",
@@ -361,6 +377,9 @@ def review(story: str, won: bool, floor: int | None, build: str | None) -> dict 
     if rules:
         user += "\n\nRules it already had from earlier runs:\n" + "\n".join(f"- {r}" for r in rules)
     ans = llm.ask(REVIEW_SYSTEM, user, kind="run review", options=REVIEW_OPTIONS)
+    if not isinstance(ans, dict):  # empty (run 15), most likely as thinking used up the room: once more, with more of it
+        ans = llm.ask(REVIEW_SYSTEM, user, kind="run review, again",
+                      options={**REVIEW_OPTIONS, "num_predict": 4000})
     if not isinstance(ans, dict):
         return None
     out = {k: _strs(ans.get(k)) for k in ("mistakes", "what_worked", "lessons")}
@@ -511,7 +530,11 @@ def review_last_run(deck: list[str] | None = None, build: str = "", won: bool | 
         r[key], notes = checked(r.get(key, []), known, committed)
         r["checked"] += notes
     fights = split_fights(run)
-    how = fight_death(fights[-1]) if fights and not won and over.get("hp") == 0 else None
+    in_event = event_death(run)
+    how = fight_death(fights[-1]) if fights and not won and over.get("hp") == 0 and in_event is None else None
+    if in_event and not any(str(in_event.get("title")).lower() in x.lower() for x in r["lessons"]):
+        r["lessons"].insert(0, f"In the event {in_event.get('title')}, take an option that costs HP once at most, then leave: "
+                               f"picking {in_event.get('pick')} again and again killed the player.")
     if how and how.lesson and not rulecheck.mentions(r["lessons"], how.enemies):
         r["lessons"].insert(0, how.lesson)
         r["checked"].append(f"Added: {how.lesson} (the review left out how the bot died)")

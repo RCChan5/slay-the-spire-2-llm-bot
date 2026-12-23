@@ -28,6 +28,7 @@ class Card:
     y: float
     effects: Effects | None = None
     x_cost: bool = False  # costs X: spends all energy, its effect repeats once per energy spent
+    bound: bool = False  # Chains of Binding: only one Bound card can be played each turn
 
     @property
     def grab_point(self) -> tuple[float, float]:
@@ -51,6 +52,8 @@ class Enemy:
     status_slots: list[tuple[float, float, int]] = field(default_factory=list)  # stack number x, y, count
     coming: str = ""  # what its order of moves says it does next turn (foresee.py)
     doubt: str = ""  # why it counts as attacking although no attack was read
+    woken: bool = False  # it was asleep earlier in this fight
+    stunned: bool = False  # it fell to its Plow or Shriek this turn: it does nothing
 
     @property
     def body_point(self) -> tuple[float, float]:
@@ -69,6 +72,11 @@ class Enemy:
         return self.intent_damage * self.intent_hits
 
 
+SMOGGY = 1  # Skills a turn with Smoggy (Living Fog)
+SLOTH = 3  # cards a turn with Sloth. The number on its icon is how many were played, and there is no icon at 0.
+NORMALITY = 3  # the curse Normality in hand: no more cards than this in a turn
+
+
 @dataclass
 class Combat:
     hp: int
@@ -82,10 +90,12 @@ class Combat:
     player_x: float = 0.25
     statuses: dict[str, int] = field(default_factory=dict)
     status_slots: list[tuple[float, float, int]] = field(default_factory=list)
+    player_y: float = 0.698  # the height of the player's health bar
     tender: bool = False  # each card played lowers Strength and Dexterity by 1 until the end of the turn
     double_in: int | None = None  # turns until the next block card is doubled (0: now, None: never; turnwatch.py)
     unmovable: bool = False  # Unmovable is in play: the first block card of each turn is doubled
     guarded: bool = False  # a card has given block this turn
+    double_by: int = 2  # what that card's block is multiplied by (4: Pael's Legion and Vambrace together)
     double_every: int = 0  # turns that doubling then sleeps (0: it does not come back)
     relics: Rules = NONE  # what the relics do in a fight (relicrules.py)
     attacks: int = 0  # Attacks, Skills and all cards played this turn, and Powers this fight
@@ -93,13 +103,29 @@ class Combat:
     played: int = 0
     powers: int = 0
     exhausted: bool = False  # a card was exhausted this turn
+    ashes: int = 0  # cards exhausted this fight, as far as they were counted
+    hurt: bool = False  # a card has cost HP this turn
+    sheltered: bool = False  # Colossus was played this turn
+    reflect: int = 0  # Flame Barrier: damage to an attacker for each of its hits this turn
+    down: list[int] = field(default_factory=list)  # killed parts that come back (Reattach): in how many turns
     rage: int = 0  # block for each Attack until the end of the turn (Rage was played)
+    bound_used: bool = False  # this turn's one Bound card was played
+    wither: int = 0  # Withering Presence: what a Wither in hand does at the end of the turn (0: no such enemy)
+    withered: int = 0  # cards played since the last Wither: the sixth brings the next one
+    facing: int | None = None  # the enemy the player looks at, where those behind hit harder (Back Attack); None: not known
 
     @property
     def plays_left(self) -> int:
         """How many more cards the game lets the player play this turn (99: any number)."""
-        most = [n for n in (self.relics.most_cards, self.statuses.get("Sloth", 0)) if n]
+        most = [n for n in (self.relics.most_cards, SLOTH if self.statuses.get("Sloth") else 0,
+                            NORMALITY if any(c.name.startswith("Normality") for c in self.hand) else 0,
+                            1 if self.statuses.get("Ringing") else 0) if n]
         return max(0, min(most) - self.played) if most else 99
+
+    @property
+    def skills_left(self) -> int:
+        """How many more Skills can be played this turn (99: any number)."""
+        return max(0, SMOGGY - self.skills) if self.statuses.get("Smoggy") else 99
 
     def summary(self) -> str:
         hand = ", ".join(f"{c.name}({c.cost})" for c in self.hand)
@@ -141,7 +167,7 @@ def screen_kind(lines: list[Line], W: int, H: int) -> str:
         return "upgrade_select"
     if "card to remove" in bottom:  # this one takes a card away
         return "remove_select"
-    if re.search(r"choose a card(?!\s*to\b)", texts):
+    if re.search(r"choose\s*a\s*card(?!\s*to)", texts):
         return "card_choice"
     # "Mugged..." is the title when a thief got away with gold (Gremlin Merc, run 9).
     if "loot!" in texts or texts.startswith("loot") or " | loot" in texts or re.search(r"(^|\| )mugged\b", texts):
@@ -211,19 +237,26 @@ def read_combat(lines: list[Line], W: int, H: int) -> Combat | None:
         if DIGITS.match(t) or INTENT.match(t):
             digits.append((t, fx, fy))
             continue
-        if 0.76 < fy < 0.93 and 0.18 < fx < 0.84 and re.match(r"^[A-Za-z][A-Za-z' !\-]{2,}\+?$", t):
+        if 0.76 < fy < 0.93 and 0.18 < fx < 0.84 and re.match(r"^[A-Za-z][A-Za-z' !\-]{2,}(?:\+\d{0,2})?$", t):  # Wither+2
             if t.lower() not in NOT_CARD_NAMES and t.split()[0].lower() not in TEXT_WORDS:
                 names.append((t, fx, fy))
     if energy is None or hp is None:
         return None
 
-    # Player's bar is the leftmost health bar; enemies are the rest.
+    # The player's bar shows the same HP as the top bar. It is not always the leftmost: Crusher stands left of the
+    # player (run 16). Only when no bar fits, because it was misread, is it the leftmost.
     bars.sort(key=lambda b: b[2])
     player_x, bar_y = 0.25, 0.698
     enemies: list[Enemy] = []
-    if bars and bars[0][2] < 0.45:
-        player_x, bar_y = bars[0][2:]
-        bars = bars[1:]
+    own = next((b for b in bars if b[:2] == (hp, max_hp)), None) or next((b for b in bars if b[1] == max_hp and b[2] < 0.6), None)
+    if own is None and bars and bars[0][2] < 0.45:
+        if bars[0][2] > 0.21:  # the player stands at 0.25 to 0.33
+            own = bars[0]
+        else:  # Crusher (0.18): the player is in the middle, their bar was not read
+            player_x, bar_y = 0.5, 0.68
+    if own is not None:
+        player_x, bar_y = own[2:]
+        bars.remove(own)
     for a, b, fx, fy in bars:
         enemies.append(Enemy(a, b, fx, fy))
 
@@ -233,7 +266,7 @@ def read_combat(lines: list[Line], W: int, H: int) -> Combat | None:
         # Block stands beside the bar, a status icon's number below it (a boss's zoomed-out fight has both higher up).
         if DIGITS.match(t) and abs(fy - bar_y) < 0.02 and player_x - 0.13 < fx < player_x - 0.04:
             block = int(t)
-        elif DIGITS.match(t) and (0.712 < fy < 0.765 or 0.025 < fy - bar_y < 0.05) and abs(fx - player_x) < 0.1:
+        elif DIGITS.match(t) and fy - bar_y > 0.02 and (0.712 < fy < 0.765 or 0.025 < fy - bar_y < 0.05) and abs(fx - player_x) < 0.1:
             player_slots.append((fx, fy, int(t)))
 
     # Enemy block (shield number left of the bar) and status stacks (small numbers under it).
@@ -277,7 +310,7 @@ def read_combat(lines: list[Line], W: int, H: int) -> Combat | None:
     for c in hand:
         if c.cost is None:
             c.cost = next((o.cost for o in hand if o.name == c.name and o.cost is not None), None)
-    return Combat(hp, max_hp, block, energy, max_energy, turn, hand, enemies, player_x, status_slots=player_slots)
+    return Combat(hp, max_hp, block, energy, max_energy, turn, hand, enemies, player_x, status_slots=player_slots, player_y=bar_y)
 
 
 def settle_slots(enemies: list[Enemy]) -> None:
@@ -325,7 +358,8 @@ def parse_intent_tooltip(text: str) -> tuple[bool | None, int, int]:
         return None, 0, 1
     says = text[m.start():]
     dmg = re.search(r"\bfor\s*(\d+)|(\d+)\s*damage", says)
-    attack = bool(dmg or re.search(r"\battack", says, re.I))
+    attack = bool(dmg or re.search(r"\battack|\bintends?\s*to\s*At{0,2}\b", says, re.I)
+                  or re.search(r"\bAggressive\s*This\s*enemy", text, re.I))  # cut off: "Aggressive This enemy intends to At"
     hits = re.search(r"(\d+)\s*times", says)
     return attack, int(dmg.group(1) or dmg.group(2)) if dmg else 0, int(hits.group(1)) if hits else 1
 
@@ -351,9 +385,26 @@ class Offer:
     y: float
 
 
+def last_row(lines: list[Line], offers: list[Offer], W: int, H: int) -> list[Offer]:
+    """The names of a grid's row that is cut off at the bottom, where no card shows its kind: one row further down than
+    the others, in their columns."""
+    ys = sorted(o.y for o in offers)
+    if not ys or ys[-1] - ys[0] < 0.2:
+        return []
+    split = (ys[0] + ys[-1]) / 2  # two rows are whole; the middle one of each, as a card under the pointer stands higher
+    upper, lower = [v for v in ys if v < split], [v for v in ys if v >= split]
+    y = 2 * lower[len(lower) // 2] - upper[len(upper) // 2]
+    out = []
+    for l, fx, fy in _frac(lines, W, H):
+        if (abs(fy - y) < 0.02 and re.search(r"[A-Za-z]{3}", l.text) and any(abs(fx - o.x) < 0.03 for o in offers)
+                and not re.search(r"choose", l.text, re.I)):
+            out.append(Offer(l.text.strip(), None, "", "", fx, fy))
+    return sorted(out, key=lambda o: o.x)
+
+
 def read_card_choice(lines: list[Line], W: int, H: int) -> list[Offer]:
     """The cards on a "Choose a Card" screen, left to right, with their full text."""
-    title = next((l for l in lines if "choose a card" in l.text.lower()), None)
+    title = next((l for l in lines if re.search(r"choose\s*a\s*card", l.text, re.I)), None)  # "Choose acard"
     if title is None:
         return []
     ty = title.center[1] / H
@@ -370,8 +421,8 @@ def read_card_choice(lines: list[Line], W: int, H: int) -> list[Offer]:
             if ky - 0.2 < fy < ky - 0.1:
                 if DIGITS.match(l.text.strip()) or re.match(r"^\d\D?$", l.text.strip()):
                     cost = int(l.text.strip()[0])
-                elif re.search(r"[A-Za-z]{3}", l.text):
-                    name_l = l
+                elif re.search(r"[A-Za-z]{3}", l.text) and (name_l is None or l.center[1] > name_l.center[1]):
+                    name_l = l  # the lowest: in a grid the last words of the card above stand over the name
             elif ky + 0.01 < fy < ky + 0.16 and not FRAC.match(l.text.strip()):
                 body.append(l)
         if name_l is None:

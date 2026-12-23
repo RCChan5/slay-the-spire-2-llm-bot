@@ -14,12 +14,17 @@ import time
 LATE = 0.22 if sys.platform == "darwin" else 0.0  # how much later than asked a sleep may end (up to 0.2 measured)
 
 
+waited = 0.0  # seconds spent in pause() so far, for the bot's timing log
+
+
 def pause(seconds: float) -> None:
+    global waited
+    start = time.perf_counter()
     if not LATE:
         time.sleep(seconds)
-        return
-    end = time.perf_counter() + seconds
-    if seconds > LATE:
-        time.sleep(seconds - LATE)
-    while time.perf_counter() < end:
-        pass
+    else:
+        if seconds > LATE:
+            time.sleep(seconds - LATE)
+        while time.perf_counter() < start + seconds:
+            pass
+    waited += time.perf_counter() - start

@@ -20,9 +20,11 @@ from typing import NamedTuple
 
 from . import context as cx
 from .review import learned_rules
-from . import giant, llm
+from . import giant, ideas, llm
 from .cards import parse
-from .planner import Action, Plan, describe, plan_with
+from .events import curses_in, hidden
+from .lookahead import power_first
+from .planner import BEHIND, WITHER_EVERY, Action, Plan, describe, plan_with
 from .screen import Combat
 from . import shop as sh
 
@@ -143,7 +145,7 @@ FIGHT_SYSTEM = """You are playing Slay the Spire 2 as the Ironclad. Decide the o
 
 Rules, in priority order:
 1. Avoid losing HP. If enemies will attack, block enough to take as little damage as possible, unless killing an attacker this turn prevents at least as much damage as blocking would.
-2. Spend all energy and play every useful card by the end of the turn. Only hold a card if playing it is harmful (for example self-damage that would leave HP unsafe).
+2. Spend all energy and play every useful card by the end of the turn. Only hold a card if playing it is harmful (for example self-damage that would leave HP unsafe, or an attack that wakes a sleeping enemy).
 3. Play Powers first unless lethal or a big incoming attack needs an answer now. Play draw cards before spending energy on attacks.
 4. Apply Vulnerable before attacks; finish enemies that can die.
 5. Only play cards that are in the hand and whose cost fits the energy left. Unplayable cards cannot be played.
@@ -224,6 +226,118 @@ def _potion_step(step, potions, c: Combat) -> PotionStep | None:
     return PotionStep(p.name, potion_target(p, c, t))
 
 
+# Powers with their own line in _enemy_lines (or its caller), and those that need no explaining
+EXPLAINED = {"Slippery", "Intangible", "Asleep", "Thorns", "Vital Spark", "Skittish", "Reattach", "Hard to Kill", "Hardened Shell",
+             "Steam Eruption", "Tender", "Smoggy", "Sloth", "Strength", "Dexterity", "Vulnerable", "Weak", "Frail",
+             "Minion", "Slow", "Crab Rage", "Infested", "Back Attack", "Plow", "Shriek", "Ringing", "Sandpit",
+             "Artifact", "Enrage", "Adaptable", "Painful Stabs", "Nemesis", "Hex", "Dampen", "Chains of Binding", "Withering Presence",
+             "Constrict", "Constricts", "Illusion", "Curl Up", "Flutter", "Soar", "Escape Artist", "Burrowed", "Imbalanced",
+             "Ravenous", "Galvanic", "Surprise", "Stock"}
+
+
+def _example(text: str) -> str:
+    return " (Its number is an example; the one beside the status counts.)" if re.search(r"\d", text) else ""
+
+
+def _power_lines(e, name: str, c: Combat) -> list[str]:
+    """What the enemy's powers mean: advice for those the simulator counts, the game's own text for the rest."""
+    if e.hp <= 0:
+        return []
+    out, s = [], e.statuses
+    for p in ("Plow", "Shriek"):
+        if s.get(p):
+            out.append(f"   {p.upper()} {s[p]}: the first time its HP falls to {s[p]} it is STUNNED at once and does not attack this turn "
+                       f"({max(0, e.hp - s[p])} more damage needed). Reach that on a turn when it attacks: it saves more than block does."
+                       + (" It also loses all its Strength." if p == "Plow" else "")
+                       + (" Two turns later you are Vulnerable for the rest of the fight, so have Powers and block ready by then."
+                          if p == "Shriek" else ""))
+    if e.stunned:
+        out.append("   STUNNED: it does nothing this turn. Do not block it; attack or play Powers.")
+    if s.get("Minion") and any(o.hp > 0 and not o.statuses.get("Minion") for o in c.enemies):
+        out.append("   MINION: it leaves the fight as soon as its leader (the enemy that is no minion) is dead. Put the damage "
+                   "into the leader unless killing this one stops an attack.")
+    if s.get("Slow"):
+        out.append("   SLOW: each card you play this turn makes your later attacks hit it 10% harder. Play cheap cards and block "
+                   "first and the biggest attack LAST.")
+    if s.get("Crab Rage") and sum(o.hp > 0 for o in c.enemies) > 1:
+        out.append("   CRAB RAGE: when one of the two dies, the other gains 6 Strength for good and 99 block for this turn. Wear both "
+                   "down, and make the killing hit the last attack of a turn.")
+    if s.get("Artifact"):
+        out.append(f"   ARTIFACT {s['Artifact']}: the next {s['Artifact']} debuffs (Vulnerable, Weak, less Strength) do NOTHING to it. Do not "
+                   "count on them; strip it with cheap ones if you hold several.")
+    if s.get("Enrage"):
+        out.append(f"   ENRAGE {s['Enrage']}: every SKILL you play gives it {s['Enrage']} Strength, for this attack and all later ones of this life. "
+                   "Prefer Attacks and Powers; a Skill only if it saves clearly more HP.")
+    if s.get("Adaptable"):
+        out.append(f"   ADAPTABLE: killing it does not end the fight. It comes back {s['Adaptable']} more time(s) with more HP and without its "
+                   "Strength or your debuffs. The kill cancels its attack: afterwards use the energy left for Powers, not for block.")
+    if s.get("Painful Stabs"):
+        out.append("   PAINFUL STABS: each hit that costs you HP shuffles a Wound into your discard pile, and it hits once more every "
+                   "turn. Block fully where you can and end this life fast.")
+    if s.get("Nemesis"):
+        out.append("   NEMESIS: it is Intangible every other turn (all damage is 1 then). Keep big attacks for the turns when it is not, "
+                   "and block or play Powers on the others.")
+    if name == "Magi Knight":
+        out.append("   MAGI KNIGHT: every third turn it throws a Magic Bomb for 35 or more; the turn before it only blocks. Kill it before "
+                   "that or keep block for it. While it lives your cards are downgraded.")
+    if name == "Spectral Knight":
+        out.append("   SPECTRAL KNIGHT: its Hex ends when it dies.")
+    if s.get("Back Attack") and sum(o.hp > 0 for o in c.enemies) > 1:
+        at = None if c.facing is None else "in FRONT of you" if c.enemies[c.facing] is e else "BEHIND you"
+        out.append("   BACK ATTACK: it hits 50% harder from behind. You turn to the enemy your last single-target card was aimed at "
+                   "(cards that hit ALL enemies do not turn you), so aim the LAST one of the turn at the enemy with the bigger attack."
+                   + (f" It is {at} now." if at else ""))
+    if s.get("Surprise"):
+        out.append("   SURPRISE: when it dies, a Sneaky Gremlin (attacks for 9 a turn) and a Fat Gremlin (runs away) take its place, stunned "
+                   "for that turn. Killing it does not end the fight.")
+    if s.get("Stock"):
+        out.append(f"   STOCK {s['Stock']}: when it dies a new Axebot with more HP takes its place, {s['Stock']} more time(s). It starts by "
+                   "blocking and gaining Strength, so a kill still stops this turn's attack.")
+    if s.get("Constricts") and c.statuses.get("Constrict"):
+        out.append(f"   CONSTRICTS YOU: {c.statuses['Constrict']} damage at the end of every turn while it lives, more each time it squeezes "
+                   "again (block stops it). Kill this one first.")
+    if s.get("Illusion"):
+        out.append("   ILLUSION: killed, it is back next turn with full HP. Kill it only to stop its attack this turn if that is cheaper "
+                   "than block; it leaves when the real enemy dies, so put the damage there.")
+    if s.get("Curl Up"):
+        out.append(f"   CURL UP {s['Curl Up']}: once in the fight, after the first card that hurts it, it gains {s['Curl Up']} block. Use a small "
+                   "attack for that at the end of a turn, or the biggest one first.")
+    if s.get("Flutter"):
+        out.append(f"   FLUTTER {s['Flutter']}: Attacks deal HALF damage to it until {s['Flutter']} more hits have landed; the last one STUNS it. "
+                   "Multi-hit and cheap attacks are best.")
+    if s.get("Soar"):
+        out.append("   SOAR: Attacks deal HALF damage to it this turn. It lands with its big attack now: block, play Powers, and attack "
+                   "next turn.")
+    if s.get("Escape Artist"):
+        n = s["Escape Artist"]
+        out.append(f"   ESCAPE ARTIST: it leaves after {n} more turn(s) with the card it stole. Killing it before that brings the card back.")
+    if s.get("Burrowed"):
+        out.append(f"   BURROWED: its block ({e.block}) stays from turn to turn. Taking away ALL of it STUNS it at once: no attack this turn. "
+                   "If you cannot do that this turn, block, and do not waste small attacks.")
+    if s.get("Imbalanced"):
+        out.append("   IMBALANCED: if you block its attack COMPLETELY it is stunned next turn. Block all of it or put the energy elsewhere.")
+    if s.get("Ravenous") and sum(o.hp > 0 for o in c.enemies) > 1:
+        out.append(f"   RAVENOUS: when another enemy dies, this one is stunned for the turn but gains {s['Ravenous']} Strength for good. Wear "
+                   "all of them down and kill them close together.")
+    if s.get("Galvanic"):
+        out.append(f"   GALVANIC: every POWER you play costs you {s['Galvanic']} damage (block takes it). Play block before a Power.")
+    if s.get("Infested"):
+        out.append(f"   INFESTED: when it dies, {s['Infested']} new enemies come out of it, stunned for that turn. Keep attacks on ALL "
+                   "enemies and block for them; killing it does not end the fight.")
+    m = cx.monster(name) if name != "enemy" else None
+    own = [p.get("power") for p in (m or {}).get("starting_powers") or [] if isinstance(p, dict)]
+    for p in dict.fromkeys([*s, *own]):
+        if p not in EXPLAINED and (text := cx.power_text(p or "")):
+            out.append(f"   {p}: {text}{_example(text)}")
+    return out
+
+
+def _my_power_lines(c: Combat) -> list[str]:
+    """The same for what the enemies put on the player."""
+    return [f"Your status {p}: {text}{_example(text)}" for p in c.statuses
+            if p not in EXPLAINED and (text := cx.power_text(p))]
+
+
 def _enemy_lines(c: Combat, names: list[str]) -> list[str]:
     out = []
     for i, e in enumerate(c.enemies, 1):
@@ -242,6 +356,15 @@ def _enemy_lines(c: Combat, names: list[str]) -> list[str]:
         if "Intangible" in e.statuses:
             out.append("   INTANGIBLE: every hit on it deals only 1 damage this turn. Spend the energy on block, Powers and "
                        "getting rid of bad cards; keep big attacks for later.")
+        asleep = e.statuses.get("Asleep", 0)
+        if asleep > 1:
+            out.append(f"   ASLEEP {asleep}: it does nothing for {asleep} turns unless it loses HP, which wakes it at once. Do NOT "
+                       "attack it now: these turns are free for Powers and card draw. Damage that its block takes does not "
+                       "wake it. Ending the turn with energy left is fine.")
+        elif asleep:
+            out.append("   ASLEEP 1: it wakes after this turn anyway, so attack it now with everything.")
+        elif e.woken:
+            out.append("   AWAKE: it slept before and no longer does. It acts like any other enemy now: block its attacks.")
         thorns = e.statuses.get("Thorns", 0)
         if thorns:
             out.append(f"   THORNS {thorns}: every hit of an Attack on it costs you {thorns} HP, the killing one too, and a "
@@ -250,6 +373,23 @@ def _enemy_lines(c: Combat, names: list[str]) -> list[str]:
         if spark:
             out.append(f"   VITAL SPARK {spark}: every Skill you play makes each enemy hit this turn deal {spark} more. "
                        "Against a multi-hit attack a small block card can cost more than it blocks.")
+        if "Skittish" in e.statuses and e.hp > 0:
+            calm = e.statuses["Skittish"]
+            out.append(f"   SKITTISH: after the first card that hits it this turn it gains {calm} block. All hits of that card "
+                       "count in full, so use the biggest attack or a multi-hit one first, "
+                       "and spread small attacks over different enemies." if calm else
+                       "   SKITTISH: it was hit this turn and has gained its block already.")
+        out += _power_lines(e, name, c)
+        parts = sum(o.hp > 0 for o in c.enemies)
+        if e.hp > 0 and parts > 1 and ("Reattach" in e.statuses or "decimillipede" in name.lower()):
+            out.append("   REATTACH: once killed, it comes back after 2 turns with 25 HP if another part is still alive. Killing "
+                       "one part alone gains only its attacks of two turns. Wear all parts down evenly (attacks on ALL enemies "
+                       "are best), then kill them all within two turns.")
+        if e.hp > 0 and c.down and "Reattach" in e.statuses:
+            when = " and ".join("after this turn" if n == 1 else f"in {n} turns" for n in sorted(c.down))
+            out.append(f"   {len(c.down)} dead part(s) come back with 25 HP {when}. "
+                       + ("This is the last one alive: killing it first WINS the fight." if parts == 1 else
+                          "The fight is won once no part is alive."))
         cap = e.statuses.get("Hard to Kill", 0)
         if cap:
             out.append(f"   HARD TO KILL {cap}: no single hit takes more than {cap} HP. Big hits (Bash, Ultimate Strike) "
@@ -289,13 +429,37 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
     lines = [f"Turn {c.turn}. HP {c.hp}/{c.max_hp}, block {c.block}, energy {c.energy}/{c.max_energy}."
              + (f" Your statuses: {', '.join(f'{k} {v}' for k, v in c.statuses.items())}." if c.statuses else ""),
              f"Incoming damage this enemy turn: {incoming} (read from the intents on screen)"
-             + (". Nothing is attacking: spend the turn on damage, Powers and setup, not block." if incoming == 0 else "."),
+             + ("." if incoming else ". Nothing is attacking: spend the turn on Powers, card draw and setup; block is not needed."
+                if any(e.hp > 0 and e.statuses.get("Asleep", 0) > 1 for e in c.enemies)
+                else ". Nothing is attacking: spend the turn on damage, Powers and setup, not block."),
              "", "Hand:"]
     if c.double_in == 0 or c.unmovable and not c.guarded:
         lines.insert(2, "The FIRST block card you play now gives DOUBLE its block, the others do not: play the one "
                         "with the most block first.")
     if c.plays_left < 99:
         lines.insert(2, f"You can play only {c.plays_left} more card(s) this turn: choose the ones that matter most.")
+    if c.skills_left < 99:
+        lines.insert(2, "SMOGGY: you can play only ONE Skill each turn" + (
+            ": choose the one that matters most." if c.skills_left else ", and it was played: only Attacks and Powers now."))
+    pit = c.statuses.get("Sandpit", 0)
+    if pit:
+        lines.insert(2, f"SANDPIT {pit}: you are EATEN AND DIE when it runs out, " + (
+            "at the END OF THIS TURN" if pit == 1 else f"{pit} turns from now, this one included")
+            + ", whatever your HP, and nothing that revives you helps. Each Frantic Escape you play adds 1 turn and then costs 1 more. "
+            + ("Play Frantic Escape NOW, before anything else, unless you can kill the boss this turn." if pit == 1 else
+               "Play one while it is cheap, and never let this get down to 1 without one in hand."))
+    if c.statuses.get("Chains of Binding"):
+        lines.insert(2, "CHAINS OF BINDING: only ONE of the cards marked BOUND can be played each turn"
+                     + (", and it was played: only the others now." if c.bound_used else ". Choose the best of them; cards drawn later are free."))
+    if c.statuses.get("Hex"):
+        lines.insert(2, "HEX: every card left in your hand at the end of the turn is EXHAUSTED, gone for this fight. Spend all energy, and "
+                        "leave the weakest cards for last. It ends when the Spectral Knight dies.")
+    if c.wither:
+        left = WITHER_EVERY - c.withered
+        lines.insert(2, f"WITHERING PRESENCE: every 6 cards played, over turns too, put a Wither in your hand ({c.wither} damage at the end of "
+                        f"the turn). {left} more card(s) bring the next one: stop before that unless the card is worth it.")
+    if c.statuses.get("Ringing"):
+        lines.insert(2, "RINGING: you can play only ONE card this turn. Choose the single best one, whatever it costs.")
     if c.tender:
         lines.insert(2, "TENDER: each card you play lowers your Strength and Dexterity by 1 until the end of the turn. The first "
                         "card counts in full, the second gives 1 less damage per hit and 1 less block, the third 2 less. Play "
@@ -304,12 +468,12 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
         line = cx.card_line(card.name)
         if cx.card(card.name) is None and card.effects is not None and card.effects.text:
             line = f"{card.name}: (not in the card list; its text read on screen) {card.effects.text}"
-        line += shown_now(card)
+        line += shown_now(card) + (" (BOUND)" if card.bound else "")
         if card.x_cost:
             line += " (X cost: spends ALL energy left; its effect repeats once per energy spent)"
         e = card.effects
         if e is not None and (e.end_loss or e.end_hurt or e.loss_per_card):
-            line += (" (HURTS YOU at the end of the turn while in hand"
+            line += (" (HURTS YOU at the end of the turn while in hand" + (f", {e.end_hurt} damage now" if e.end_hurt else "")
                      + (f"; playing it for {card.cost} energy gets rid of it" if card.cost is not None else "") + ")")
         if e is not None and e.self_loss:
             line += (f" (COSTS {e.self_loss} HP each time: it would KILL you now, never play it)" if e.self_loss >= c.hp else
@@ -319,6 +483,7 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
         lines.append(f"- {line}" + (f" (cost read on screen: {card.cost})" if card.cost is not None else ""))
     if new_cards:
         lines.append(f"Just drawn (new since your last plan): {', '.join(new_cards)}. Re-plan the order with them.")
+    lines += _my_power_lines(c)
     lines += ["", "Enemies:"] + _enemy_lines(c, names)
     lines += potion_info
     if relics:
@@ -367,8 +532,14 @@ def _match_card(name: str, c: Combat, energy: int) -> int | None:
         if not m:
             return None
         i = names.index(m[0])
+    if c.hand[i].bound and c.bound_used:  # another copy may be free
+        i = next((j for j, h in enumerate(c.hand) if h.name == c.hand[i].name and not h.bound), None)
+        if i is None:
+            return None
     card = c.hand[i]
     e = card.effects or parse("", "")
+    if e.kind == "Skill" and not c.skills_left:
+        return None
     if card.x_cost:
         return None if e.unplayable or energy < 1 else i
     removes_pain = (e.end_loss or e.end_hurt or e.loss_per_card) and card.cost is not None
@@ -390,6 +561,53 @@ def _rest(plan, potions=(), c: Combat | None = None) -> list:
                 t = None
             out.append((str(step["card"]), t))
     return out
+
+
+def _eaten(c: Combat, plan: list, fallback: Plan) -> str:
+    """The Frantic Escape that a plan leaves out on the last turn before the player is eaten, "" if there is no need. The
+    simulator knows whether the boss dies first."""
+    if c.statuses.get("Sandpit") != 1 or not fallback.actions:
+        return ""
+    way_out = next((c.hand[a.card] for a in fallback.actions if c.hand[a.card].effects and c.hand[a.card].effects.escape), None)
+    if way_out is None or any(isinstance(s, dict) and str(s.get("card")) == way_out.name for s in plan):
+        return ""
+    return way_out.name
+
+
+def _wrong_way(c: Combat, plan: list, fallback: Plan) -> str:
+    """Back Attack: what to say about a plan whose last aimed card leaves the bigger attack behind the player, "" if there
+    is nothing to say. The simulator's own best turn may do so for a reason (a kill, block that is worth more)."""
+    pair = [i for i, e in enumerate(c.enemies) if e.hp > 0 and "Back Attack" in e.statuses]
+    if len(pair) < 2:
+        return ""
+    front = {i: c.enemies[i].incoming / (BEHIND if c.facing not in (None, i) else 1) for i in pair}
+    big, small = sorted(pair, key=lambda i: -front[i])[:2]
+    aims = []
+    for s in plan:
+        i = _match_card(str(s.get("card", "")), c, 99) if isinstance(s, dict) and s.get("card") else None
+        if i is not None and c.hand[i].effects and c.hand[i].effects.needs_target:
+            try:
+                aims.append(int(s.get("target") or 0) - 1)
+            except (TypeError, ValueError):
+                pass
+    ours = [a.target for a in fallback.actions if a.target is not None]
+    if not aims or aims[-1] != small or front[big] - front[small] < 4 or not ours or ours[-1] != big:
+        return ""
+    return (f"\n\nThe last card aimed at an enemy goes to enemy {small + 1}, so enemy {big + 1}, with the bigger attack, hits you "
+            f"from BEHIND for 50% more. Choose again: the same cards if you like, but aim the LAST one at enemy {big + 1}.")
+
+
+def _power_left_out(c: Combat, plan: list, fallback: Plan) -> str:
+    """The user's rule: early in a long fight, with the energy for it and enough block, a Power comes first. What to say
+    about a plan without one where the simulator's best turn plays it, "" if there is nothing to say."""
+    if not power_first(c, fallback, [fallback]):
+        return ""
+    ours = [c.hand[a.card].name for a in fallback.actions if c.hand[a.card].effects.kind == "Power"]
+    named = [_match_card(str(s["card"]), c, 99) for s in plan if isinstance(s, dict) and s.get("card")]
+    if any(i is not None and c.hand[i].effects and c.hand[i].effects.kind == "Power" for i in named):
+        return ""
+    return (f"\n\nYour plan leaves out {ours[0]}. This fight will be long, and a Power pays off every turn from now on. The "
+            f"simulator's best turn plays it ({fallback.why}). Choose again, with {ours[0]} unless it would cost much HP now.")
 
 
 def _wasted_block(c: Combat, e) -> bool:
@@ -468,6 +686,13 @@ def _fight_answer(c: Combat, ans, fallback: Plan, attempt: int, potions) -> tupl
         i = _match_card(str(first.get("card", "")), c, c.energy)
         if i is not None:
             e = c.hand[i].effects
+            if attempt == 0 and (way_out := _eaten(c, plan, fallback)):
+                return None, (f"\n\nWith this plan you are EATEN by the Sandpit at the end of this turn and lose the run. "
+                              f"Choose again and start with {way_out}.")
+            if attempt == 0 and (turn := _wrong_way(c, plan, fallback)):
+                return None, turn
+            if attempt == 0 and (power := _power_left_out(c, plan, fallback)):
+                return None, power
             alive = [j for j, en in enumerate(c.enemies) if en.hp > 0]
             t = None
             if e is not None and e.needs_target and alive:
@@ -508,6 +733,44 @@ def deck_stats(deck) -> str:
             f"{scaling} scale (Strength or Powers).")
 
 
+WIN_RATE_HINT = ("(Win rates come from real players' runs that held the card, all builds mixed. They say more than a tier when two "
+                 "cards fit the deck equally well; the build and what the deck lacks still come first.)")
+
+
+def win_rate_note(name: str) -> str:
+    r = cx.win_rate(name)
+    return f" [real runs with it: {r[0]:.0f}% won, middle card {r[1]:.0f}%]" if r else ""
+
+
+def offer_line(o) -> str:
+    """A card on offer, in one line. A card the list does not have (new in the game) is shown as the screen shows it."""
+    text = " ".join(str(getattr(o, "text", "") or "").split())
+    if not cx.is_new(o.name, text):
+        return cx.card_line(o.name)
+    cost = getattr(o, "cost", None)
+    return (f"{o.name}: cost {'not read' if cost is None else cost}, {getattr(o, 'kind', '') or '?'}. "
+            f"{text or '(text not read)'} [new card, not rated]")
+
+
+NEW_CARD_HINT = ("(A new card has no rating, which says nothing against it. Judge it by its text as read on screen: what it does for its "
+                 "cost, whether it serves the current build and works with the cards in the deck, and whether it fills a gap.)")
+
+
+def block_build_note(offers, deck, build: str, committed_at: int | None) -> str:
+    """Barricade was offered twice in 16 runs and declined twice, and Body Slam was always judged alone (D tier): what the
+    two are worth for this deck. "" if neither matters now."""
+    if committed_at and "barricade" not in build.lower():
+        return ""
+    names, held = {o.name.rstrip("+") for o in offers}, {d.name.rstrip("+") for d in deck.cards}
+    if "Barricade" in names:
+        n = sum(parse(d.text, d.kind).block > 0 and d.name.rstrip("+") != "Defend" for d in deck.cards)
+        return (f"(Barricade is what the block build starts from, and it is rarely offered. The deck has {n} block cards besides "
+                "Defend" + ("; that is enough of a start: take it unless another card is clearly better.)" if n >= 3 else ".)"))
+    if "Body Slam" in names and "Barricade" in held:
+        return "(The deck has Barricade: Body Slam hits for all the block kept from turn to turn. A key card here, whatever its tier.)"
+    return ""
+
+
 def pick_prompt(offers, deck, floor: int, build: str, committed_at: int | None, can_skip: bool, hp: int, max_hp: int,
                 relics: list[str] = (), notes: list[str] = ()) -> str:
     guide = guide_for(build, committed_at, deck)
@@ -527,8 +790,15 @@ def pick_prompt(offers, deck, floor: int, build: str, committed_at: int | None, 
         lines.append("Relics: " + "; ".join(cx.relic_line(r) or r for r in relics))
     at = len(lines)
     lines += ["", "Offered cards:"]
+    rates = ideas.on("winrates")
     for o in offers:
-        lines.append(f"- {cx.card_line(o.name)}")
+        lines.append(f"- {offer_line(o)}" + (win_rate_note(o.name) if rates else ""))
+    if any(cx.is_new(o.name, getattr(o, "text", "") or "") for o in offers):
+        lines.append(NEW_CARD_HINT)
+    if rates and any(cx.win_rate(o.name) for o in offers):
+        lines.append(WIN_RATE_HINT)
+    if note := block_build_note(offers, deck, build, committed_at):
+        lines.append(note)
     if not can_skip:
         lines.append("\nThis offer cannot be skipped: you must pick one card.")
     elif floor >= COMMIT_BY_FLOOR and build == "flexible":
@@ -577,6 +847,10 @@ against a big attack, a key Power or draw). Never pick a curse or status card un
 Reply with JSON only: {"pick": "<exact card name>", "reason": "<one short sentence>"}."""
 
 
+# Cards the Knowledge Demon offers to choose from. Their numbers grow in the fight: the screen is right, not the card list.
+FOE_CURSES = {"Mind Rot", "Sloth", "Disintegration", "Waste Away"}
+
+
 def decide_pile_pick(prompt: str, cards: list[str], c: Combat, names: list[str], fallback: int,
                      texts: dict[str, str] | None = None, notes: list[str] = ()) -> tuple[int, str, str]:
     """texts: what the screen says of cards that are not in the card list."""
@@ -585,7 +859,8 @@ def decide_pile_pick(prompt: str, cards: list[str], c: Combat, names: list[str],
              "Enemies:"] + _enemy_lines(c, names)
     at = len(lines)
     lines += ["", "Cards to choose from:"]
-    lines += [f"- {cx.card_line(n)}" if cx.card(n) or n not in (texts or {}) else f"- {n}: {texts[n]}" for n in cards]
+    lines += [f"- {cx.card_line(n)}" if n not in (texts or {}) or cx.card(n) and n not in FOE_CURSES else f"- {n}: {texts[n]}"
+              for n in cards]
     ans = llm.ask(PILE_SYSTEM, "\n".join(with_notes(lines, at, notes)), kind="pile pick")
     if isinstance(ans, dict):
         m = difflib.get_close_matches(str(ans.get("pick", "")).strip(), cards, n=1, cutoff=0.5)
@@ -666,6 +941,11 @@ def event_prompt(title: str, story: str, options: list[tuple[str, str]], deck, f
     lines += ["", "Options:"]
     for k, (t, txt) in enumerate(options, 1):
         lines.append(f"{k}. {t}: {txt}")
+    if note := hidden(title):
+        lines += ["", f"Known about this event: {note}"]
+    for name in dict.fromkeys(n for t, txt in options for n in curses_in(f"{t}: {txt}")):
+        lines.append(f"The curse {name}: " + (((cx.card(name) or {}).get("text") or "").replace("\n", " ")
+                                             or "does nothing, but takes the place of a good card when drawn."))
     return "\n".join(with_notes(lines, at, notes))
 
 
@@ -853,7 +1133,7 @@ def shop_prompt(shop: sh.Shop, run: sh.ShopRun, rules: sh.ShopPlan, relic: str |
     for b in sh.wares(shop, run):
         if b.kind == "card":
             o = shop.cards[b.index]
-            known = cx.card_line(o.name) if cx.card(o.name) else f"{o.name}: cost {o.cost}, {o.kind}. {o.text}"
+            known = offer_line(o)
         elif b.kind == "relic":
             known = "Relic " + (cx.relic_line(b.name) or f"{b.name}: {shop.relics[b.index].text}")
         elif b.kind == "potion":
@@ -861,6 +1141,8 @@ def shop_prompt(shop: sh.Shop, run: sh.ShopRun, rules: sh.ShopPlan, relic: str |
         else:
             known = f"{sh.REMOVAL}: removes {b.target} from the deck"
         lines.append(f"- {known} PRICE {b.price}" + ("" if b.price <= run.gold else " (too expensive)"))
+    if any(cx.is_new(o.name, o.text) for o in shop.cards):
+        lines.append(NEW_CARD_HINT)
     if relic:
         lines.append(f"\nOf the relics you can afford, {relic} fits this deck best.")
     lines.append("\nThe built-in rules would buy: " + (", ".join(b.name for b in rules.buys) or "nothing") + ".")
@@ -880,7 +1162,11 @@ def _match_buys(asked: list, shop: sh.Shop, run: sh.ShopRun) -> tuple[list[sh.Pu
     gold, room = run.gold, run.potion_room
     buys, wrong = [], []
     for a in asked:
-        m = difflib.get_close_matches(str(a).strip().lower(), [b.name.lower() for b in left], n=1, cutoff=0.75)
+        said = str(a).strip().lower()
+        on_sale = [b.name.lower() for b in left]
+        # The list says "Relic Anchor: ..." and the LLM copies that. (A potion can be called "Potion of ...".)
+        m = [n for said in (said, re.sub(r"^(?:relic|potion|card)\s+", "", said))
+             for n in difflib.get_close_matches(said, on_sale, n=1, cutoff=0.75)]
         b = next((b for b in left if m and b.name.lower() == m[0]), None)
         if b is None:
             wrong.append(f"{a} is not for sale (or listed twice)")
@@ -923,6 +1209,19 @@ def decide_shop(shop: sh.Shop, run: sh.ShopRun, notes: list[str] = ()) -> ShopCh
             return ShopChoice(buys, str(ans.get("reason", ""))[:200], "llm")
         user += "\n\nYour last answer cannot be bought: " + "; ".join(wrong) + ". Choose again within the gold."
     return ShopChoice(rules.buys, f"rules (the LLM gave no usable answer): {rules.why}", "rules")
+
+
+def moved_target(step: tuple, foes: list[tuple[float, int]], c: Combat) -> tuple | None:
+    """The planned play with its target's number as it is now. foes: (x, max HP) of the enemies the plan was made with.
+    The numbers shift when an enemy falls or is not read (run 15 hit two others). None: the target is not there."""
+    name, t = step
+    if t is None or not 0 <= t < len(foes):
+        return step
+    x, most = foes[t]
+    near = [j for j, e in enumerate(c.enemies) if e.max_hp == most and abs(e.x - x) < 0.04]
+    if not near:
+        return None
+    return PotionStep(name, near[0]) if isinstance(step, PotionStep) else (name, near[0])
 
 
 def next_queued(c: Combat, queued: tuple) -> Action | None:

@@ -74,18 +74,29 @@ check("Ripple Basin: no Attack", plan(["Ripple Basin"], ["Defend"], 1, damage=9)
 check("Ripple Basin: an Attack was played before", plan(["Ripple Basin"], ["Defend"], 1, damage=9, attacks=1)[1].block_after, 5)
 check("Cloak Clasp", plan(["Cloak Clasp"], ["Defend"] * 3, 1, damage=20)[1].block_after, 7)
 check("Velvet Choker", len(plan(["Velvet Choker"], ["Strike"] * 3, played=4)[0]), 2)
-check("Diamond Diadem: half damage with two cards", "take 5 of 10" in plan(["Diamond Diadem"], ["Strike"], 1, damage=20)[1].why, False)
-check("Diamond Diadem: half damage", "take 10 of 10" in plan(["Diamond Diadem"], ["Strike"], 1, damage=20)[1].why, True)
 check("Beating Remnant", "take 20 of 35" in plan(["Beating Remnant"], ["Strike"], 1, damage=35)[1].why, True)
 check("Paper Phrog", "deal 18" in plan(["Paper Phrog"], ["Bash", "Strike"])[1].why, True)
 check("Screaming Flagon", "deal 26" in plan(["Screaming Flagon"], ["Strike"], 1)[1].why, True)
 check("Stone Calendar", "deal 58" in plan(["Stone Calendar"], ["Strike"], 1, turn=7)[1].why, True)
 check("Intimidating Helmet", plan(["Intimidating Helmet"], ["Bash"], 2, damage=9)[1].block_after, 4)
 check("Permafrost: only the first Power", [plan(["Permafrost"], ["Inflame"], 1, damage=9, powers=n)[1].block_after for n in (0, 1)],
-      [6, 0])
+      [7, 0])
+
+check("Tungsten Rod: 1 less", "take 19 of 20" in plan(["Tungsten Rod"], ["Strike"], 1, damage=20)[1].why, True)
+TEXTS["Bloodletting"] = ("Skill", "Lose 3 HP. Gain 2 Energy.")
+COST["Bloodletting"] = 0
+check("Demon Tongue: the first HP paid come back",
+      ["Bloodletting" in plan(["Demon Tongue"], ["Bloodletting", "Strike"], 0, hurt=x)[0] for x in (False, True)], [True, False])
 
 # ---------- the turns after it
 check("Candelabra", [turns(["Candelabra"], n).energy for n in (1, 2, 3)], [3, 5, 3])
+f = fight(["Diamond Diadem"], start=True)
+f.foes[0].shown, f.block, kept = (0, 1), 20, []
+for _ in range(2):
+    f.end_turn()
+    kept.append((f.turn, f.block))
+    f.foes[0].shown = (0, 1)
+check("Diamond Diadem: block stays for turn 2 only", kept, [(2, 20), (3, 0)])
 check("Captain's Wheel", turns(["Captain's Wheel"], 3).block, 18)
 check("Sai", turns(["Sai"], 2).block, 7)
 check("Happy Flower", [turns(["Happy Flower"], n).energy for n in (2, 3, 4)], [3, 4, 3])

@@ -201,7 +201,7 @@ def make_bot(game, use_llm=False, room=""):
     b.reread_intents = b.recheck_texts = lambda c: None
     b.card_text = lambda c, k: (k.effects.kind, k.effects.text)
     b.enemy_names = lambda c: []
-    b.card_was_played = lambda c: True
+    b.card_was_played = lambda *a: True
     return b
 
 
@@ -261,7 +261,8 @@ has = "This turn you already played: Fire Potion -> enemy 2, Strike -> enemy 1, 
 check("the notes hold what the game took, and are saved", (has in "\n".join(b.state.notes.fight_lines()),
                                                          Run.load().notes.to_json() == b.state.notes.to_json()), (True, True))
 answers[:] = [{"plan": [], "reason": "r"}] * 2
-turn(b, g, fight(energy=0))
+for _ in range(2):  # the Strike should have left 1 energy, so the first look is repeated
+    turn(b, g, fight(energy=0))
 answers[:] = [{"plan": [{"card": "Strike", "target": 1}], "reason": "r"}]
 prompts.clear()
 turn(b, g, fight(hp=30, turn=2))

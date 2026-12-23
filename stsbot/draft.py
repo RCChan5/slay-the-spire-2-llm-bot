@@ -16,6 +16,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import context as cx
 from .builds import build_bonus, deck_builds, tier_value
 from .cards import parse
 
@@ -93,8 +94,8 @@ def value(name: str, cost: int | None, kind: str, text: str, deck: Deck, floor: 
     why: list[str] = []
     if e.unplayable:
         return -5.0, ["unplayable"]
-    tv = tier_value(name)
-    c = cost if cost is not None else 1
+    tv = None if cx.is_new(name, text) else tier_value(name)  # a new card was never rated: its text decides
+    c = cost if isinstance(cost, int) else 1  # X costs (Whirlwind) come as "X" from the card list
     per = max(c, 0.5)
     dmg = e.damage * e.hits
     strikes = deck.count(lambda d: "Strike" in d.name)

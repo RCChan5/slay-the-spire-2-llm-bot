@@ -13,6 +13,8 @@ from __future__ import annotations
 import os
 import re
 import sys
+import threading
+import time
 from dataclasses import dataclass
 
 import cv2
@@ -37,6 +39,7 @@ class Line:
 
 OUT_OF = re.compile(r"^(\d{1,3})\s*%\s*(\d{1,3})$")
 WHOLE_SCREEN = 1200  # pixels; pictures at least this wide are the whole window, not a crop
+KNOWN_CROPS = 600  # a look at a fight asks for up to about 200
 
 
 def default_device() -> str:
@@ -67,6 +70,9 @@ class Ocr:
         self.models = models
         self._ocr = None
         self._rec = None
+        self.spent, self.reads = 0.0, 0  # seconds and number of reads that the bot waited for
+        self._known: dict[tuple, tuple[str, float]] = {}  # (shape, pixels) of a number's crop -> what it says
+        self._known_lock = threading.Lock()
 
     def _load_onnx(self):
         from rapidocr import RapidOCR
@@ -108,7 +114,25 @@ class Ocr:
                 for found in zip(res["rec_texts"], res["rec_scores"], res["rec_polys"])]
 
     def _recognize(self, crops: list[np.ndarray]) -> list[tuple[str, float]]:
-        """(text, confidence) of crops that hold one text each (ONNX only)."""
+        """(text, confidence) of crops that hold one text each (ONNX only). A crop with exactly the same pixels as in
+        the last few looks is not read again."""
+        keys = [(c.shape, c.tobytes()) for c in crops]
+        with self._known_lock:  # ahead.py reads in a second thread; the lock is not held while reading
+            out = {k: self._known[k] for k in keys if k in self._known}
+        new = {k: c for k, c in zip(keys, crops) if k not in out}
+        if new:
+            out.update(zip(new, self._recognize_new(list(new.values()))))
+        with self._known_lock:
+            for k, answer in out.items():
+                self._known.pop(k, None)
+                self._known[k] = answer  # the oldest ones come first
+            while len(self._known) > KNOWN_CROPS:
+                del self._known[next(iter(self._known))]
+        return [out[k] for k in keys]
+
+    def _recognize_new(self, crops: list[np.ndarray]) -> list[tuple[str, float]]:
+        """At the model's own width of 320 pixels, although numbers are far narrower: at 96 a screen took 0.8 s less, but
+        on the Mac 6 was read as 26 and 10 as 0, and an 11 was missed (2026-12-23)."""
         from rapidocr.ch_ppocr_rec.typings import TextRecInput
 
         r = self._ocr._load_rec_model()(TextRecInput(img=crops, return_word_box=False))
@@ -116,6 +140,15 @@ class Ocr:
 
     def read(self, image: np.ndarray, scale: float = 1.0) -> list[Line]:
         """Detect and read every text line. `scale` > 1 enlarges small crops first."""
+        start = time.perf_counter()
+        try:
+            return self._read(image, scale)
+        finally:
+            if threading.current_thread() is threading.main_thread():  # what ahead.py reads holds nobody up
+                self.spent += time.perf_counter() - start
+                self.reads += 1
+
+    def _read(self, image: np.ndarray, scale: float) -> list[Line]:
         if self._ocr is None:
             self._load()
         img = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC) if scale != 1 else image

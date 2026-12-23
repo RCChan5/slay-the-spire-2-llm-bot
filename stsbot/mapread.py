@@ -113,16 +113,21 @@ def rows_of(rooms: list[Room], gap: float = 0.07) -> list[list[int]]:
     return rows
 
 
-def path_dots(img: np.ndarray, a: Room, b: Room, skip: float = 0.017) -> float:
-    """Share of points along the straight line a -> b (icons left out) that sit on a dark dot."""
+ICON, RINGED = 0.017, 0.034  # how much of a path's end the room itself covers, as a share of the width
+
+
+def path_dots(img: np.ndarray, a: Room, b: Room) -> float:
+    """Share of points along the straight line a -> b (icons left out) that sit on a dark dot. A visited room's ink
+    ring and the red arrow over the current one are left out too: they counted as dots, and made paths of nothing
+    (runs 8 and 10 planned a way that did not exist)."""
     H, W = img.shape[:2]
     g = _gray(img)
     ax, ay, bx, by = a.x * W, a.y * H, b.x * W, b.y * H
     length = float(np.hypot(bx - ax, by - ay))
     if length < 1:
         return 0.0
-    s0 = skip * W / length
-    ts = np.linspace(s0, 1 - s0, 60)
+    s0, s1 = ((RINGED if r.visited else ICON) * W / length for r in (a, b))
+    ts = np.linspace(s0, 1 - s1, 60)
     hit = 0
     for t in ts:
         x, y = int(ax + (bx - ax) * t), int(ay + (by - ay) * t)
@@ -160,7 +165,25 @@ def ancient_point(img: np.ndarray, rooms: list[Room]) -> tuple[float, float] | N
     top = max((r.y for r in rooms), default=0.45) + 0.06
     if top > 0.8:
         return None
-    return boss_point(img, (0.33, 0.67, top, 0.93), 0.02)
+    region = (0.33, 0.67, top, 0.93)
+    return boss_point(img, region, 0.02) or thin_drawing(img, region)
+
+
+def thin_drawing(img: np.ndarray, region, min_share: float = 0.012) -> tuple[float, float] | None:
+    """The centre of a drawing made of thin lines, which boss_point takes for specks (the tent with the chest at the
+    start of act 2, run 11). None if there is none."""
+    H, W = img.shape[:2]
+    x0, x1, y0, y1 = region
+    dark = (_gray(img[int(y0 * H):int(y1 * H), int(x0 * W):int(x1 * W)]) < 80).astype(np.uint8)
+    n, _, stats, cent = cv2.connectedComponentsWithStats(cv2.dilate(dark, np.ones((5, 5), np.uint8)))
+    h, w = dark.shape
+    best = None
+    for i in range(1, n):
+        left, top, wide, high, area = stats[i]
+        if left > 0 and top > 0 and left + wide < w and top + high < h and area >= min_share * dark.size:
+            if best is None or area > best[0]:
+                best = (area, (x0 + cent[i][0] / W, y0 + cent[i][1] / H))
+    return best[1] if best else None
 
 
 def boss_point(img: np.ndarray, region=(0.33, 0.67, 0.12, 0.6), min_share: float = 0.04) -> tuple[float, float] | None:
