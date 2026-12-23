@@ -214,7 +214,7 @@ class Fight:
         f.block -= soak
         f.hp -= d - soak
         if f.asleep and d > soak:
-            f.asleep, f.dazed = 0, True
+            f.asleep, f.dazed, f.plating = 0, True, 0  # waking takes its Plating away
         if f.hp <= 0 and f.steam and not f.fuse:
             f.fuse = 2  # it does nothing this turn and explodes at the end of the next one
 
@@ -407,6 +407,8 @@ class Fight:
                 f.block += f.plating
             f.dazed = False
             quiet, f.asleep = f.asleep, max(0, f.asleep - 1)
+            if quiet and not f.asleep:
+                f.plating = 0  # waking takes it away; this turn's block stays (Slumbering Beetle)
             f.vuln, f.weak, f.ghost = max(0, f.vuln - 1), max(0, f.weak - 1), max(0, f.ghost - 1)
             if f.m is not None and f.state is not None and not quiet:
                 self._effects(f, _move(f.m, f.state).get("effects") or [])

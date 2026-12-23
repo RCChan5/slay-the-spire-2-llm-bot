@@ -989,7 +989,7 @@ class Bot:
             return True
         if after.energy != before.energy or len(after.hand) < len(before.hand):
             return True
-        if [e.hp for e in after.enemies] != [e.hp for e in before.enemies] or after.block != before.block:
+        if [e.hp for e in after.enemies] != [e.hp for e in before.enemies] or after.block > before.block:
             return True
         # A 0-cost card that draws (Battle Trance) changes neither energy nor hand size: the hand's cards
         # changing counts too (a missed drop puts the same card back).
@@ -1367,6 +1367,14 @@ class Bot:
         wrong = self.watch.see(c)
         if wrong is not None:
             self.say(f"  the turn number was read as {wrong}; it is turn {c.turn}")
+        if self.play:
+            read, found = c.block, self.watch.own_block(c)
+            if found == "again":
+                return False
+            if found:
+                self.say(f"  own block was read as {read}, twice; by counting it is {c.block}")
+                self.log(kind="block_counted", turn=c.turn, read=read, block=c.block)
+                self.save_shot(img, "block_misread")
         c.double_in, c.double_every = self.watch.doubles_in(self.relics)
         # Names clipped by OCR ("Pommel Stril") are put right from the tracked deck, "+" read as "t" too.
         known = {d.name for d in self.state.deck.cards}

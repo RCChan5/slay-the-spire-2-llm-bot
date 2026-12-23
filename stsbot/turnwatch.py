@@ -11,6 +11,8 @@
 
 from __future__ import annotations
 
+import re
+
 from .screen import Combat
 
 TENDER = "Tender"
@@ -37,6 +39,8 @@ class TurnWatch:
         self.guarded = False  # a card has given block this turn
         self.asleep_until = 0  # the first turn on which a block card is doubled again
         self.spent = False  # Vambrace has done its work
+        self.block: int | None = None  # the least block the player has now, by counting; None: not known
+        self.block_doubted = False  # the number read was lower than that, and the screen is looked at once more
 
     def see(self, c: Combat) -> int | None:
         """Put the turn number right. Returns the number that was read if it was wrong."""
@@ -52,10 +56,25 @@ class TurnWatch:
                 self.gap = read - self.turn
                 self.cards, self.ended = 0, None
                 self.exhausted = self.guarded = False
-                self.rage = 0
+                self.rage, self.block, self.block_doubted = 0, None, False
                 self.kinds = dict.fromkeys(self.kinds, 0)
         c.turn = self.turn
         return read if read != self.turn else None
+
+    def own_block(self, c: Combat) -> str:
+        """The shield's number is missed at times, or loses a digit (run 10: 0 read, 8 on screen). Nothing takes block
+        away during the player's turn but Thorns, so it cannot be less than before plus the card just played.
+        Returns "again" to look once more, "counted" if c.block was put right, else ""."""
+        n, least = c.block, self.block
+        missing = least is not None and n < least and (n == 0 or len(str(n)) < len(str(least)) and str(n) in str(least))
+        if missing and not self.block_doubted:
+            self.block_doubted = True
+            return "again"
+        self.block_doubted = False
+        if missing:
+            c.block = least
+        self.block = c.block
+        return "counted" if missing else ""
 
     def end_turn(self, c: Combat) -> None:
         self.ended = _hand(c), c.energy
@@ -80,6 +99,11 @@ class TurnWatch:
         gives = e is not None and e.block and not (e.per_exhausted and all(  # Second Wind with nothing to exhaust
             x.effects and x.effects.kind == "Attack" for j, x in enumerate(c.hand) if j != i))
         self.guarded |= bool(gives)
+        if e is None or e.damage and any(x.hp > 0 and x.statuses.get("Thorns") for x in c.enemies) or (
+                re.search(r"\b(?:lose|remove)\b[^.]*\bBlock\b", e.text, re.I)):
+            self.block = None
+        elif self.block is not None and gives and not c.statuses.get("No Block") and not re.search(r"\b(?:if|next turn)\b", e.text, re.I):
+            self.block += e.block
         self.unmovable |= c.hand[i].name.startswith("Unmovable")
         if gives and c.double_in == 0:
             self.asleep_until, self.spent = c.turn + DOUBLERS["Pael's Legion"], True
