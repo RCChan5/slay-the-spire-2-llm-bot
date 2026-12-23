@@ -71,7 +71,7 @@ class TurnWatch:
         e = c.hand[i].effects
         kind = e.kind if e is not None else ""
         if kind in self.kinds:
-            self.kinds[kind] += 1
+            self.kinds[kind] += e.plays
         self.powers += kind == "Power"
         if e is not None:
             self.exhausted |= e.exhaust or bool(e.exhausts_hand) or bool(e.clears_hand and "xhaust" in e.text)
