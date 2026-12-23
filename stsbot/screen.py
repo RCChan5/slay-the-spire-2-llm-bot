@@ -70,6 +70,9 @@ class Enemy:
         return self.intent_damage * self.intent_hits
 
 
+SLOTH = 3  # cards a turn with Sloth. The number on its icon is how many were played, and there is no icon at 0.
+
+
 @dataclass
 class Combat:
     hp: int
@@ -83,6 +86,7 @@ class Combat:
     player_x: float = 0.25
     statuses: dict[str, int] = field(default_factory=dict)
     status_slots: list[tuple[float, float, int]] = field(default_factory=list)
+    player_y: float = 0.698  # the height of the player's health bar
     tender: bool = False  # each card played lowers Strength and Dexterity by 1 until the end of the turn
     double_in: int | None = None  # turns until the next block card is doubled (0: now, None: never; turnwatch.py)
     unmovable: bool = False  # Unmovable is in play: the first block card of each turn is doubled
@@ -99,7 +103,7 @@ class Combat:
     @property
     def plays_left(self) -> int:
         """How many more cards the game lets the player play this turn (99: any number)."""
-        most = [n for n in (self.relics.most_cards, self.statuses.get("Sloth", 0)) if n]
+        most = [n for n in (self.relics.most_cards, SLOTH if self.statuses.get("Sloth") else 0) if n]
         return max(0, min(most) - self.played) if most else 99
 
     def summary(self) -> str:
@@ -234,7 +238,7 @@ def read_combat(lines: list[Line], W: int, H: int) -> Combat | None:
         # Block stands beside the bar, a status icon's number below it (a boss's zoomed-out fight has both higher up).
         if DIGITS.match(t) and abs(fy - bar_y) < 0.02 and player_x - 0.13 < fx < player_x - 0.04:
             block = int(t)
-        elif DIGITS.match(t) and (0.712 < fy < 0.765 or 0.025 < fy - bar_y < 0.05) and abs(fx - player_x) < 0.1:
+        elif DIGITS.match(t) and fy - bar_y > 0.02 and (0.712 < fy < 0.765 or 0.025 < fy - bar_y < 0.05) and abs(fx - player_x) < 0.1:
             player_slots.append((fx, fy, int(t)))
 
     # Enemy block (shield number left of the bar) and status stacks (small numbers under it).
@@ -278,7 +282,7 @@ def read_combat(lines: list[Line], W: int, H: int) -> Combat | None:
     for c in hand:
         if c.cost is None:
             c.cost = next((o.cost for o in hand if o.name == c.name and o.cost is not None), None)
-    return Combat(hp, max_hp, block, energy, max_energy, turn, hand, enemies, player_x, status_slots=player_slots)
+    return Combat(hp, max_hp, block, energy, max_energy, turn, hand, enemies, player_x, status_slots=player_slots, player_y=bar_y)
 
 
 def settle_slots(enemies: list[Enemy]) -> None:

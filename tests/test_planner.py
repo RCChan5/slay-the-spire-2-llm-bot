@@ -310,6 +310,7 @@ def fight_of(bar_y, *numbers):
 
 check("a number under the bar is a status, also zoomed out", fight_of(0.68, ("3", 0.21, 0.717)), (0, [3]))
 check("one beside the bar is block, both are read", fight_of(0.68, ("8", 0.19, 0.679), ("3", 0.21, 0.717)), (8, [3]))
+check("the block number read twice is no status (run 11)", fight_of(0.733, ("5", 0.196, 0.733), ("5", 0.215, 0.733), ("2", 0.207, 0.758)), (5, [2]))
 check("the usual size", fight_of(0.698, ("5", 0.187, 0.697), ("2", 0.207, 0.738)), (5, [2]))
 
 # Cards whose effect depends on the hand or on what was played before (run 7: Second Wind).

@@ -81,6 +81,24 @@ for n, b in ((1, 8), (2, 0)):
 check("a new turn starts without block", got, "")
 
 
+# ---------- Sloth: its icon counts the cards played
+def sloth(chosen, *icons):
+    """Cards the bot thinks it can still play at each look: icons are the numbers shown after 0, 1, 2 ... cards."""
+    w, out = TurnWatch(), []
+    w.chosen = chosen
+    for played, n in enumerate(icons):
+        c = fight(3, played=played)
+        c.statuses = {"Sloth": n} if n else {}
+        w.remember_sloth(c)
+        out.append(c.plays_left)
+    return out
+
+
+check("run 11: Sloth 1 after the first card leaves two", sloth("", 0, 1, 2, 3), [99, 2, 1, 0])
+check("known from the choice", sloth("Sloth", 0, 0), [3, 2])
+check("another curse", sloth("Mind Rot", 0, 0), [99, 99])
+
+
 # ---------- the turn number
 def turns(reads):
     """The turns the bot counts when it ends each turn and the screen shows these numbers."""

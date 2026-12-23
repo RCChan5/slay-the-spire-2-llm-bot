@@ -49,7 +49,7 @@ from .relicrules import rules as relic_rules
 from .runlog import VERSION
 from .treasure import closed_chest, find_relics
 from .turnwatch import TurnWatch
-from .brain import (committed_build, decide_deck_select, decide_event, decide_pile_pick, decide_relic, decide_shop,
+from .brain import (FOE_CURSES, committed_build, decide_deck_select, decide_event, decide_pile_pick, decide_relic, decide_shop,
                     decide_upgrade)
 from . import shop as sh
 from . import shopread
@@ -599,6 +599,8 @@ class Bot:
                 who.status_slots.extend(self.slot_cache[key])
                 continue
             for t, fx, fy in self.crop_read(img, max(0, x - 0.1), min(1, x + 0.1), 0.71, 0.77, 3.0):
+                if who is c and fy - c.player_y < 0.02:
+                    continue  # the block number, read a second time beside the bar
                 if DIGITS.match(t) and int(t) < 100:  # stacks are small; a big number is a misread
                     who.status_slots.append((fx, fy, int(t)))
             if key is not None:
@@ -1141,12 +1143,15 @@ class Bot:
             pick, reason, source = best, "highest-rated card", "rules"
             c = self.last_fight
             if self.use_llm and len(names) > 1 and c is not None:
-                pick, reason, source = decide_pile_pick(
-                    "Choose one of these cards to add to your Hand now, for this fight only. (It is usually free to play "
-                    "this turn.) Pick the one that helps most right now.", names, c, list(self.name_cache.values()), best,
+                what = ("The enemy makes you choose one of these curses. It works against you every turn until the fight is "
+                        "over. Pick the one that hurts this deck least over the whole fight." if set(names) <= FOE_CURSES else
+                        "Choose one of these cards to add to your Hand now, for this fight only. (It is usually free to play "
+                        "this turn.) Pick the one that helps most right now.")
+                pick, reason, source = decide_pile_pick(what, names, c, list(self.name_cache.values()), best,
                     {n: o.text for n, o in zip(names, offers)}, self.state.notes.fight_lines())
             self.say(f"fight choice: {', '.join(names)}; {source}: {names[pick]} ({reason})")
             self.log(kind="fight_choice", cards=names, pick=names[pick], source=source, reason=reason)
+            self.watch.chosen = names[pick]
             point = offers[pick].x, offers[pick].y + 0.12
         else:
             self.say("fight choice: the cards were not read; taking the middle one")
@@ -1420,6 +1425,7 @@ class Bot:
                         [parse(d.get("text_upgraded" if x.name.endswith("+") else "text") or "",
                                str(d.get("type", "")).title()).block
                          if cx.available() and (d := cx.card(x.name)) else 0 for x in c.hand])
+        self.watch.remember_sloth(c)
         self.fix_signs(c)
         if ideas.on("relics"):
             c.relics = relic_rules(self.relics)

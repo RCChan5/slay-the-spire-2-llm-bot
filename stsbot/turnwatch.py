@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 
-from .screen import Combat
+from .screen import SLOTH, Combat
 
 TENDER = "Tender"
 DOUBLERS = {"Pael's Legion": 2, "Vambrace": 0}  # relic -> turns until it doubles again (0: not in this fight)
@@ -36,6 +36,8 @@ class TurnWatch:
         self.tender = False
         self.asleep: dict[tuple, tuple] = {}  # (x, max HP) of an enemy -> (turn, Asleep, HP, Plating) as last read
         self.woken: set[tuple] = set()  # those that have slept and woken up
+        self.chosen = ""  # the last card picked from a choice during the fight
+        self.sloth = False
         self.unmovable = False  # the Power Unmovable is in play
         self.guarded = False  # a card has given block this turn
         self.asleep_until = 0  # the first turn on which a block card is doubled again
@@ -76,6 +78,12 @@ class TurnWatch:
             c.block = least
         self.block = c.block
         return "counted" if missing else ""
+
+    def remember_sloth(self, c: Combat) -> None:
+        """Sloth lasts all fight, but shows only once a card was played. It is known from the choice, or once seen."""
+        self.sloth |= self.chosen == "Sloth" or "Sloth" in c.statuses
+        if self.sloth:
+            c.statuses["Sloth"] = SLOTH
 
     def end_turn(self, c: Combat) -> None:
         self.ended = _hand(c), c.energy

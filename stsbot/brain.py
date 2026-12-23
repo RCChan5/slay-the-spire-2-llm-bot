@@ -588,6 +588,10 @@ against a big attack, a key Power or draw). Never pick a curse or status card un
 Reply with JSON only: {"pick": "<exact card name>", "reason": "<one short sentence>"}."""
 
 
+# Cards the Knowledge Demon offers to choose from. Their numbers grow in the fight: the screen is right, not the card list.
+FOE_CURSES = {"Mind Rot", "Sloth", "Disintegration", "Waste Away"}
+
+
 def decide_pile_pick(prompt: str, cards: list[str], c: Combat, names: list[str], fallback: int,
                      texts: dict[str, str] | None = None, notes: list[str] = ()) -> tuple[int, str, str]:
     """texts: what the screen says of cards that are not in the card list."""
@@ -596,7 +600,8 @@ def decide_pile_pick(prompt: str, cards: list[str], c: Combat, names: list[str],
              "Enemies:"] + _enemy_lines(c, names)
     at = len(lines)
     lines += ["", "Cards to choose from:"]
-    lines += [f"- {cx.card_line(n)}" if cx.card(n) or n not in (texts or {}) else f"- {n}: {texts[n]}" for n in cards]
+    lines += [f"- {cx.card_line(n)}" if n not in (texts or {}) or cx.card(n) and n not in FOE_CURSES else f"- {n}: {texts[n]}"
+              for n in cards]
     ans = llm.ask(PILE_SYSTEM, "\n".join(with_notes(lines, at, notes)), kind="pile pick")
     if isinstance(ans, dict):
         m = difflib.get_close_matches(str(ans.get("pick", "")).strip(), cards, n=1, cutoff=0.5)
