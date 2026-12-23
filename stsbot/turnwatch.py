@@ -168,7 +168,7 @@ class TurnWatch:
         missing = most - alive
         # not seen dead on the turn itself: it was killed with that turn's last card
         self.fallen += [last if last and last < c.turn else c.turn] * (missing - len(self.fallen))
-        self.fallen = self.fallen[len(self.fallen) - missing:]
+        self.fallen = self.fallen[:missing]  # what is back early was never dead, only missed by the last look: the newest
         self.parts = most, c.turn
         c.down = [max(1, t + BACK_IN - c.turn) for t in self.fallen]
 

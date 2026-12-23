@@ -103,6 +103,17 @@ check("known from the choice", sloth("Sloth", 0, 0), [3, 2])
 check("another curse", sloth("Mind Rot", 0, 0), [99, 99])
 
 
+# ---------- Reattach: dead parts are counted
+SEGMENT = {"starting_powers": [{"power": "Reattach", "amount": 25}]}
+w, down = TurnWatch(), []
+for turn, alive in ((1, 3), (1, 2), (2, 2), (2, 1), (2, 2)):
+    c = fight(turn)
+    c.enemies = [Enemy(40, 42, 0.5 + 0.15 * i, 0.7) for i in range(alive)]
+    w.reattach(c, [SEGMENT] * alive)
+    down.append(c.down)
+check("a look that misses a part does not change when the dead one is back", (down[1], down[2], down[4]), ([2], [1], [1]))
+
+
 # ---------- the turn number
 def turns(reads):
     """The turns the bot counts when it ends each turn and the screen shows these numbers."""
