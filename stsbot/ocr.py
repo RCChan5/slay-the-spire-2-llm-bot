@@ -37,8 +37,9 @@ class Line:
 
 OUT_OF = re.compile(r"^(\d{1,3})\s*%\s*(\d{1,3})$")
 WHOLE_SCREEN = 1200  # pixels; pictures at least this wide are the whole window, not a crop
-NUMBER_WIDTH = 96  # the least width (at a height of 48) at which crops with a number are read
-NUMBER_BATCH = 32
+# The least width (at a height of 48) at which crops with a number are read. 96 took 0.8 s less per screen, but on the Mac
+# it read 6 as 26 and 10 as 0 and missed an 11 (2026-12-23). Try another with tools/speedcheck.py and tests/test_fights.py.
+NUMBER_WIDTH = 320
 KNOWN_CROPS = 600  # a look at a fight asks for up to about 200
 
 
@@ -126,17 +127,16 @@ class Ocr:
         return out
 
     def _recognize_new(self, crops: list[np.ndarray]) -> list[tuple[str, float]]:
-        """The recognizer fills every crop up to its smallest width with empty space and reads that too. Numbers are
-        far narrower than the 320 pixels meant for lines of text: at 96 this takes about a third of the time."""
+        """The recognizer fills every crop up to NUMBER_WIDTH with empty space and reads that too."""
         from rapidocr.ch_ppocr_rec.typings import TextRecInput
 
         rec = self._ocr._load_rec_model()
-        shape, batch = rec.rec_image_shape, rec.rec_batch_num
-        rec.rec_image_shape, rec.rec_batch_num = [shape[0], shape[1], NUMBER_WIDTH], NUMBER_BATCH
+        shape = rec.rec_image_shape
+        rec.rec_image_shape = [shape[0], shape[1], NUMBER_WIDTH]
         try:
             r = rec(TextRecInput(img=crops, return_word_box=False))
         finally:
-            rec.rec_image_shape, rec.rec_batch_num = shape, batch
+            rec.rec_image_shape = shape
         return list(zip(r.txts, r.scores))
 
     def read(self, image: np.ndarray, scale: float = 1.0) -> list[Line]:

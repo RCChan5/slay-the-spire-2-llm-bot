@@ -43,7 +43,7 @@ from .review import review_last_run
 from .mapfull import team_mark
 from .ding import ding
 from .devshots import ShopCapture
-from . import giant, ideas, lookahead, priority, solo, unstick
+from . import giant, ideas, lookahead, solo, unstick
 from . import runlog
 from .foresee import Foresight, Seen
 from .relicrules import rules as relic_rules
@@ -3141,8 +3141,6 @@ class Bot:
 
     # ---------- main loop
     def run(self):
-        if trouble := priority.normal():
-            self.say(trouble)
         self.win = find_game()
         if self.win is None:
             sys.exit("Slay the Spire 2 is not running.")

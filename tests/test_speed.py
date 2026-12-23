@@ -695,7 +695,9 @@ botmod.inputs = real_inputs
 check("the pointer moves only when it has to", moves, [(0.5, 0.9)])
 
 # ---------- numbers: narrow crops, and none read twice
-from stsbot.ocr import Ocr, NUMBER_WIDTH
+from stsbot import ocr as ocrmod
+from stsbot.ocr import Ocr
+real_width, ocrmod.NUMBER_WIDTH = ocrmod.NUMBER_WIDTH, 96
 o, asked = Ocr("onnx"), []
 
 
@@ -717,12 +719,11 @@ if real_mod is None:
     del sys.modules["rapidocr.ch_ppocr_rec.typings"]
 else:
     sys.modules["rapidocr.ch_ppocr_rec.typings"] = real_mod
+ocrmod.NUMBER_WIDTH = real_width
+check("numbers are read at the width that was measured", real_width, 320)
 check("each crop's own answer", ([t for t, _ in first], [t for t, _ in second]), (["1", "2", "1"], ["1", "2", "1", "7"]))
 check("the same pixels are not read twice, and lines of text keep their width",
-      (asked, rec.rec_image_shape[2], rec.rec_batch_num), ([(2, NUMBER_WIDTH), (1, NUMBER_WIDTH)], 320, 6))
-from stsbot import priority
-if sys.platform != "darwin":
-    check("priority: nothing to do elsewhere", priority.normal(), "")
+      (asked, rec.rec_image_shape[2]), ([(2, 96), (1, 96)], 320))
 
 print(f"test_speed: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

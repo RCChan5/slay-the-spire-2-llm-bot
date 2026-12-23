@@ -1,9 +1,10 @@
 """How long reading a fight takes, and whether the faster ways read the same. Uses the saved pictures in shots/ that
 tests/fights.json names; needs neither the game nor the LLM. Do not run it beside the bot.
 
-    python -m tools.speedcheck
+    python -m tools.speedcheck [--widths 240 160]
 """
 
+import argparse
 import json
 import statistics
 import time
@@ -12,7 +13,6 @@ from pathlib import Path
 import cv2
 
 from stsbot import ocr as ocrmod
-from stsbot import priority
 from stsbot.bot import intents_region
 from stsbot.ocr import Ocr
 from stsbot.screen import assign_intents, read_combat
@@ -43,6 +43,9 @@ def intents(ocr, img, c, region):
 
 
 def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--widths", type=int, nargs="*", default=[], help="try the numbers at these widths too")
+    args = ap.parse_args()
     shots = [(n, cv2.imread(str(p))) for n in json.loads((ROOT / "tests" / "fights.json").read_text(encoding="utf-8"))
              if (p := ROOT / "shots" / f"{n}.png").exists()]
     if not shots:
@@ -62,18 +65,17 @@ def main():
             out[n] = sorted((l.text, l.box) for l in lines)
         return out
 
-    print("scheduler priority at the start:", priority.scheduler_priority())
-    width, batch = ocrmod.NUMBER_WIDTH, ocrmod.NUMBER_BATCH
-    ocrmod.NUMBER_WIDTH, ocrmod.NUMBER_BATCH = 320, 6
-    old = full_reads("full read, as before", Ocr())
-    ocrmod.NUMBER_WIDTH, ocrmod.NUMBER_BATCH = width, batch
-    new = full_reads("full read, narrow numbers", Ocr())
-    for n in old:
-        if old[n] != new[n]:
-            print(f"  {n}: only before {[x for x in old[n] if x not in new[n]]}, only now {[x for x in new[n] if x not in old[n]]}")
-    print("after priority.normal():", priority.normal() or "no longer in the background", priority.scheduler_priority())
-    ocr = Ocr()  # its threads start after the change
-    full_reads("full read, narrow numbers, normal priority", ocr)
+    ocr = Ocr()
+    now = ocrmod.NUMBER_WIDTH
+    old = full_reads(f"full read, numbers at width {now}", ocr)
+    for width in args.widths:
+        ocrmod.NUMBER_WIDTH = width
+        new = full_reads(f"full read, numbers at width {width}", ocr)
+        for n in old:
+            if old[n] != new[n]:
+                print(f"  {n}, width {width}: only at {now} {[x for x in old[n] if x not in new[n]]}, "
+                      f"only now {[x for x in new[n] if x not in old[n]]}")
+    ocrmod.NUMBER_WIDTH = now
     for n, img in shots:
         secs, _ = timed(ocr.read, img)
         note("the same picture again", secs)
