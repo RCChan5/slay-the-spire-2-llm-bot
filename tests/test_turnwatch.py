@@ -71,6 +71,14 @@ check("still 0: counted, and on from there", shield(0, defend(), 0, 0, shrug(), 
 check("lost after an attack", shield(8, strike(), 0, 8), [8, "again", 8])
 check("a number that is no lost digit stands", shield(0, shrug(), 6), [0, 6])
 check("more than counted (a relic, Unmovable)", shield(0, defend(), 10, strike(), 10), [0, 10, 10])
+def rage(): return card("Rage", 0, "Whenever you play an Attack this turn, gain 3 Block.", "Skill")
+
+
+check("Rage: 3 more for each Attack, none for the Rage itself (run 21: 28 on screen, 13 counted)",
+      shield(13, rage(), 13, strike(), strike(), strike(), strike(), strike(), 0, 0), [13, 13, "again", (28, "counted")])
+check("Rage and a card that gives block too",
+      shield(5, rage(), card("Iron Wave", 1, "Gain 5 Block. Deal 5 damage.", "Attack"), 0, 0), [5, "again", (13, "counted")])
+check("no Block from Rage for a Skill", shield(5, rage(), defend(), 0, 0), [5, "again", (10, "counted")])
 falls = 0
 check("the energy did not fall: the card was not played (run 14)", shield(0, defend(), 0, 0, defend(), 0, 0), [0, "again", 0, "again", 0])
 falls = 1
@@ -415,6 +423,81 @@ check("the deck itself keeps them", len(deck), 8)
 check("cards that exhaust themselves: the known ones, and those whose text on screen said so",
       [la.card_rule("Strike", ("Attack", t)).exhausts if cx.available() else e for t, e in
        (("Deal 6 damage.", False), ("Deal 6 damage. Exhaust.", True))], [False, True])
+
+# Run 20, the Queen: Foul Potion takes the player's block too, and her 99 Frail, Weak and Vulnerable are no misreads
+from stsbot.potions import make_potion
+w = TurnWatch()
+c = fight(2, [], 60, 28, energy=2)
+c.block = 7
+w.see(c)
+w.own_block(c)
+w.aimed(c, None, make_potion(0, "Foul Potion", "Deal 12 damage to ALL players and enemies.").effects)
+c.block = 0
+check("Foul Potion has taken the block", (w.own_block(c), c.block, w.hurt), ("", 0, True))
+QUEEN = {"name": "Queen", "moves": [{"id": "YOUR_MINE_MOVE", "effects": [
+    {"type": "apply_power", "power": p, "amount": 99, "target": "player"} for p in ("Frail", "Weak", "Vulnerable")]}]}
+w = TurnWatch()
+c = fight(3, [], 60, 28, energy=2)
+w.see(c)
+check("79 is a misread, and 99 from anyone else", [w.for_good("Frail", 79, [QUEEN]), w.for_good("Frail", 99, [None, {"name": "Nibbit"}]),
+                                                 w.for_good("Slippery", 99, [QUEEN]), w.until], [False, False, False, {}])
+check("99 from the Queen is right", w.for_good("Frail", 99, [None, QUEEN]), True)
+c.statuses["Frail"] = 99
+w.mark(c, [QUEEN], [])
+check("and the other two came with it", {k: c.statuses.get(k) for k in ("Frail", "Weak", "Vulnerable")}, {"Frail": 99, "Weak": 99, "Vulnerable": 99})
+c = fight(5, [], 60, 28, energy=2)
+w.mark(c, [QUEEN], [])
+check("still there when no icon is read", c.statuses.get("Weak"), 97)
+
+# icons that were not read this time
+w = TurnWatch()
+c = fight(3, [], 60, 28)
+c.statuses.update({"Rupture": 1, "Crimson Mantle": 7, "Strength": 7, "Weak": 2})
+w.mark(c, [None], [])
+c = fight(3, [], 60, 28)
+w.mark(c, [None], [])
+check("the same turn: Powers and Strength are still there", c.statuses, {"Rupture": 1, "Crimson Mantle": 7, "Strength": 7})
+c = fight(4, [], 60, 28)
+c.statuses["Strength"] = 8
+w.mark(c, [None], [])
+check("the next turn: Powers stay, a new number counts", c.statuses, {"Rupture": 1, "Crimson Mantle": 7, "Strength": 8})
+c = fight(5, [], 60, 28)
+w.mark(c, [None], [])
+check("Strength is not carried into another turn", c.statuses, {"Rupture": 1, "Crimson Mantle": 7})
+
+# the Turret Operator's block of 25, read as 5 (run 20, floor 38)
+SHIELD = {"id": "living_shield", "name": "Living Shield", "moves": [], "starting_powers": [{"power": "Rampart", "amount": 25}]}
+TURRET = {"id": "turret_operator", "name": "Turret Operator", "moves": []}
+
+
+def turret(turn, hp, block, vulnerable=0, energy=3):
+    c = Combat(80, 118, 0, energy, 3, turn, [], [Enemy(49, 55, 0.6, 0.7), Enemy(hp, 41, 0.8, 0.7)])
+    c.enemies[1].block = block
+    if vulnerable:
+        c.enemies[1].statuses["Vulnerable"] = vulnerable
+    return c
+
+
+def seen_block(w, c, monsters=(SHIELD, TURRET)):
+    w.traits(c, list(monsters))
+    return c.enemies[1].block
+
+
+w = TurnWatch()
+c = turret(3, 13, 5, vulnerable=1)
+check("Rampart gives it 25, not 5", (seen_block(w, c), seen_block(w, c)), (25, 25))
+w.aimed(c, 1, parse("Deal 6 damage.", "Attack"))
+w.cards = 1
+check("16 left after a hit for 9, read as 6", seen_block(w, turret(3, 13, 6)), 16)
+check("15 read is believed", seen_block(w, turret(3, 13, 15)), 15)
+w.aimed(turret(3, 13, 15), None, parse("Deal 6 damage to ALL enemies X times.", "Attack"), True)
+check("an X card for all of them breaks through", seen_block(w, turret(3, 11, 0)), 0)
+w.cards = 0
+check("the Shield is dead: what is read counts", seen_block(TurnWatch(), turret(4, 11, 5), (None, TURRET)), 5)
+w = TurnWatch()
+seen_block(w, turret(2, 41, 18), (None, None))
+check("any enemy: 18 cannot be 8 if nothing hit it", seen_block(w, turret(2, 41, 8), (None, None)), 18)
+check("but it can on the next turn", seen_block(w, turret(3, 41, 8), (None, None)), 8)
 
 print(f"{passed} passed, {failed} failed")
 raise SystemExit(1 if failed else 0)

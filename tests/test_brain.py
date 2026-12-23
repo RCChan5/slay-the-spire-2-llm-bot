@@ -178,6 +178,16 @@ c.hand[0].name = "Quux of Zanzibar"
 c.hand[0].effects.text = "Gain 3 Strength."
 check("a card not in the list shows its screen text", "text read on screen" in brain.fight_prompt(c, opts, [], []), True)
 
+# ---------- the user's choice (2026-12-23): commit when a build's pieces are there, not by a floor
+late = brain.pick_prompt(offers, deck, 12, "flexible", None, True, 60, 80).split("Offered cards:")[-1]
+check("no floor forces a build", "commit to a build now" in late, False)
+check("the card and relic questions name the commit line",
+      all('"Commit when" line' in s for s in (brain.PICK_SYSTEM, brain.RELIC_SYSTEM)), True)
+from stsbot import review
+check("nor do the run's review and its rules bring the floor back",
+      ["commit to a build\nearly" in s or "pick a build early" in s for s in (review.REVIEW_SYSTEM, review.RULES_SYSTEM)],
+      [False, False])
+
 # ---------- real players' win rates in the card question (off unless STSBOT_ON=winrates)
 from tools import pickreplay
 real_rate = cx.win_rate
@@ -204,7 +214,6 @@ if "--live" in sys.argv:
     check("live fight answer is legal", ch.source, "llm")
     p = brain.decide_pick(offers, deck, 7, "flexible", None, True, 60, 80, None)
     print("live pick:", p.source, None if p.pick is None else offers[p.pick].name, p.build, "|", p.reason)
-    check("live pick commits by floor 7", p.build != "flexible", True)
 
 print(f"test_brain: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

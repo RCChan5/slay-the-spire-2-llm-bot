@@ -142,6 +142,25 @@ check("one digit stays one digit", as_seen((0.014, 0.026, "8", 0.999), (0.022, 0
 c = read_combat(add_numbers(lambda crops: [("2", 0.999) if t == "2" else ("7", 0.5) for t, _ in shield(crops)], fight,
                             [*texts, hp, ocr.Line("32", (460, 995, 45, 30), 1.0)]), 2560, 1440)
 check("a crop's 2 does not replace the whole picture's 32", c.block, 32)
+
+# Crusher and Rocket (run 21): the picture is drawn at about 0.75, the shield 0.047 left of the middle of the bar
+far = np.full((H2, W2, 3), 40, np.uint8)
+far[998:1018, 1279 - 113:1279 + 113] = (0, 0, 200)
+far[994:1022, 1279 - 135:1279 - 105] = (255, 255, 255)
+seen = [*texts[:2], ocr.Line("64/80", (1279 - 50, 994, 100, 28), 1.0)]
+
+
+def whole(crops):
+    """Reads 28 only where the whole number is in the crop, with a dark edge on both sides."""
+    out = []
+    for c in crops:
+        m = c.min(2) > 200
+        ok = m.any() and not m[:, 0].any() and not m[:, -1].any() and m.any(0).sum() == 30
+        out.append(("28", 0.99) if ok else ("", 0.0))
+    return out
+
+
+check("a shield in a picture drawn smaller", read_combat(add_numbers(whole, far, list(seen)), W2, H2).block, 28)
 asked.clear()
 check("no energy count: not a fight, no second look", (add_numbers(recognize, fight, texts[2:]), asked), (texts[2:], []))
 

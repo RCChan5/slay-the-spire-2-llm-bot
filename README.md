@@ -236,8 +236,8 @@ The bot writes `what_i_learned.md` and the `learned_rules/` folder there itself 
       The LLM plans the whole turn at once and the bot follows that order card by card without asking
       again. Only when a card is drawn (the hand has a card the last hand did not) is it asked again,
       told which cards are new; card text is read by hovering only cards not yet read this turn.
-    - Card picks: it leans toward a build early, commits by floor 4-6 using the guide's build rules
-      (saved with the run, it then sticks), and skips off-build cards, watching the deck's counts of
+    - Card picks: it stays flexible until the deck holds what a build's "Commit when" line in the guide asks for
+      (no floor forces it), then sticks with that build (saved with the run) and skips off-build cards, watching the deck's counts of
       damage, block, AoE, draw and scaling to fill real gaps.
     - Notes within a run (`stsbot/notes.py`): every question starts from nothing, so the bot adds short notes of what
       it saw. In a fight: the cards already played this turn, the last three turns with the HP lost in each,
