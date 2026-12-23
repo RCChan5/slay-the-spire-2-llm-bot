@@ -30,7 +30,9 @@ from .relicrules import NONE, Gain, after_card, at_end
 from .screen import Card, Combat, Enemy
 from .turnwatch import BACK_IN, KEEPS_HAND, STOCK_HP, starts_with
 
-SAMPLES = 6  # how often each turn is played out
+# How often each turn is played out. On the 30 hard fights of tools/ideasbench.py the first plan was 3.8 HP worse than the
+# best one with 6, 1.1 with 12, 0.9 with 24 and 48; 24 take about half a second.
+SAMPLES = 24
 TURNS = 3  # how many turns on
 WEIGHTS = (3.0, 1.2)  # what a lost HP weighs in the turns that go for damage (planner.HP_LOSS_WEIGHT is the usual one)
 POWER_WEIGHT = 5.0  # what a Power weighs in the turn that plays one while it can

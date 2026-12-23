@@ -15,14 +15,16 @@ is off until its time and answers are measured (python -m tools.ideasbench --ord
 (python -m tools.speedcheck --readers).
 "trust" (no question to Qwen4 where the simulator's first plan is clearly the best, brain.simulator_sure) is off until
 tools/ideasbench.py and the logs (python -m tools.thinkreport --agree) show that nothing is lost.
+"quick" (fight questions without thinking) and "quickeasy" (the same, but bosses and dangerous turns are thought about;
+brain.quick_fight) are off until harder fights are measured (tools/ideasbench.py --hard).
 The environment variables STSBOT_OFF and STSBOT_ON switch by name, for example STSBOT_OFF=lookahead STSBOT_ON=boss."""
 
 from __future__ import annotations
 
 import os
 
-NAMES = ("patterns", "lookahead", "boss", "rules", "campfire", "relics", "winrates", "ahead", "digits", "readers", "trust", "intents", "order")
-DEFAULT_OFF = {"boss", "campfire", "winrates", "ahead", "digits", "readers", "trust", "intents", "order"}
+NAMES = ("patterns", "lookahead", "boss", "rules", "campfire", "relics", "winrates", "ahead", "digits", "readers", "trust", "intents", "order", "quick", "quickeasy")
+DEFAULT_OFF = {"boss", "campfire", "winrates", "ahead", "digits", "readers", "trust", "intents", "order", "quick", "quickeasy"}
 
 
 def _named(var: str) -> set[str]:

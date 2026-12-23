@@ -86,16 +86,33 @@ ch = brain.decide_fight(c, opts, [], [], two)
 check("and its whole plan is kept, so the next card is not asked about again", (ch.action, ch.rest),
       (two.actions[0], [(c.hand[1].name, two.actions[1].target)]))
 
+# without thinking (switches "quick" and "quickeasy")
+asked, before = [], ideas.off
+llm.ask = lambda system, user, kind="", careful=False, quick=False: asked.append(quick) or fake_ask(system, user)
+hurt = lambda n: Plan([Action(0, None)], why=f"take {n} of 30")
+strike = {"plan": [{"card": "Strike", "target": 1}]}
+for name, room, loss, want in ((None, "normal", 0, False), ("quick", "boss", 0, True), ("quickeasy", "normal", 0, True), ("quickeasy", "boss", 0, False),
+                               ("quickeasy", "normal", c.hp - 10, False)):
+    ideas.off = before - {name}
+    answers[:] = [strike]
+    brain.decide_fight(c, opts, [], [], hurt(loss), room=room)
+    check(f"without thinking: {name}, {room} fight, {loss} HP lost", asked.pop(), want)
+ideas.off = before - {"quick"}
+answers[:] = [{"plan": [{"card": "Whirlwind"}]}, strike]
+brain.decide_fight(c, opts, [], [], best)
+check("asked again after an illegal play: with thinking", asked, [True, False])
+ideas.off, llm.ask = before, fake_ask
+
 # where the simulator is sure, Qwen4 need not be asked (switch "trust")
-sure = Plan([Action(0, 1)], lead=4.0, tries=6)
+sure = Plan([Action(0, 1)], lead=4.0, tries=24)
 check("a clear lead", brain.simulator_sure(c, [sure]), all(h.effects.known for h in c.hand))
 check("not with a small lead, few tries, potions, or nothing compared", [
-    brain.simulator_sure(c, [p], pots) for p, pots in ((Plan([Action(0, 1)], lead=2.0, tries=6), ()), (Plan([Action(0, 1)], lead=4.0, tries=2), ()),
+    brain.simulator_sure(c, [p], pots) for p, pots in ((Plan([Action(0, 1)], lead=2.0, tries=24), ()), (Plan([Action(0, 1)], lead=4.0, tries=2), ()),
                                                        (sure, ("x",)), (Plan([Action(0, 1)]), ()))], [False] * 4)
 check("off until it is asked for", ideas.on("trust"), False)
 n0, n1 = c.hand[0].name, c.hand[1].name
 t0, t1 = (1 if h.effects.needs_target else None for h in c.hand[:2])
-first, other = Plan([Action(0, t0), Action(1, t1)], lead=4.0, tries=6, behind=0.0), Plan([Action(1, t1)], behind=4.0, tries=6)
+first, other = Plan([Action(0, t0), Action(1, t1)], lead=4.0, tries=24, behind=0.0), Plan([Action(1, t1)], behind=4.0, tries=24)
 got = brain.compared(c, [first, other], brain.FightChoice(Action(1, t1), "", "llm", [(n0, t0)]))
 check("the log: the same cards in another order", (got["same"], got["behind"], got["lead"]), (True, 0.0, 4.0))
 got = brain.compared(c, [first, other], brain.FightChoice(Action(1, t1), "", "llm"))
