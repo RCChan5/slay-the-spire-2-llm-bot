@@ -7,8 +7,8 @@ play is harmful, and is asked again after every play (a drawn or added card chan
 answer must be legal (a card in hand, energy to pay, a living target); after two illegal answers the
 simulator's choice is played.
 
-Card picks: it leans toward a build early, commits by floor 4-6 (the play guide's build rules), then
-skips cards that do not serve the build, watching what the deck lacks (damage, block, AoE, draw).
+Card picks: it stays flexible until the deck holds what a build's "Commit when" line in the overview asks for
+(the user's choice, 2026-12-23; no floor forces it), then skips cards that do not serve the build, watching what the deck lacks (damage, block, AoE, draw).
 """
 
 from __future__ import annotations
@@ -121,9 +121,6 @@ def lock_build(build: str, committed_at, new_build: str, deck) -> str:
     if committed_at and build != "flexible" and build_pieces(build, deck) > 0:
         return cx.find_build(build) or build  # under its name in context/builds ("Exhaust / infinite" -> "Exhaust")
     return new_build
-
-
-COMMIT_BY_FLOOR = 6
 
 
 # The rules (system text), the question, the thinking and the answer share the model's window (llm.OPTIONS num_ctx).
@@ -715,7 +712,7 @@ def _fight_answer(c: Combat, ans, fallback: Plan, attempt: int, potions) -> tupl
 # ---------- card rewards
 PICK_SYSTEM = """You choose card rewards in Slay the Spire 2 as the Ironclad, following the play guide below.
 
-Decide which build the deck is going for (one of the builds listed below the guide), using the guide's build rules. Commit only to a build the deck already has pieces for (the build progress below); with no pieces yet, stay "flexible" and pick for survival and for a build the offered cards can start. Before floor 4 you may stay "flexible" and pick for Act 1 survival (front-loaded damage and AoE, S and A tier first). By floor 6, if the deck leans to a build, commit to it and stick with it: from then on take only cards that serve that build or fill a real gap the deck shows (damage, block, AoE, draw), and skip everything else. Skipping is often right: every extra card makes the deck slower. Never take D or F tier cards unless they are core to the current build.
+Decide which build the deck is going for (one of the builds listed below the guide), using the guide's build rules. Commit to a build only once the deck, with the card you pick now, holds what that build's "Commit when" line in the guide asks for. Until then answer "flexible", whatever the floor: one piece of a build is not enough, and no floor forces a choice (only the guide's own rule for a deck that meets no line by the middle of Act 2 does). While flexible, take the card that fills a gap (front-loaded damage, AoE, block), works with the cards and relics already there, or starts a build and is good on its own. Once committed, stick with it: from then on take only cards that serve that build or fill a real gap the deck shows (damage, block, AoE, draw), and skip everything else. Skipping is often right: every extra card makes the deck slower. Never take D or F tier cards unless they are core to the current build.
 
 Reply with JSON only: {"pick": "<exact card name from the offer>" or "skip", "build": "<build name or flexible>", "reason": "<one short sentence>"}."""
 
@@ -801,8 +798,6 @@ def pick_prompt(offers, deck, floor: int, build: str, committed_at: int | None, 
         lines.append(note)
     if not can_skip:
         lines.append("\nThis offer cannot be skipped: you must pick one card.")
-    elif floor >= COMMIT_BY_FLOOR and build == "flexible":
-        lines.append(f"\nIt is floor {floor}: commit to a build now.")
     return "\n".join(with_notes(lines, at, notes))
 
 
@@ -1002,8 +997,9 @@ the play guide below. Pick the relic that helps this deck most: first what serve
 what fixes the deck's gaps (damage, block, AoE, draw, energy), then general power.
 
 The build: if the deck is not committed yet ("flexible"), a relic that strongly favours one build (for example a
-relic that rewards Exhausting, losing HP, gaining Strength, or keeping Block) can decide the build, more so early
-in the run. Then name that build. A committed build never changes.
+relic that rewards Exhausting, losing HP, gaining Strength, or keeping Block) pulls toward it, but name that build only
+if the deck with this relic holds what its "Commit when" line in the guide asks for. Otherwise answer "flexible". A
+committed build never changes.
 
 Reply with JSON only: {"pick": "<exact relic name>", "build": "<one of the builds named in the guide, or flexible>", "reason": "<one short sentence>"}."""
 

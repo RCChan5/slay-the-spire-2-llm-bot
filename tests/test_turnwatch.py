@@ -71,6 +71,14 @@ check("still 0: counted, and on from there", shield(0, defend(), 0, 0, shrug(), 
 check("lost after an attack", shield(8, strike(), 0, 8), [8, "again", 8])
 check("a number that is no lost digit stands", shield(0, shrug(), 6), [0, 6])
 check("more than counted (a relic, Unmovable)", shield(0, defend(), 10, strike(), 10), [0, 10, 10])
+def rage(): return card("Rage", 0, "Whenever you play an Attack this turn, gain 3 Block.", "Skill")
+
+
+check("Rage: 3 more for each Attack, none for the Rage itself (run 21: 28 on screen, 13 counted)",
+      shield(13, rage(), 13, strike(), strike(), strike(), strike(), strike(), 0, 0), [13, 13, "again", (28, "counted")])
+check("Rage and a card that gives block too",
+      shield(5, rage(), card("Iron Wave", 1, "Gain 5 Block. Deal 5 damage.", "Attack"), 0, 0), [5, "again", (13, "counted")])
+check("no Block from Rage for a Skill", shield(5, rage(), defend(), 0, 0), [5, "again", (10, "counted")])
 falls = 0
 check("the energy did not fall: the card was not played (run 14)", shield(0, defend(), 0, 0, defend(), 0, 0), [0, "again", 0, "again", 0])
 falls = 1
@@ -490,6 +498,21 @@ w = TurnWatch()
 seen_block(w, turret(2, 41, 18), (None, None))
 check("any enemy: 18 cannot be 8 if nothing hit it", seen_block(w, turret(2, 41, 8), (None, None)), 18)
 check("but it can on the next turn", seen_block(w, turret(3, 41, 8), (None, None)), 8)
+
+w = TurnWatch()
+c = turret(5, 345, 0)
+w.traits(c, [None, None], 0, [0, 33])
+check("block it gave itself, not read (Aeonglass, run 21)", c.enemies[1].block, 33)
+c = turret(5, 345, 30)
+w.traits(c, [None, None], 0, [0, 33])
+check("30 read is believed (Mercury Hourglass)", c.enemies[1].block, 30)
+BOT = {"id": "axebot", "name": "Axebot", "moves": [], "hp": {"max": 78, "asc_max": 86}, "starting_powers": [{"power": "Stock", "amount": 2}]}
+left = []
+for hp in (70, 78, 80, 88, 90, 92):
+    c = Combat(80, 118, 0, 3, 3, 3, [], [Enemy(hp, hp, 0.6, 0.7)])
+    TurnWatch().traits(c, [BOT])
+    left.append(c.enemies[0].statuses.get("Stock"))
+check("which Axebot it is, by its HP (run 21: the last had 92)", left, [2, 2, 1, 1, None, None])
 
 print(f"{passed} passed, {failed} failed")
 raise SystemExit(1 if failed else 0)
