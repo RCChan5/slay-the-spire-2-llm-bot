@@ -280,6 +280,10 @@ check("Asleep and Plating go on when their icons are not read", [sleeps(1, Aslee
       [{"Asleep": 3, "Plating": 12}, {"Asleep": 2, "Plating": 12}, {"Asleep": 1, "Plating": 11}, {}])
 sleeps(1, Asleep=3)
 check("not after it lost HP, or when it attacks", (sleeps(2, 50), sleeps(1, Asleep=3), sleeps(2, damage=19)), ({}, {"Asleep": 3}, {}))
+c = fight7(["Strike"], 60, 19)
+c.turn = 3
+w.sleepers(c)
+check("Qwen4 is told that it is awake", "AWAKE" in brain.fight_prompt(c, [], ["Matriarch"], []), True)
 
 DEMON = {"name": "Demon", "moves": [move("ponder", 11), move("curse"), move("slap", 17)],
          "state_machine": {"initial": "ponder", "states": {

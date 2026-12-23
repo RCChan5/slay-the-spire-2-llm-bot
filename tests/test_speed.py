@@ -165,6 +165,39 @@ paper[650:840, 850:1050] = 20
 spot = ancient_point(paper, above)
 check("the Ancient at the bottom", spot is not None and abs(spot[0] - 0.509) < 0.01 and abs(spot[1] - 0.71) < 0.01, True)
 
+tent = np.full((1050, 1867, 3), (110, 140, 160), np.uint8)  # thin lines (act 2 of run 11)
+for d in range(0, 200, 25):
+    tent[650:840, 850 + d:853 + d] = tent[650 + d * 187 // 200:653 + d * 187 // 200, 850:1028] = 20
+spot = ancient_point(tent, above)
+check("an Ancient drawn in thin lines", spot is not None and abs(spot[0] - 0.503) < 0.01 and abs(spot[1] - 0.71) < 0.01, True)
+
+
+def act_start(rooms, looks):
+    """A map with no open room, no current one and no Ancient: what each look does."""
+    b, out = Bot.__new__(Bot), []
+    b.play, b.draw, b.mapping, b.use_route, b.win, b.last_room = True, False, "plan", False, None, ""
+    b.map_tries, b.no_start, b.room_unfinished = 0, 0, (-1, 0)
+    b.state = NS(floor=18, hp=80, max_hp=80, gold=278, ascension=0, deck=Deck.starter(), drawn_floors=[])
+    b.say, b.log, b.move = lambda m: None, lambda **k: None, lambda *a: None
+    b.frame = b.guard = b.remember_pointer = lambda: None
+    b.read_relics = b.read_boss = lambda img: None
+    saved = {n: getattr(botmod, n) for n in ("read_map", "ancient_point", "pause", "inputs")}
+    botmod.read_map, botmod.ancient_point = lambda img: NS(rooms=rooms, current=None), lambda *a: None
+    botmod.pause = lambda s: None
+    botmod.inputs = NS(click=lambda win, x, y: out.append((x, round(y, 2))))
+    for _ in range(looks):
+        try:
+            if not b.map_step(None, [], 1867, 1050):
+                out.append("look again")
+        except botmod.Stuck:
+            out.append("stuck")
+    for n, v in saved.items():
+        setattr(botmod, n, v)
+    return out
+
+
+check("no start found: look again, click where it stands, then stuck", act_start(above, 4), ["look again", (0.5, 0.72), (0.5, 0.72), "stuck"])
+
 # An intent tooltip that was not read must not turn an attack into "nothing is attacking".
 from stsbot.screen import Combat as _C, Enemy as _E, parse_intent_tooltip
 check("intent tooltips: attack, other, unread", [parse_intent_tooltip(t)[0] for t in (

@@ -249,6 +249,8 @@ def _enemy_lines(c: Combat, names: list[str]) -> list[str]:
                        "wake it. Ending the turn with energy left is fine.")
         elif asleep:
             out.append("   ASLEEP 1: it wakes after this turn anyway, so attack it now with everything.")
+        elif e.woken:
+            out.append("   AWAKE: it slept before and no longer does. It acts like any other enemy now: block its attacks.")
         thorns = e.statuses.get("Thorns", 0)
         if thorns:
             out.append(f"   THORNS {thorns}: every hit of an Attack on it costs you {thorns} HP, the killing one too, and a "

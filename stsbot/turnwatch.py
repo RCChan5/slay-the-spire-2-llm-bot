@@ -35,6 +35,7 @@ class TurnWatch:
         self.powers = 0  # Powers played this fight
         self.tender = False
         self.asleep: dict[tuple, tuple] = {}  # (x, max HP) of an enemy -> (turn, Asleep, HP, Plating) as last read
+        self.woken: set[tuple] = set()  # those that have slept and woken up
         self.unmovable = False  # the Power Unmovable is in play
         self.guarded = False  # a card has given block this turn
         self.asleep_until = 0  # the first turn on which a block card is doubled again
@@ -115,7 +116,7 @@ class TurnWatch:
         for i, e in enumerate(c.enemies):
             if e.hp <= 0:
                 continue
-            k = next((k for k in self.asleep if k[1] == e.max_hp and abs(k[0] - e.x) < 0.04), (e.x, e.max_hp))
+            k = next((k for k in (*self.asleep, *self.woken) if k[1] == e.max_hp and abs(k[0] - e.x) < 0.04), (e.x, e.max_hp))
             n = e.statuses.get("Asleep", 0)
             if n:
                 self.asleep[k] = (c.turn, n, e.hp, e.statuses.get("Plating") or self.asleep.get(k, (0, 0, 0, 0))[3])
@@ -124,11 +125,15 @@ class TurnWatch:
                 n -= c.turn - turn
                 if n <= 0 or e.hp < hp or e.incoming:  # awake
                     del self.asleep[k]
+                    self.woken.add(k)
+                    e.woken = True
                     continue
                 e.statuses["Asleep"] = n
                 if plating:
                     e.statuses.setdefault("Plating", max(0, plating - max(0, c.turn - max(turn, 2))))
                 out.append(i)
+            else:
+                e.woken = k in self.woken
         return out
 
     def mark(self, c: Combat, monsters: list[dict | None], bases: list[int]) -> None:

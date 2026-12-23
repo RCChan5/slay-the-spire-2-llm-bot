@@ -218,6 +218,7 @@ class Bot:
         self.route_line = route_line
         self.use_route = self.mapping != "off"
         self.route_failures = 0
+        self.no_start = 0  # looks at a map with no open room, no current one and no Ancient
         self.room_closed = False  # the planned room was read on the map, but could not be entered
         self.force_replan = to_shop  # a route saved earlier was not planned for that
         self.use_llm = use_llm and cx.available()
@@ -1728,7 +1729,27 @@ class Bot:
                 self.log(kind="map", choice="back to the room", play=self.play)
                 self.press(shopread.BACK, 2.5)
                 return True
-            ancient = ancient_point(img, m.rooms) if none and m.current is None else None
+            ancient = None
+            for _ in range(6 if none and m.current is None else 0):  # it pulses too, and at its largest it can be missed
+                ancient = ancient_point(img, m.rooms)
+                if ancient is not None:
+                    break
+                pause(0.3)
+                img = self.frame()
+            low = max((r.y for r in m.rooms), default=0.45) + 0.06
+            if none and m.current is None and ancient is None and low <= 0.8:  # rooms further down: the act has begun
+                # Nothing is open and the bot is in no room: no route can start here. (Run 11 planned one 12 times.)
+                self.no_start += 1
+                self.say(f"map: no room is open and the act's first drawing was not found ({self.no_start})")
+                if self.no_start == 1:
+                    pause(1.0)
+                    return False
+                if self.no_start > 3:
+                    self.no_start = 0
+                    raise Stuck("no room on the map is open, and none reads as the current one")
+                ancient = 0.5, (low + 0.93) / 2  # where it stands
+            else:
+                self.no_start = 0
             if ancient is not None:
                 if self.map_tries >= 3:
                     raise Stuck("clicking the Ancient at the start of the act had no effect")
