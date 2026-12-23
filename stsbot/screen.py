@@ -116,6 +116,21 @@ class Combat:
     facing: int | None = None  # the enemy the player looks at, where those behind hit harder (Back Attack); None: not known
 
     @property
+    def burns(self) -> int:
+        """The damage at the end of this turn that no enemy's intent shows and block stops: Infection, Burn or Wither in hand,
+        a Gas Bomb, Constrict, Disintegration."""
+        if not any(e.hp > 0 for e in self.enemies):
+            return 0
+        bound = any(e.hp > 0 and "Constricts" in e.statuses for e in self.enemies)
+        return (sum(h.effects.end_hurt for h in self.hand if h.effects) + self.gas + self.statuses.get("Disintegration", 0)
+                + (self.statuses.get("Constrict", 0) if bound else 0))
+
+    @property
+    def coming(self) -> int:
+        """All the damage of this turn that block stops."""
+        return sum(e.incoming for e in self.enemies if e.hp > 0) + self.burns
+
+    @property
     def plays_left(self) -> int:
         """How many more cards the game lets the player play this turn (99: any number)."""
         most = [n for n in (self.relics.most_cards, SLOTH if self.statuses.get("Sloth") else 0,

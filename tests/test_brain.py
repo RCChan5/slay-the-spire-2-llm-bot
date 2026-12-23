@@ -277,5 +277,17 @@ if "--live" in sys.argv:
     p = brain.decide_pick(offers, deck, 7, "flexible", None, True, 60, 80, None)
     print("live pick:", p.source, None if p.pick is None else offers[p.pick].name, p.build, "|", p.reason)
 
+def sick(n, damage=0):
+    infection = card("Infection", None, "Unplayable. At the end of your turn, if this is in your Hand, take 3 damage.", "Status")
+    return Combat(20, 80, 0, 2, 3, 10, [card("Defend", 1, "Gain 5 Block.", "Skill"), card("Strike", 1, "Deal 6 damage.", "Attack")]
+                  + [infection] * n, [Enemy(12, 19, 0.7, 0.7, damage)])
+
+
+check("Infections in hand are damage that block stops (run 24)",
+      [(c.coming, brain._wasted_block(c, c.hand[0].effects)) for c in (sick(0), sick(3), sick(3, 4))], [(0, True), (9, False), (13, False)])
+told = [brain.fight_prompt(sick(n), [], ["Wriggler"], []) for n in (0, 3)]
+check("and Qwen4 is told", [("Nothing is attacking" in t, "9 more at the end of this turn" in t) for t in told],
+      [(True, False), (False, True)])
+
 print(f"test_brain: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

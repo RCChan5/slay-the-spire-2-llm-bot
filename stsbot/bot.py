@@ -1849,10 +1849,9 @@ class Bot:
                         queued = PotionStep(p.name, potion_target(p, c, step.target)) if p else None
                     elif step is not None:
                         queued = next_queued(c, step)
-                    incoming = sum(e.incoming for e in c.enemies if e.hp > 0) + c.gas
                     e = c.hand[queued.card].effects if isinstance(queued, Action) else None
                     if (e is not None and e.block and not (e.damage or e.draw or e.energy or e.strength)
-                            and c.block >= incoming):
+                            and c.block >= c.coming):
                         queued = None  # block already covers it: ask again rather than waste the card
             if isinstance(queued, PotionStep):
                 ch = FightChoice(None, "following the plan: " + q["reason"], "llm plan", q["rest"][1:], queued)

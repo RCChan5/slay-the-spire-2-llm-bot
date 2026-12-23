@@ -426,7 +426,8 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
     lines = [f"Turn {c.turn}. HP {c.hp}/{c.max_hp}, block {c.block}, energy {c.energy}/{c.max_energy}."
              + (f" Your statuses: {', '.join(f'{k} {v}' for k, v in c.statuses.items())}." if c.statuses else ""),
              f"Incoming damage this enemy turn: {incoming} (read from the intents on screen)"
-             + ("." if incoming else ". Nothing is attacking: spend the turn on Powers, card draw and setup; block is not needed."
+             + (f", and {c.burns} more at the end of this turn from cards in your hand or effects: block stops that too." if c.burns
+                else "." if incoming else ". Nothing is attacking: spend the turn on Powers, card draw and setup; block is not needed."
                 if any(e.hp > 0 and e.statuses.get("Asleep", 0) > 1 for e in c.enemies)
                 else ". Nothing is attacking: spend the turn on damage, Powers and setup, not block."),
              "", "Hand:"]
@@ -623,8 +624,8 @@ def _power_left_out(c: Combat, plan: list, fallback: Plan) -> str:
 
 
 def _wasted_block(c: Combat, e) -> bool:
-    """A card that only gives block, played when nothing attacks and an attack could be played instead."""
-    if e is None or not e.block or sum(en.incoming for en in c.enemies if en.hp > 0) > 0:
+    """A card that only gives block, played when no damage is coming and an attack could be played instead."""
+    if e is None or not e.block or c.coming > 0:  # three Infections in hand are damage too (run 24 died by 1 HP)
         return False
     if e.damage or e.draw or e.energy or e.strength or e.vulnerable or e.weak or e.upgrades_hand or e.exhaust:
         return False
