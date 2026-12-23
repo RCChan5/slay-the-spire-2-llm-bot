@@ -117,5 +117,27 @@ a = world([], powers={"rupture": 1}, draw=["Strike"] * 9)
 b = world([], powers={"rupture": 1}, draw=["Strike"] * 6 + ["Bloodletting"] * 3)
 check("Rupture only with ways to lose HP", la.still_to_come(b) < la.still_to_come(a), True)
 
+# ---------- the time limit
+import time
+from stsbot.draft import DeckCard
+f = world(["Strike"], draw=["Strike"] * 9)
+check("playing on stops when the time is up", la.play_on(f, la.Plan([], 0, "", block_after=0), random.Random(1), time.time() - 1), None)
+c, real, calls = fight(["Strike", "Defend", "Twin Strike"], damage=12), la.play_on, []
+
+
+def slow(start, plan, rng, end=None):
+    calls.append(end)
+    return None if end is not None and len(calls) % 2 == 0 else real(start, plan, rng)
+
+
+la.play_on = slow
+try:
+    o = []
+    plan_turn(c, o)
+    out = la.ranked(c, o, [DeckCard(n, TEXT[n][1], TEXT[n][2], 1) for n in ("Strike", "Defend", "Twin Strike") * 3], [set()], [""])
+finally:
+    la.play_on = real
+check("the first round is always finished, a later one may be cut short", (calls[0], calls[-1] is None, bool(out[0].ahead)), (None, False, True))
+
 print(f"test_lasting: {passed} passed, {failed} failed")
 raise SystemExit(1 if failed else 0)
