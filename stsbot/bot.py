@@ -202,8 +202,9 @@ def strip_region(x: float) -> tuple[float, float, float, float]:
 
 def long_row(x: float, bar_y: float, enemies=()) -> tuple[float, float, float, float]:
     """Where the player's icons are once there are many: they start under the left end of the bar and go far past its
-    right end, or on in a second row, but not under an enemy's bar. That of the player can be lower than usual (the Queen: 0.733)."""
-    return max(0, x - 0.06), max(x + 0.1, min([x + 0.19, 1] + [e.x - 0.1 for e in enemies if e.x > x])), bar_y + 0.02, min(0.84, bar_y + 0.09)
+    right end, but not under an enemy's bar. The player's bar can be lower than usual (the Queen: 0.733). The crop ends above
+    the costs of the cards in hand."""
+    return max(0, x - 0.06), max(x + 0.1, min([x + 0.19, 1] + [e.x - 0.1 for e in enemies if e.x > x])), bar_y + 0.02, bar_y + 0.06
 
 
 def offered_name(name: str) -> str:
@@ -709,8 +710,9 @@ class Bot:
             else:
                 read = self.crop_read(img, *region, 3.0)
                 self.strips["row"] = (now.copy(), region, read)
+            line = float(np.median([y for _, y, _ in slots])) if slots else c.player_y + 0.037
             for t, fx, fy in read:
-                if DIGITS.match(t) and int(t) < 100 and all(abs(fx - x) > 0.012 or abs(fy - y) > 0.02 for x, y, _ in slots):
+                if DIGITS.match(t) and int(t) < 100 and abs(fy - line) < 0.012 and all(abs(fx - x) > 0.012 or abs(fy - y) > 0.02 for x, y, _ in slots):
                     slots.append((fx, fy, int(t)))
         self.watch.icons = max(self.watch.icons, len(slots))
 
@@ -1817,7 +1819,7 @@ class Bot:
                     self.watch.played(c, a.card)
                     cost = c.energy if card.x_cost else card.cost
                     self.left = c.turn, None if cost is None else max(0, c.energy - cost) + (e.energy if e else 0), len(c.hand) - 1
-                    self.watch.aimed(c, a.target, card.effects)
+                    self.watch.aimed(c, a.target, card.effects, card.x_cost)
                     self.state.save()
                     break
                 self.say(f"  {card.name} did not play (drop {i + 1} of {len(drops)} missed)")

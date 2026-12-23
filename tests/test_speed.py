@@ -689,7 +689,7 @@ check("status icons are read again only when a number changed", len(reads), 2)
 b8, regions = Bot.__new__(Bot), []
 b8.strips, b8.watch = {}, botmod.TurnWatch()
 ROW = [(str(n), 0.211 + 0.0225 * k, 0.77) for k, n in enumerate((7, 7, 1, 3, 2, 98, 98, 98))]
-b8.crop_read = lambda img, *a: regions.append(a[:4]) or [*ROW, ("5", 0.212, 0.771)]
+b8.crop_read = lambda img, *a: regions.append(a[:4]) or [*ROW, ("5", 0.212, 0.771), ("1", 0.346, 0.79)]
 
 
 def row_of(n):
@@ -702,7 +702,7 @@ check("few icons: nothing more is read", (row_of(3), regions), ([7, 7, 1], []))
 check("a row that goes on to the right is read whole", row_of(5), [7, 7, 1, 3, 2, 98, 98, 98])
 check("and once icons are missing", row_of(3), [7, 7, 1, 3, 2, 98, 98, 98])
 x0, x1, y0, y1 = regions[0]
-check("the crop holds the row and one below it", (x0 < 0.2, x1 > 0.4, y0 < 0.76, y1 > 0.815, len(regions)), (True, True, True, True, 1))
+check("the crop holds the row, but no card costs", (x0 < 0.2, x1 > 0.4, y0 < 0.76, 0.785 < y1 < 0.8, len(regions)), (True, True, True, True, 1))
 
 # ---------- reads begun while the screen is read
 import threading

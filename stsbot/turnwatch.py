@@ -74,6 +74,7 @@ class TurnWatch:
         self.unchecked = False  # a card was played since the last look at the energy
         self.unpaid = 0  # cards in a row that should have cost energy and did not
         self.block_doubted = False  # the number read was lower than that, and the screen is looked at once more
+        self.walls: dict[tuple, tuple] = {}  # (x, max HP) of an enemy -> (turn, HP, its block by counting)
         self.icons = 0  # the most status icons of the player read at one look
         self.shown: dict[str, tuple] = {}  # status of the player -> (turn, number) as last read
         self.until: dict[str, int] = {}  # debuffs that last the whole fight -> the turn they would end on
@@ -291,18 +292,51 @@ class TurnWatch:
         if self.smoggy:
             c.statuses[SMOGGY] = 1
 
-    def aimed(self, c: Combat, target: int | None, effects=None) -> None:
+    def aimed(self, c: Combat, target: int | None, effects=None, x_cost: bool = False) -> None:
         """A card or potion was aimed at this enemy: the player looks at it now (Back Attack)."""
         if target is not None:
             self.aim = c.enemies[target].x
         if effects is not None and effects.kind == "Potion" and effects.self_loss:  # Foul Potion: it hits the player's block too
             self.hurt |= not self.block or self.block < effects.self_loss
             self.block = None
+        self.hit_walls(c, target, effects, x_cost)
         n = sum(bool(x) for x in (effects.vulnerable, effects.weak, effects.saps)) * effects.plays if effects is not None else 0
         for j, e in enumerate(c.enemies):
             if n and e.hp > 0 and (j == target or effects.all_enemies):
                 k = self._who(self.stripped, e)
                 self.stripped[k] = self.stripped.get(k, 0) + n
+
+    def hit_walls(self, c: Combat, target: int | None, e, x_cost: bool = False) -> None:
+        """Take the damage of a card or potion off the enemies' block as it is counted."""
+        if e is None or not (e.damage or e.slam):
+            return
+        for j, f in enumerate(c.enemies):
+            k = self._who(self.walls, f)
+            if k not in self.walls or not (j == target or e.all_enemies):
+                continue
+            if e.slam or not e.all_enemies and target is None:
+                del self.walls[k]
+                continue
+            turn, hp, wall = self.walls[k]
+            hits = e.hits * e.plays * (max(1, c.energy) if x_cost else 1)
+            self.walls[k] = turn, hp, max(0, wall - int(e.damage * (1.5 if f.statuses.get("Vulnerable") else 1)) * hits)
+
+    def count_walls(self, c: Combat, monsters: list[dict | None]) -> None:
+        """An enemy's block loses its first digit at times: the Turret Operator's 25 was read as 5 for four turns, and two
+        big attacks went into it for nothing (run 20). Rampart is known from the data; within a turn an enemy's block only
+        falls by what was dealt to it. A number that is the counted one without its first digits is put right."""
+        rampart = max((starts_with(m, "Rampart") for e, m in zip(c.enemies, monsters) if m and e.hp > 0), default=0)
+        for e, m in zip(c.enemies, monsters):
+            if e.hp <= 0:
+                continue
+            k = self._who(self.walls, e)
+            turn, hp, wall = self.walls.get(k, (0, 0, 0))
+            if turn != c.turn:
+                hp, wall = e.hp, rampart if m and m.get("id") == "turret_operator" and not self.cards else 0
+            read = str(e.block)
+            if e.hp == hp and wall > e.block and (e.block == 0 or str(wall).endswith(read)):
+                e.block = wall
+            self.walls[k] = c.turn, e.hp, e.block
 
     @staticmethod
     def _who(known, e) -> tuple:
@@ -312,6 +346,7 @@ class TurnWatch:
     def traits(self, c: Combat, monsters: list[dict | None], ascension: int = 0) -> None:
         """Powers that decide boss and elite fights, from the monster data: their icons have no number, or one too big to
         be believed (Plow 150). An enemy that has just fallen to its Plow or Shriek is marked as stunned."""
+        self.count_walls(c, monsters)
         for e, m in zip(c.enemies, monsters):
             if m and (lives := life(m, e.max_hp)[0]):
                 e.statuses["Adaptable"] = lives  # also of one that is down: it stands up again
