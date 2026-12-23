@@ -29,7 +29,6 @@ class Card:
     effects: Effects | None = None
     x_cost: bool = False  # costs X: spends all energy, its effect repeats once per energy spent
     bound: bool = False  # Chains of Binding: only one Bound card can be played each turn
-    says_bound: bool | None = None  # its text was read this turn, with or without "Bound"; None: not read
 
     @property
     def grab_point(self) -> tuple[float, float]:

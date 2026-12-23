@@ -141,25 +141,6 @@ c = court(strike(), strike(), defend(), strike())
 check("once it is played no other can be", ([h.bound for h in c.hand], c.bound_used, all(not c.hand[a.card].bound for a in plan_turn(c).actions)),
       ([True, True, False, False], True, True))
 check("Qwen4's Strike is the free one, its Bash none", (brain._match_card("Strike", c, 3), brain._match_card("Bash", c, 3)), (3, None))
-
-tw = TurnWatch()
-hand = [strike(), defend(), bash(), strike(), defend()]
-for h, b in zip(hand, (True, False, True, False, True)):
-    h.says_bound = b
-s = court(*hand)
-check("the texts say which are Bound, not the place in the hand", [h.bound for h in s.hand], [True, False, True, False, True])
-tw.played(s, 3)
-s = court(strike(), defend(), bash(), defend())
-check("a free copy played leaves the Bound ones as they were", ([h.bound for h in s.hand], s.bound_used), ([True, False, True, True], False))
-tw.played(s, 0)
-s = court(defend(), bash(), defend(), strike())
-check("a card drawn later is free", ([h.bound for h in s.hand], s.bound_used), ([False, True, True, False], True))
-hand = [strike(), defend(), bash(), strike()]
-for h in hand:
-    h.says_bound = False
-tw = TurnWatch()
-check("no text says it: the leftmost three", [h.bound for h in court(*hand).hand], [True, True, True, False])
-
 text = brain.fight_prompt(c, [], ["Queen"], [])
 check("it reads which are Bound", ("CHAINS OF BINDING" in text, text.count("(BOUND)")), (True, 2))
 w = world(la.Foe(QUEEN, 400, 400, "STRINGS"))

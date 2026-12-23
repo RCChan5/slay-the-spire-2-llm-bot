@@ -661,22 +661,6 @@ class Bot:
                     proof[what] = fits and proof.get(what, True)
         return out
 
-    def bound_text(self, c: Combat, card: Card) -> tuple[str, str]:
-        """card_text, really hovered, and whether it says Bound. Kept without that word: it only holds for this turn."""
-        key = self.text_key(c, card)
-        old = self.text_cache.pop(key, None)
-        self.text_last.pop(card.name, None)
-        kind, text = self.card_text(c, card)
-        if not text:  # not read this time
-            if old:
-                self.text_cache[key] = old
-            return old or (kind, text)
-        text, found = re.subn(r"\s*\bBound\b\.?\s*", " ", text)
-        card.says_bound, text = found > 0, text.strip()
-        self.text_cache[key] = kind, text
-        self.text_last[card.name] = key, kind, text
-        return kind, text
-
     # ---------- combat details: small numbers, intents, statuses
     def crop_read(self, img, x0, x1, y0, y1, scale):
         """OCR a region (fractions) and return (text, fx, fy) in window fractions, health bars left out."""
@@ -1642,9 +1626,8 @@ class Bot:
         saved = {d.name: (d.kind, d.text) for d in self.state.deck.cards}
         costs = {d.name: d.cost for d in self.state.deck.cards if d.cost is not None}
         self.recheck_texts(c)
-        chained = self.play and c.statuses.get("Chains of Binding") and self.watch.bound is None
         for card in c.hand:
-            kind, text = self.bound_text(c, card) if chained else self.card_text(c, card)
+            kind, text = self.card_text(c, card)
             card.effects = effects_for(card.name, text, kind, saved)
             known = cx.card(card.name) if cx.available() else None
             if known:

@@ -57,7 +57,7 @@ class TurnWatch:
         self.aim: float | None = None  # x of the enemy the last aimed card or potion went to
         self.dealt = 0  # cards played this fight
         self.stripped: dict[tuple, int] = {}  # (x, max HP) of an enemy -> debuffs its Artifact has swallowed
-        self.bound: list[tuple[str, bool]] | None = None  # (name, Bound?) of the hand; None: not looked at this turn
+        self.bound: list[str] | None = None  # the Bound cards still in hand; None: not looked at this turn
         self.bound_used = False
         self.raging = False  # both enemies with Crab Rage have been seen alive
         self.escapes = 0  # turns that Frantic Escape has added to the Sandpit
@@ -161,11 +161,8 @@ class TurnWatch:
         self.dealt += 1
         if c.hand[i].bound:
             self.bound_used = True
-        if self.bound:
-            same = [k for k, (name, _) in enumerate(self.bound) if name == c.hand[i].name]
-            nth = sum(h.name == c.hand[i].name for h in c.hand[:i])
-            if same:
-                del self.bound[same[min(nth, len(same) - 1)]]
+            if self.bound and c.hand[i].name in self.bound:
+                self.bound.remove(c.hand[i].name)
         self.unchecked = True
         e = c.hand[i].effects
         self.paid = c.energy if c.hand[i].cost and not (e is not None and (e.energy or e.attack_energy)) else None
@@ -382,21 +379,23 @@ class TurnWatch:
             crabs[0].statuses["Strength"] = max(crabs[0].statuses.get("Strength", 0), CRAB_RAGE[0])
 
     def chains(self, c: Combat) -> None:
-        """Mark the Bound cards: the first 3 drawn each turn. Their texts say which ones they are; the hand isn't shown in
-        the order it was drawn (run 20). Where no text says it, the leftmost ones are taken. And what a Wither in hand
-        says it does: it grows."""
+        """Mark the Bound cards: the first 3 drawn each turn, which are the leftmost of a new hand. If the texts read say
+        which ones they are, that counts. And what a Wither in hand says it does: it grows."""
         c.wither = c.wither and next((h.effects.end_hurt for h in c.hand if h.name.startswith("Wither") and h.effects
                                       and h.effects.end_hurt), c.wither)
         n = c.statuses.get("Chains of Binding", 0)
         if not n:
             return
+        said = [h for h in c.hand if h.effects and re.search(r"\bBound\b", h.effects.text)]
         if self.bound is None:
-            said = any(h.says_bound for h in c.hand)
-            self.bound = [(h.name, bool(h.says_bound) if said else i < n and not self.cards) for i, h in enumerate(c.hand)]
+            self.bound = [h.name for h in c.hand[:n]] if not self.cards else []
+        if said:
+            self.bound = [h.name for h in said]
         left = list(self.bound)
-        for h in c.hand:
-            k = next((k for k, (name, _) in enumerate(left) if name == h.name), None)
-            h.bound = k is not None and left.pop(k)[1]
+        for h in said or c.hand:
+            if h.name in left:
+                h.bound = True
+                left.remove(h.name)
         c.bound_used = self.bound_used
 
     def look(self, c: Combat) -> None:
