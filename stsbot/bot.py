@@ -201,6 +201,13 @@ def strip_region(x: float) -> tuple[float, float, float, float]:
     return max(0, x - 0.1), min(1, x + 0.1), 0.71 if x > 0.21 else 0.69, 0.77
 
 
+def long_row(x: float, bar_y: float, enemies=()) -> tuple[float, float, float, float]:
+    """Where the player's icons are once there are many: they start under the left end of the bar and go far past its
+    right end, but not under an enemy's bar. The player's bar can be lower than usual (the Queen: 0.733). The crop ends above
+    the costs of the cards in hand."""
+    return max(0, x - 0.06), max(x + 0.1, min([x + 0.19, 1] + [e.x - 0.1 for e in enemies if e.x > x])), bar_y + 0.02, bar_y + 0.06
+
+
 def offered_name(name: str) -> str:
     """The card's name on a reward as the deck is to keep it: "Pommel Striket" is Pommel Strike+ (run 17)."""
     clean = clean_name(name)
@@ -694,6 +701,26 @@ class Bot:
         self.strips[round(x, 2)] = (now.copy(), x, read)
         return read
 
+    def whole_row(self, img, c: Combat) -> None:
+        """Read the player's icons once more, on a wider crop, if some must be missing: there were more of them earlier in
+        the fight, or the row goes on to the edge of what is read otherwise (the Queen, run 20: 3 of about 8 read)."""
+        slots = c.status_slots
+        if len(slots) < self.watch.icons or any(fx > c.player_x + 0.045 for fx, _, _ in slots):
+            region = long_row(c.player_x, c.player_y, c.enemies)
+            H, W = img.shape[:2]
+            now = img[int(region[2] * H):int(region[3] * H), int(region[0] * W):int(region[1] * W)]
+            before = self.strips.get("row")
+            if before and before[0].shape == now.shape and before[1] == region and int(cv2.absdiff(before[0], now).max()) < SAME_STRIP:
+                read = before[2]
+            else:
+                read = self.crop_read(img, *region, 3.0)
+                self.strips["row"] = (now.copy(), region, read)
+            line = float(np.median([y for _, y, _ in slots])) if slots else c.player_y + 0.037
+            for t, fx, fy in read:
+                if DIGITS.match(t) and int(t) < 100 and abs(fy - line) < 0.012 and all(abs(fx - x) > 0.012 or abs(fy - y) > 0.02 for x, y, _ in slots):
+                    slots.append((fx, fy, int(t)))
+        self.watch.icons = max(self.watch.icons, len(slots))
+
     def tooltip(self, fx, fy, region, min_wait: float = 0.15) -> str:
         """Hover a point and read the text in region (x0, x1, y0, y1 fractions)."""
         self.move(fx, fy)
@@ -731,6 +758,7 @@ class Bot:
                     who.status_slots.append((fx, fy, int(t)))
             if key is not None:
                 self.slot_cache[key] = list(who.status_slots)
+        self.whole_row(img, c)
         settle_slots(c.enemies)
         hovered = self.intent_details(img, c)
         for x, who in owners:
@@ -772,7 +800,9 @@ class Bot:
                         same = [p for p, k in self.foresight.gained(c.turn, self.name_cache.get((round(x, 2), who.max_hp), ""),
                                                                     who.max_hp, x) if n in (k, k - 1) and p not in who.statuses]
                     name = same[0] if len(same) == 1 else None
-                if name in STATUS_CAP and n > STATUS_CAP[name]:
+                if name in STATUS_CAP and n > STATUS_CAP[name] and not (who is c and self.watch.for_good(name, n, [
+                        cx.monster(m) if (m := self.name_cache.get((round(e.x, 2), e.max_hp))) and cx.available() else None
+                        for e in c.enemies])):
                     self.say(f"  {name} {n} looks misread; counting it as 1")
                     n = 1
                 who.statuses[name or "?"] = who.statuses.get(name or "?", 0) + n
@@ -1281,6 +1311,7 @@ class Bot:
         self.intent_read = None  # Weak, Strength or damage: read the numbers again
         if used:
             self.watch.aimed(c, target, p.effects)
+            self.watch.drunk(p.name)
         self.slot_cache.clear()
         if not used:
             if self.potion_menu():  # only then: with no menu open, Esc would pause the game
@@ -1466,9 +1497,10 @@ class Bot:
         self.name_cache[(round(e.x, 2), e.max_hp)] = giant.NAME
         return [giant.NAME]
 
-    def look_again(self, img, c: Combat, i: int) -> bool | None:
+    def look_again(self, img, c: Combat, i: int, two: bool = False) -> bool | None:
         """An enemy whose pattern says attack, but no number was read: look and hover once more where its intent was
-        shown before. True: an attack was read now; False: it does something else; None: still not known."""
+        shown before. True: an attack was read now; False: it does something else; None: still not known.
+        two: the move expected is an attack and something else, so the tooltip of the something else proves nothing."""
         e = c.enemies[i]
         self.move(*REST)
         pause(0.4)
@@ -1483,9 +1515,12 @@ class Bot:
         if place is None:
             return None
         nx, ny = place
-        attack, dmg, hits = parse_intent_tooltip(
-            self.tooltip(nx + 0.007, ny - 0.015, around_intent(nx, ny)))
+        text = self.tooltip(nx + 0.007, ny - 0.015, around_intent(nx, ny))
+        attack, dmg, hits = parse_intent_tooltip(text)
+        self.log(kind="look_again", turn=c.turn, tooltip=text, attack=attack, two=two)
         self.move(*REST)
+        if attack is False and two and re.search(r"\bintends?\b", text, re.I):  # Aeonglass's shield (run 21): 25 came
+            return None
         if attack and dmg:
             e.intent_damage, e.intent_hits, e.intent_attack = dmg, hits, True
             return True
@@ -1514,7 +1549,7 @@ class Bot:
         for i in fresh:
             e, d = c.enemies[i], doubts[i]
             self.doubts_checked.add((c.turn, round(e.x, 2)))
-            found = self.look_again(img, c, i)
+            found = self.look_again(img, c, i, self.foresight.two_things(i))
             if found is False:
                 self.doubts_checked.add((c.turn, round(e.x, 2), "no"))
             self.say(f"  {names[i]} should attack now ({d.move}, {d.damage}"
@@ -1614,7 +1649,8 @@ class Bot:
         self.reread_intents(c)
         names = self.watch_giant(c, names)
         monsters = [cx.monster(n) if n and cx.available() else None for n in names]
-        self.watch.traits(c, monsters, self.state.ascension or 0)
+        self.watch.traits(c, monsters, self.state.ascension or 0, [
+            self.foresight.walled(c.turn, n, e.max_hp, e.x) for n, e in zip(names, c.enemies)])
         self.watch.look(c)
         self.watch.rage_left(c)
         self.check_patterns(img, c, names)
@@ -1647,6 +1683,7 @@ class Bot:
                                str(d.get("type", "")).title()).block
                          if cx.available() and (d := cx.card(x.name)) else 0 for x in c.hand])
         self.watch.remember_sloth(c)
+        self.watch.retains(c)
         self.watch.chains(c)
         self.fix_signs(c)
         if ideas.on("relics"):
@@ -1655,6 +1692,7 @@ class Bot:
         c.played, c.powers = self.watch.cards, self.watch.powers
         c.exhausted, c.rage = self.watch.exhausted, self.watch.rage
         c.ashes, c.hurt = self.watch.ashes, self.watch.hurt
+        c.sheltered, c.reflect = self.watch.sheltered, self.watch.reflect
         if self.play and c.hand:
             self.move(*REST)
             pause(0.1)
@@ -1796,7 +1834,7 @@ class Bot:
                     self.watch.played(c, a.card)
                     cost = c.energy if card.x_cost else card.cost
                     self.left = c.turn, None if cost is None else max(0, c.energy - cost) + (e.energy if e else 0), len(c.hand) - 1
-                    self.watch.aimed(c, a.target, card.effects)
+                    self.watch.aimed(c, a.target, card.effects, card.x_cost)
                     self.state.save()
                     break
                 self.say(f"  {card.name} did not play (drop {i + 1} of {len(drops)} missed)")
@@ -1919,7 +1957,8 @@ class Bot:
             st = self.state
             lc = decide_pick(offers, st.deck, st.floor, st.build, st.build_floor, can_skip, st.hp or 1,
                              st.max_hp or 1, ch.pick, self.relics, st.notes.run_lines())
-            if lc.build != st.build:
+            commits = lc.build != "flexible" and st.floor >= 4 and not st.build_floor  # also a build named before floor 4
+            if lc.build != st.build or commits:
                 if lc.build != "flexible" and st.floor >= 4:
                     st.build_floor = st.floor  # committed (or a commitment with no pieces changed): it sticks
                 self.say(f"  build: {st.build} -> {lc.build}" + (" (committed)" if st.build_floor else ""))
@@ -2961,7 +3000,7 @@ class Bot:
                     continue  # cannot be bought: not worth a hover
                 w.name, w.text = self.ware_tooltip(w)
                 known = cx.relic(w.name, w.text) if w.kind == "relic" and w.name else None
-                w.name = known["name"] if known else w.name
+                w.name = known["name"] if known and not w.fake else w.name
             if w.name or w.kind == "removal":
                 offered[w.kind].append(w)
             else:
@@ -2975,7 +3014,11 @@ class Bot:
         for c in shop.cards:
             c.cost = c.cost if isinstance(c.cost, int) else None  # X or unplayable
         self.say(f"shop: {gold} gold; " + ", ".join(f"{w.name or 'removal'} {w.price}" for ws in offered.values() for w in ws))
-        if self.use_llm:
+        if wares[0].fake:
+            self.say("  this is the Fake Merchant: at most two of his relics, if they are worth it")
+            p = sh.plan_fakes(shop, run)
+            buys, why = p.buys, f"rules: {p.why}"
+        elif self.use_llm:
             ch = decide_shop(shop, run, st.notes.run_lines())
             buys, why = ch.buys, f"{ch.source}: {ch.reason}"
         else:
@@ -3019,7 +3062,11 @@ class Bot:
             img = self.hover_wait(region, timeout=1.0, min_wait=wait)
             H, W = img.shape[:2]
             crop = img[int(y0 * H):int(y1 * H), int(x0 * W):int(x1 * W)]
-            name, text = shopread.read_tooltip(self.ocr.read(crop), H)
+            found = self.ocr.read(crop)
+            name, text = shopread.read_tooltip(found, H)
+            if w.fake:
+                name = shopread.fake_name(found)
+                text = shopread.FAKES.get(name, "")
             if name and text:
                 return name, text
             self.move(*shopread.PARK)
@@ -3366,7 +3413,7 @@ class Bot:
         in_treasure = self.last_room == "treasure" or (
             0 < self.state.route_pos <= len(self.state.route)
             and self.state.route[self.state.route_pos - 1]["kind"] == "treasure")
-        if (kind == "unknown" and self.play and (in_treasure or closed_chest(img))
+        if (kind == "unknown" and self.play and (in_treasure or closed_chest(img, self.last_room == "unknown"))
                 and not any(0.2 < l.center[1] / H < 0.8 and 0.2 < l.center[0] / W < 0.8 for l in lines)):
             self.say("treasure: opening the chest")
             self.log(kind="treasure", step="open")

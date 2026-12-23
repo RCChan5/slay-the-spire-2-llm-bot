@@ -40,12 +40,13 @@ def find_relics(img: np.ndarray) -> list[tuple[float, float]]:
     return merged
 
 
-def closed_chest(img: np.ndarray) -> bool:
+def closed_chest(img: np.ndarray, any_colour: bool = False) -> bool:
     """The closed chest of a treasure room (also behind a "?" room): black at the sides, the green chest
-    in the middle. Measured on saved screens: edges about 0, middle about (B 22, G 40, R 29)."""
+    in the middle. Measured on saved screens: edges about 0, middle about (B 22, G 40, R 29).
+    any_colour: something stands in the middle; for a "?" room without text (the mossy chest of act 2, run 21)."""
     H, W = img.shape[:2]
     g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
     sides = np.concatenate([g[int(0.2 * H):int(0.8 * H), :int(0.12 * W)].ravel(),
                             g[int(0.2 * H):int(0.8 * H), int(0.88 * W):].ravel()]).mean()
     b, gr, r = img[int(0.35 * H):int(0.8 * H), int(0.3 * W):int(0.7 * W)].reshape(-1, 3).mean(axis=0)
-    return sides < 1.5 and 33 < gr < 48 and gr > b + 8 and gr > r + 5
+    return sides < 1.5 and gr > 12 if any_colour else sides < 1.5 and 33 < gr < 48 and gr > b + 8 and gr > r + 5

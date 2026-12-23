@@ -105,6 +105,8 @@ class Combat:
     exhausted: bool = False  # a card was exhausted this turn
     ashes: int = 0  # cards exhausted this fight, as far as they were counted
     hurt: bool = False  # a card has cost HP this turn
+    sheltered: bool = False  # Colossus was played this turn
+    reflect: int = 0  # Flame Barrier: damage to an attacker for each of its hits this turn
     down: list[int] = field(default_factory=list)  # killed parts that come back (Reattach): in how many turns
     rage: int = 0  # block for each Attack until the end of the turn (Rage was played)
     bound_used: bool = False  # this turn's one Bound card was played
@@ -259,12 +261,12 @@ def read_combat(lines: list[Line], W: int, H: int) -> Combat | None:
         enemies.append(Enemy(a, b, fx, fy))
 
     block = 0
-    player_slots: list[tuple[float, float, int]] = []
+    player_slots: list[tuple[float, float, int]] = []  # below 100: "Strength 850" was a misread (run 21)
     for t, fx, fy in digits:
         # Block stands beside the bar, a status icon's number below it (a boss's zoomed-out fight has both higher up).
         if DIGITS.match(t) and abs(fy - bar_y) < 0.02 and player_x - 0.13 < fx < player_x - 0.04:
             block = int(t)
-        elif DIGITS.match(t) and fy - bar_y > 0.02 and (0.712 < fy < 0.765 or 0.025 < fy - bar_y < 0.05) and abs(fx - player_x) < 0.1:
+        elif DIGITS.match(t) and int(t) < 100 and fy - bar_y > 0.02 and (0.712 < fy < 0.765 or 0.025 < fy - bar_y < 0.05) and abs(fx - player_x) < 0.1:
             player_slots.append((fx, fy, int(t)))
 
     # Enemy block (shield number left of the bar) and status stacks (small numbers under it).

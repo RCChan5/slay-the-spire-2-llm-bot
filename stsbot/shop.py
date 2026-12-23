@@ -35,6 +35,7 @@ BUILD_BONUS = {"key": 4.0, "support": 2.5, "keyword": 1.0}  # what builds.build_
 # Cards with Eternal cannot be removed. Named here too for when context/ is missing.
 ETERNAL = {"Ascender's Bane", "Curse of the Bell", "Folly", "Greed"}
 LOW_HP = 0.5
+FAKE_WORTH, FAKE_MOST, FAKE_KEEPS = 1.2, 2, 100  # the Fake Merchant: least gain, most relics bought, gold kept for a real shop
 
 
 @dataclass
@@ -201,6 +202,29 @@ def _score(shop: Shop, run: ShopRun, best_relic: str | None) -> list[Purchase]:
         else:
             b.gain, b.why = _removal_gain(run, b.target), f"remove {b.target}: {b.why}"
     return out
+
+
+def fake_gain(name: str, run: ShopRun) -> float:
+    """What a relic of the Fake Merchant is worth on the same scale, where a real relic counts RELIC_GAIN. Estimates."""
+    if name == "Strike Dummy???":  # 1 damage for each Strike played
+        return 0.3 * sum("Strike" in c.name for c in run.deck.cards)
+    if name == "Lee's Waffle???":  # heals 10%
+        missing = run.max_hp - run.hp
+        return 0.0 if missing < 0.1 * run.max_hp else 2.0 if run.hp < LOW_HP * run.max_hp else 0.9
+    return {"Orichalcum???": 1.6, "Happy Flower???": 1.5, "Anchor???": 1.4, "Blood Vial???": 1.3, "Mango???": 1.0,
+            "Venerable Tea Set???": 0.9}.get(name, 0.0)  # Snecko Eye??? gives only its drawback
+
+
+def plan_fakes(shop: Shop, run: ShopRun) -> ShopPlan:
+    """The best of the Fake Merchant's relics; the rest of the gold stays for a real shop."""
+    best = [Purchase("relic", i, r.name, r.price, gain=g, why="a weak copy, but cheap") for i, r in enumerate(shop.relics)
+            if r.name not in run.relics and (g := fake_gain(r.name, run)) >= FAKE_WORTH]
+    buys, gold = [], run.gold
+    for b in sorted(best, key=lambda b: (-b.gain, b.price)):
+        if len(buys) < FAKE_MOST and gold - b.price >= FAKE_KEEPS:
+            buys.append(b)
+            gold -= b.price
+    return ShopPlan(buys, "; ".join(f"{b.name} for {b.price} ({b.why})" for b in buys) or "none of these copies is worth the gold")
 
 
 def plan(shop: Shop, run: ShopRun, best_relic: str | None = None) -> ShopPlan:

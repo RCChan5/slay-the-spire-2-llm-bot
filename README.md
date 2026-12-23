@@ -83,6 +83,9 @@ The bot writes `what_i_learned.md` and the `learned_rules/` folder there itself 
    turns, six times, with cards drawn at random. The one that loses the least HP in the end goes first to the LLM, so
    it can take a little damage now to end a fight sooner. It plays out the
    Waterfall Giant's explosion and some lasting Powers, but knows no relics.
+   **Powers that change other cards** (`stsbot/lasting.py`): Corruption, Cruelty, Rupture, Inferno and Vicious count in the
+   plan and in the turns ahead, and so do Dominate and Bully, which grow with the enemy's Vulnerable. Block and draws for
+   exhausted cards (Feel No Pain, Dark Embrace) count in the plan only once Corruption is in play.
    **Boss and elite powers** (acts 1 and 2, `turnwatch.traits`): Sandpit and Frantic Escape, Ringing, Plow and Shriek
    (stunned at a number of HP), minions that leave with their leader, Crab Rage and Back Attack, Slow and Infested count in
    the plan and in the turns ahead. Act 3: the Queen's Bound cards and her Amalgam, the Test Subject's three lives, Aeonglass's
@@ -233,8 +236,8 @@ The bot writes `what_i_learned.md` and the `learned_rules/` folder there itself 
       The LLM plans the whole turn at once and the bot follows that order card by card without asking
       again. Only when a card is drawn (the hand has a card the last hand did not) is it asked again,
       told which cards are new; card text is read by hovering only cards not yet read this turn.
-    - Card picks: it leans toward a build early, commits by floor 4-6 using the guide's build rules
-      (saved with the run, it then sticks), and skips off-build cards, watching the deck's counts of
+    - Card picks: it stays flexible until the deck holds what a build's "Commit when" line in the guide asks for
+      (no floor forces it), then sticks with that build (saved with the run) and skips off-build cards, watching the deck's counts of
       damage, block, AoE, draw and scaling to fill real gaps.
     - Notes within a run (`stsbot/notes.py`): every question starts from nothing, so the bot adds short notes of what
       it saw. In a fight: the cards already played this turn, the last three turns with the HP lost in each,
@@ -343,6 +346,8 @@ The bot writes `what_i_learned.md` and the `learned_rules/` folder there itself 
     Strikes), relics (the one
     `decide_relic` prefers first), and potions while one slot stays free. Every 100 gold must bring at least
     one point of value, else it is kept. Cards with Eternal (such as Ascender's Bane) are never the removal.
+    The Fake Merchant (a "?" room from act 2 on) sells only weak copies of relics: the bot buys at most two, by rules,
+    and keeps 100 gold for a real shop.
 
 ### Additions that can be switched off
 

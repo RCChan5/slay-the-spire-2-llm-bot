@@ -9,6 +9,7 @@ hides what is above it, so prices are read with the mouse parked at the side.
 
 from __future__ import annotations
 
+import difflib
 import re
 from dataclasses import dataclass
 
@@ -32,6 +33,16 @@ SLOTS = {
     "potion": [(x, 0.757, 0.802) for x in (0.515, 0.594, 0.671)],
     "removal": [(0.775, 0.713, 0.823)],
 }
+# The Fake Merchant ("The Merchant???", a "?" room from act 2 on) sells only relics, six of these nine, on a green cloth.
+# Measured on pictures of run 22: the price stands left of and below the relic.
+FAKES = {"Anchor???": "Start each combat with 4 Block.", "Blood Vial???": "At the start of each combat, heal 1 HP.",
+         "Happy Flower???": "Every 5 turns, gain 1 Energy.", "Lee's Waffle???": "Upon pickup, heal 10% of your HP.",
+         "Mango???": "Upon pickup, raise your Max HP by 3.", "Orichalcum???": "If you end your turn without Block, gain 3 Block.",
+         "Snecko Eye???": "Start each combat Confused.", "Strike Dummy???": "Cards containing \"Strike\" deal 1 additional damage.",
+         "Venerable Tea Set???": "Whenever you enter a Rest Site, start the next combat with an additional 1 Energy."}
+FAKE_AT = ((0.535, 0.245), (0.675, 0.315), (0.467, 0.520), (0.609, 0.583), (0.784, 0.504), (0.511, 0.828))
+FAKE_PRICE = (-0.012, 0.077)
+FAKE = 10  # his slots count from here
 NAME_DY = -0.103  # a card's name, type label and text, from the card's middle
 LABEL_DY = 0.016
 TEXT_DY = (0.035, 0.135)
@@ -48,6 +59,30 @@ class Ware:
     name: str = ""
     card_kind: str = ""
     text: str = ""
+
+    @property
+    def fake(self) -> bool:
+        return self.slot >= FAKE
+
+
+def read_fakes(lines: list[Line], W: int, H: int) -> list[Ware]:
+    """The Fake Merchant's relics that still have a price."""
+    out = []
+    for i, (x, y) in enumerate(FAKE_AT):
+        m = next((m for l in lines if abs(l.center[0] / W - x - FAKE_PRICE[0]) < 0.02
+                  and abs(l.center[1] / H - y - FAKE_PRICE[1]) < 0.02 and (m := PRICE.match(l.text.strip()))), None)
+        if m:
+            out.append(Ware("relic", FAKE + i, int(m.group(1)), x, y))
+    return out
+
+
+def fake_name(lines: list[Line]) -> str:
+    """Which of his relics a tooltip names; "" if none or more than one."""
+    def letters(s):
+        return re.sub(r"[^a-z]", "", s.lower())
+    table = {letters(n): n for n in FAKES}
+    found = {table[k] for l in lines for k in difflib.get_close_matches(letters(l.text), table, n=1, cutoff=0.85)}
+    return found.pop() if len(found) == 1 else ""
 
 
 def read_wares(lines: list[Line], W: int, H: int) -> list[Ware]:
@@ -70,6 +105,8 @@ def read_wares(lines: list[Line], W: int, H: int) -> list[Ware]:
                 w.card_kind = next((l.text.strip() for l, dy in near if abs(dy - LABEL_DY) < 0.012), "")
                 w.text = join_text([l for l, dy in near if TEXT_DY[0] < dy < TEXT_DY[1]], H)
             out.append(w)
+    if len(out) < 2 and len(fakes := read_fakes(lines, W, H)) >= 2:  # one of his prices is where a relic's stands here
+        return fakes
     return out
 
 
@@ -98,7 +135,9 @@ def merchant_here(img: np.ndarray) -> bool:
 
 
 def tooltip_region(w: Ware) -> tuple[float, float, float, float]:
-    """Where a relic's or potion's tooltip shows (x0, x1, y0, y1): left of it."""
+    """Where a relic's or potion's tooltip shows (x0, x1, y0, y1): left of it. At the Fake Merchant's: around it."""
+    if w.fake:
+        return max(0.0, w.x - 0.3), min(1.0, w.x + 0.3), max(0.07, w.y - 0.2), min(1.0, w.y + 0.25)
     return w.x - 0.211, w.x - 0.045, w.y - 0.03, w.y + 0.13
 
 

@@ -62,6 +62,26 @@ check("back at the start of the circle", look(4, hp=40), {})
 check("the tooltip says no attack: no doubt", look(5, sure_no=True, hp=40), {})
 check("unknown enemies are left alone", Foresight(MONSTERS.get).look(1, [Seen("Nobody", 30, 30)], 70, 0), {})
 
+# Aeonglass, run 21: Whispering Earring played turn 1, and turn 4's attack was not read
+for what, first in (("turn 1 never looked at", 2), ("nor turn 2", 3)):
+    fs = Foresight(MONSTERS.get)
+    seen = {2: (20, 1, 70), 3: (5, 2, 50), 4: (0, 1, 40)}
+    for turn in range(first, 5):
+        look(turn, *seen[turn])
+    check(f"{what}: the order is known all the same", look(5, hp=40), {0: (20, 1, "pattern")})
+fs = Foresight(MONSTERS.get)
+check("the first look on turn 2 knows what should come", look(2), {0: (20, 1, "pattern")})
+
+BOTH = dict(OGRE, name="Both", moves=[move("roar"), dict(move("smash", 20), intents=["SingleAttack", "Defend"], effects=[
+    {"type": "gain_block", "amount": 33, "target": "self"}]), move("jabs", 5, 2)])
+fs = Foresight({"Both": BOTH}.get)
+got = []
+for turn, damage in ((1, 0), (2, 20), (3, 5)):
+    got.append(fs.walled(turn, "Both", 60, 0.7))
+    fs.look(turn, [Seen("Both", 60, 60, damage, 2 if turn == 3 else 1, x=0.7)], 70, 0)
+    got.append((fs.walled(turn, "Both", 60, 0.7), fs.two_things(0)))
+check("the block of its last move is known, and which move is two things", got, [0, (0, False), 0, (0, True), 33, (33, False)])
+
 # Soul Fysh, run 5 of 2026-12-22: the icon of its Intangible was not read, but its last move says what it is.
 FYSH = {"name": "Fysh", "moves": [move("gaze", 7), dict(move("fade"), effects=[
     {"type": "apply_power", "power": "Intangible", "amount": 2, "target": "self"}]), move("scream", 10)],
@@ -384,7 +404,7 @@ else:
     b.play, b.foresight, b.intent_places, b.doubts_checked = True, Foresight(MONSTERS.get), {}, set()
     b.say, b.log = lambda m: None, lambda **k: None
     looked = []
-    b.look_again = lambda img, c, i: looked.append(i)
+    b.look_again = lambda img, c, i, two: looked.append(i)
     for turn in (1, 2, 2):
         c = Combat(70, 80, 0, 3, 3, turn, [], [Enemy(60, 60, 0.65, 0.7, 0, 1)])
         b.check_patterns(None, c, ["Test Ogre"])

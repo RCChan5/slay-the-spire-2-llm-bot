@@ -15,6 +15,7 @@ import re
 
 from .foresee import comes_back
 from .newer import life
+from .lasting import POWERS
 from .planner import CRAB_RAGE, WITHER_EVERY, WITHER_STEP
 from .screen import SLOTH, Combat
 
@@ -22,7 +23,12 @@ TENDER = "Tender"
 SMOGGY = "Smoggy"
 STUNS = ("Plow", "Shriek")  # the first time its HP falls to this number the enemy is stunned
 BACK_IN = 2  # Reattach: a part killed on turn 1 stands there again on turn 3 (seen in runs 6, 11 and 13)
+LASTING = [shown for _, shown in POWERS.values() if shown != "Plating"] + ["Barricade"]  # Powers in play never go away
+FOR_GOOD = 80  # a debuff this high lasts the whole fight (the Queen and the Terror Eel give 99); lower ones can be misreads
+STOCK_HP = 10  # how much more HP an Axebot has than the one whose place it takes
 DOUBLERS = {"Pael's Legion": 2, "Vambrace": 0}  # relic -> turns until it doubles again (0: not in this fight)
+KEEPS_HAND = "Retain Hand"
+SERUM_TURNS = 2  # Stable Serum
 
 
 def _hand(c: Combat) -> list[str]:
@@ -39,6 +45,7 @@ class TurnWatch:
         self.exhausted = False  # a card was exhausted this turn
         self.ashes = 0  # how many were exhausted this fight
         self.hurt = False  # a card has cost HP this turn
+        self.sheltered, self.reflect = False, 0  # Colossus and Flame Barrier, played this turn
         self.gone: list[str] = []  # cards that will not be drawn again this fight: exhausted ones and Powers in play
         self.rage = 0  # Rage: block for each Attack this turn
         self.powers = 0  # Powers played this fight
@@ -62,6 +69,7 @@ class TurnWatch:
         self.first: dict[tuple, tuple] = {}  # (x, max HP) of an enemy -> (turn, HP, block) at the first look of that turn
         self.unmovable = False  # the Power Unmovable is in play
         self.guarded = False  # a card has given block this turn
+        self.keep_until = 0  # the last turn after which the hand stays (Stable Serum)
         self.asleep_until = 0  # the first turn on which a block card is doubled again
         self.spent = False  # Vambrace has done its work
         self.both = False  # Pael's Legion and Vambrace double the same card
@@ -70,6 +78,10 @@ class TurnWatch:
         self.unchecked = False  # a card was played since the last look at the energy
         self.unpaid = 0  # cards in a row that should have cost energy and did not
         self.block_doubted = False  # the number read was lower than that, and the screen is looked at once more
+        self.walls: dict[tuple, tuple] = {}  # (x, max HP) of an enemy -> (turn, HP, its block by counting)
+        self.icons = 0  # the most status icons of the player read at one look
+        self.shown: dict[str, tuple] = {}  # status of the player -> (turn, number) as last read
+        self.until: dict[str, int] = {}  # debuffs that last the whole fight -> the turn they would end on
 
     def see(self, c: Combat) -> int | None:
         """Put the turn number right. Returns the number that was read if it was wrong."""
@@ -84,7 +96,8 @@ class TurnWatch:
                 self.turn = read if gap and gap == self.gap and read > 0 else self.turn + 1
                 self.gap = read - self.turn
                 self.cards, self.ended, self.unpaid = 0, None, 0
-                self.exhausted = self.guarded = self.hurt = False
+                self.exhausted = self.guarded = self.hurt = self.sheltered = False
+                self.reflect = 0
                 self.bound, self.bound_used = None, False
                 self.rage, self.block, self.block_doubted, self.paid = 0, None, False, None
                 self.kinds = dict.fromkeys(self.kinds, 0)
@@ -127,6 +140,30 @@ class TurnWatch:
         if self.sloth:
             c.statuses["Sloth"] = SLOTH
 
+    def for_good(self, name: str, n: int, monsters: list[dict | None]) -> bool:
+        """This number of a debuff on the player is no misread: an enemy here gives that much. The debuffs that come with
+        it are noted too, as not every icon in a long row is read (the Queen: 99 Frail, Weak and Vulnerable, run 20)."""
+        if n < FOR_GOOD:
+            return False
+        for x in (x for m in monsters if m for x in m.get("moves") or []):
+            much = {q["power"]: q["amount"] for q in x.get("effects") or [] if q.get("type") == "apply_power"
+                    and q.get("target") == "player" and (q.get("amount") or 0) >= FOR_GOOD}
+            if n <= much.get(name, 0):
+                for q in much:
+                    self.until.setdefault(q, (self.turn or 1) + n)
+                return True
+        return False
+
+    def keep_icons(self, c: Combat) -> None:
+        """Not every icon of a long row is read (run 20: 8 or so, 3 read). Powers in play stay as last read, Strength and
+        Dexterity for the rest of the turn, and debuffs that last the whole fight are counted down."""
+        for p, (turn, n) in self.shown.items():
+            if p not in c.statuses and (p in LASTING or turn == c.turn and p in ("Strength", "Dexterity")):
+                c.statuses[p] = n
+        self.shown.update({p: (c.turn, n) for p, n in c.statuses.items() if p in LASTING or p in ("Strength", "Dexterity")})
+        for p, t in self.until.items():
+            c.statuses[p] = max(1, t - c.turn)
+
     def end_turn(self, c: Combat) -> None:
         self.ended = _hand(c), c.energy
 
@@ -155,7 +192,10 @@ class TurnWatch:
         if e is not None:
             self.exhausted |= e.exhaust or bool(e.exhausts_hand) or bool(e.clears_hand and "xhaust" in e.text)
             self.hurt |= bool(e.self_loss)
+            self.sheltered |= e.shelter
+            self.reflect += e.reflect
             self.ashes += e.exhaust + (e.clears_hand if "xhaust" in e.text else 0)
+            rage = self.rage  # what it was when this card was played
             self.rage += e.rage
             self.escapes += e.escape
             if e.exhaust or kind == "Power":
@@ -171,7 +211,9 @@ class TurnWatch:
         if e is None or e.damage and any(x.hp > 0 and x.statuses.get("Thorns") for x in c.enemies) or (
                 re.search(r"\b(?:lose|remove)\b[^.]*\bBlock\b", e.text, re.I)):
             self.block = None
-        elif self.block is not None and gives and not c.statuses.get("No Block") and not re.search(r"\b(?:if|next turn)\b", e.text, re.I):
+        elif self.block is not None and kind == "Attack":
+            self.block += rage * e.plays
+        if self.block is not None and gives and not c.statuses.get("No Block") and not re.search(r"\b(?:if|next turn)\b", e.text, re.I):
             times = (c.double_by if c.double_in == 0 else 1) * (2 if c.unmovable and not c.guarded else 1)
             self.block += e.block * times  # the block of the card was put back to what it gives alone (mark)
         self.unmovable |= c.hand[i].name.startswith("Unmovable")
@@ -257,24 +299,72 @@ class TurnWatch:
         if self.smoggy:
             c.statuses[SMOGGY] = 1
 
-    def aimed(self, c: Combat, target: int | None, effects=None) -> None:
+    def drunk(self, name: str) -> None:
+        if name == "Stable Serum":
+            self.keep_until = max(self.keep_until, (self.turn or 1) + SERUM_TURNS - 1)
+
+    def retains(self, c: Combat) -> None:
+        """How many more turns the hand stays, by counting where the icon was not read."""
+        if (n := self.keep_until - (self.turn or 1) + 1) > 0:
+            c.statuses.setdefault(KEEPS_HAND, n)
+
+    def aimed(self, c: Combat, target: int | None, effects=None, x_cost: bool = False) -> None:
         """A card or potion was aimed at this enemy: the player looks at it now (Back Attack)."""
         if target is not None:
             self.aim = c.enemies[target].x
+        if effects is not None and effects.kind == "Potion" and effects.self_loss:  # Foul Potion: it hits the player's block too
+            self.hurt |= not self.block or self.block < effects.self_loss
+            self.block = None
+        self.hit_walls(c, target, effects, x_cost)
         n = sum(bool(x) for x in (effects.vulnerable, effects.weak, effects.saps)) * effects.plays if effects is not None else 0
         for j, e in enumerate(c.enemies):
             if n and e.hp > 0 and (j == target or effects.all_enemies):
                 k = self._who(self.stripped, e)
                 self.stripped[k] = self.stripped.get(k, 0) + n
 
+    def hit_walls(self, c: Combat, target: int | None, e, x_cost: bool = False) -> None:
+        """Take the damage of a card or potion off the enemies' block as it is counted."""
+        if e is None or not (e.damage or e.slam):
+            return
+        for j, f in enumerate(c.enemies):
+            k = self._who(self.walls, f)
+            if k not in self.walls or not (j == target or e.all_enemies):
+                continue
+            if e.slam or not e.all_enemies and target is None:
+                del self.walls[k]
+                continue
+            turn, hp, wall = self.walls[k]
+            hits = e.hits * e.plays * (max(1, c.energy) if x_cost else 1)
+            self.walls[k] = turn, hp, max(0, wall - int(e.damage * (1.5 if f.statuses.get("Vulnerable") else 1)) * hits)
+
+    def count_walls(self, c: Combat, monsters: list[dict | None], gained: list[int] = ()) -> None:
+        """An enemy's block loses its first digit at times: the Turret Operator's 25 was read as 5 for four turns, and two
+        big attacks went into it for nothing (run 20). Rampart is known from the data; within a turn an enemy's block only
+        falls by what was dealt to it. A number that is the counted one without its first digits is put right.
+        gained: the block each one gave itself with its last move, where that is known (Aeonglass, run 21: 33, not read)."""
+        rampart = max((starts_with(m, "Rampart") for e, m in zip(c.enemies, monsters) if m and e.hp > 0), default=0)
+        for i, (e, m) in enumerate(zip(c.enemies, monsters)):
+            if e.hp <= 0:
+                continue
+            k = self._who(self.walls, e)
+            turn, hp, wall = self.walls.get(k, (0, 0, 0))
+            if turn != c.turn:
+                own = gained[i] if i < len(gained) else 0
+                hp, wall = e.hp, 0 if self.cards else rampart if m and m.get("id") == "turret_operator" else own
+            read = str(e.block)
+            if e.hp == hp and wall > e.block and (e.block == 0 or str(wall).endswith(read)):
+                e.block = wall
+            self.walls[k] = c.turn, e.hp, e.block
+
     @staticmethod
     def _who(known, e) -> tuple:
         """The key of this enemy: it can have moved a little."""
         return next((k for k in known if k[1] == e.max_hp and abs(k[0] - e.x) < 0.04), (e.x, e.max_hp))
 
-    def traits(self, c: Combat, monsters: list[dict | None], ascension: int = 0) -> None:
+    def traits(self, c: Combat, monsters: list[dict | None], ascension: int = 0, gained: list[int] = ()) -> None:
         """Powers that decide boss and elite fights, from the monster data: their icons have no number, or one too big to
         be believed (Plow 150). An enemy that has just fallen to its Plow or Shriek is marked as stunned."""
+        self.count_walls(c, monsters, gained)
         for e, m in zip(c.enemies, monsters):
             if m and (lives := life(m, e.max_hp)[0]):
                 e.statuses["Adaptable"] = lives  # also of one that is down: it stands up again
@@ -296,9 +386,11 @@ class TurnWatch:
             if starts_with(m, "Withering Presence"):
                 c.wither = (6 if ascension >= 9 else 3) + WITHER_STEP * ((c.turn - 1) // 3)  # stronger after turns 3, 6, ...
                 c.withered = self.dealt % WITHER_EVERY
-            for p in ("Minion", "Slow", "Crab Rage", "Infested", "Back Attack"):
-                if n := starts_with(m, p):
+            for p in ("Minion", "Slow", "Crab Rage", "Infested", "Back Attack", "Illusion", "Imbalanced", "Ravenous", "Galvanic",
+                      "Surprise"):
+                if n := next((_amount(q, ascension) for q in m.get("starting_powers") or [] if q.get("power") == p), 0):
                     e.statuses[p] = n
+            self.normal(c, e, m, ascension)
             if n := _first_gain(m, "Sandpit", ascension):
                 read = e.statuses.pop("Sandpit", 0) or c.statuses.get("Sandpit", 0)
                 if c.turn > 1:  # one less at the end of every turn after the first
@@ -321,6 +413,33 @@ class TurnWatch:
                 if e.stunned:  # a small number near its icon was read as an attack (run 16)
                     e.intent_damage, e.intent_hits, e.intent_attack = 0, 1, None
 
+    def normal(self, c: Combat, e, m: dict, ascension: int) -> None:
+        """The same for normal enemies: powers that come and go, by the turn or by what is seen."""
+        s = e.statuses
+        if n := starts_with(m, "Curl Up"):
+            if e.hp < e.max_hp:  # it has curled up already
+                s.pop("Curl Up", None)
+            else:
+                s["Curl Up"] = next(_amount(q, ascension) for q in m["starting_powers"] if q.get("power") == "Curl Up")
+        if n := starts_with(m, "Escape Artist"):
+            s["Escape Artist"] = max(1, n + 1 - c.turn)
+        if n := starts_with(m, "Stock"):  # each new one has 10 more HP than the last (run 21: the third had 92)
+            more = e.max_hp - max(m["hp"].get("max") or 0, m["hp"].get("asc_max") or 0 if ascension >= 8 else 0)
+            if n > (came := max(0, -(-more // STOCK_HP))):
+                s.setdefault("Stock", n - came)
+        for x in m.get("moves") or []:
+            for q in x.get("effects") or []:
+                p = q.get("power")
+                if p == "Burrowed" and e.block and c.turn > 2:  # nothing else gives it block
+                    s[p] = 1
+                elif p == "Flutter" and c.turn == 3 and e.incoming:
+                    s.setdefault(p, q.get("amount") or 5)
+                elif p == "Soar" and c.turn % 4 == 0:  # it lands with the attack of that turn
+                    s[p] = 1
+                elif p == "Constrict" and c.turn > 1:
+                    s["Constricts"] = 1
+                    c.statuses.setdefault(p, (q.get("amount") or 3) * (c.turn // 2))  # every other move of it adds as much
+
     def rage_left(self, c: Combat) -> None:
         """The Strength that the last crab gained when the other one died, if its icon was not read (run 16)."""
         crabs = [e for e in c.enemies if e.hp > 0 and "Crab Rage" in e.statuses]
@@ -329,20 +448,19 @@ class TurnWatch:
             crabs[0].statuses["Strength"] = max(crabs[0].statuses.get("Strength", 0), CRAB_RAGE[0])
 
     def chains(self, c: Combat) -> None:
-        """Mark the Bound cards: the first 3 drawn each turn, which are the leftmost of a new hand. If the texts read say
-        which ones they are, that counts. And what a Wither in hand says it does: it grows."""
+        """Mark the Bound cards: the first 3 drawn each turn, which are the leftmost of a new hand (so it was all through
+        run 20). The texts that say "Bound" are kept from turn to turn and can be out of date: they count only if the bot
+        was started in the middle of a turn. And what a Wither in hand says it does: it grows."""
         c.wither = c.wither and next((h.effects.end_hurt for h in c.hand if h.name.startswith("Wither") and h.effects
                                       and h.effects.end_hurt), c.wither)
         n = c.statuses.get("Chains of Binding", 0)
         if not n:
             return
-        said = [h for h in c.hand if h.effects and re.search(r"\bBound\b", h.effects.text)]
         if self.bound is None:
-            self.bound = [h.name for h in c.hand[:n]] if not self.cards else []
-        if said:
-            self.bound = [h.name for h in said]
+            self.bound = [h.name for h in c.hand[:n]] if not self.cards else [
+                h.name for h in c.hand if h.effects and re.search(r"\bBound\b", h.effects.text)]
         left = list(self.bound)
-        for h in said or c.hand:
+        for h in c.hand:
             if h.name in left:
                 h.bound = True
                 left.remove(h.name)
@@ -359,6 +477,7 @@ class TurnWatch:
     def mark(self, c: Combat, monsters: list[dict | None], bases: list[int]) -> None:
         """Fill in Tender and the doubled block. monsters: the enemies' data; bases: each card's block without statuses
         (0: not known). Block that shows doubled is put back to what the card itself gives."""
+        self.keep_icons(c)
         self.tender |= TENDER in c.statuses or c.turn > 1 and any(_gives(m, TENDER) for m in monsters if m)
         if self.tender:
             c.tender = True

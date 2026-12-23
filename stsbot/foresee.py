@@ -128,7 +128,7 @@ def _fits(m: dict, i: str, s: Seen) -> bool:
     low = int(x["damage"] * 0.7) - 1
     high = max(x["damage"], x.get("damage_asc") or 0) + s.strength
     same = s.hits >= x["hits"] if x.get("grows") else (x.get("hits") or 1) == s.hits
-    return same and low <= s.damage <= int((high + 2) * 1.5)
+    return same and low <= s.damage and (bool(x.get("damage_growth")) or s.damage <= int((high + 2) * 1.5))
 
 
 def _all_that_fit(m: dict, s: Seen) -> set:
@@ -154,11 +154,13 @@ class Foresight:
     now: dict = field(default_factory=dict)  # index of the enemy in the last look -> its track
     last: tuple = (0, 0, 0, 0)  # the last look: HP, block, attacks read, attacks expected
 
-    def _begin(self, s: Seen, turn: int) -> _Track:
+    def _begin(self, s: Seen, turn: int, missed: bool = False) -> _Track:
         m = self.monster(s.name) or {}
         fresh = life(m, s.max_hp)[1]  # its next life has moves of its own
         start = fresh or _order(m).get("initial")
         opts = _enter(m, start) if turn == 1 or fresh or comes_back(m) else set()  # a part that came back starts anew
+        if missed and not opts:  # Whispering Earring plays turn 1 by itself: one move further
+            opts = _after(m, _enter(m, start))
         return _Track(opts, s, sure=bool(opts))
 
     def _close(self, t: _Track, lost_more: bool | None) -> None:
@@ -174,12 +176,13 @@ class Foresight:
             if r.sure_no or lost_more is False:  # it did not attack
                 t.options, t.sure = quiet, bool(quiet)
             elif quiet and not lost_more:
+                t.sure |= quiet == t.options  # no attack was expected and none was seen: that agrees too
                 t.options = quiet
         t.did = t.options if t.sure else set()
         t.options = _after(m, t.options)
         t.read, t.odd = None, False
 
-    def _track(self, s: Seen, turn: int) -> _Track:
+    def _track(self, s: Seen, turn: int, missed: bool) -> _Track:
         for t in self.tracks:
             if t.first.max_hp == s.max_hp and t.first.name == s.name and abs(t.first.x - s.x) < 0.04:
                 if turn - t.at > 1 and comes_back(self.monster(s.name)):  # it was dead: its order starts anew
@@ -187,7 +190,7 @@ class Foresight:
                     break
                 t.at = turn
                 return t
-        t = self._begin(s, turn)
+        t = self._begin(s, turn, missed)
         t.at = turn
         self.tracks.append(t)
         return t
@@ -209,13 +212,14 @@ class Foresight:
             more = self._unexplained(hp)
             for t in self.tracks:
                 self._close(t, more)
+        missed = turn == 2 and not self.tracks  # nothing was looked at on turn 1
         self.turn = turn
         self.now = {}
         out = {}
         for i, s in enumerate(seen):
             if s.hp <= 0 or not s.name:
                 continue
-            t = self.now[i] = self._track(s, turn)
+            t = self.now[i] = self._track(s, turn, missed)
             m = self.monster(s.name)
             if s.stunned and not s.attacks and m and STUN in _states(m):
                 t.options, t.sure, t.read, t.odd = {STUN}, True, s, False  # not the attack shown before it was hit
@@ -255,6 +259,16 @@ class Foresight:
     def gained(self, turn: int, name: str, max_hp: int, x: float) -> list[tuple[str, int]]:
         """The powers (name, amount) this enemy gave itself with its last move, if that move is known. Works before
         and after the first look at the turn."""
+        return [(q["power"], q.get("amount") or 0) for q in self._last_move(turn, name, max_hp, x)
+                if q.get("type") == "apply_power" and q.get("target") == "self" and q.get("power")]
+
+    def walled(self, turn: int, name: str, max_hp: int, x: float) -> int:
+        """The block it gave itself with that move."""
+        return sum(q.get("amount") or 0 for q in self._last_move(turn, name, max_hp, x)
+                   if q.get("type") == "gain_block" and q.get("target") == "self")
+
+    def _last_move(self, turn: int, name: str, max_hp: int, x: float) -> list[dict]:
+        """What its last move did, if that move is known."""
         m = self.monster(name) if name else None
         t = next((t for t in self.tracks if t.first.max_hp == max_hp and t.first.name == name
                   and abs(t.first.x - x) < 0.04), None)
@@ -266,8 +280,13 @@ class Foresight:
             did = {k for k in t.options if (_fits(m, k, r) if r is not None and r.attacks else not is_attack(_move(m, k)))}
         if len(did) != 1:
             return []
-        return [(q["power"], q.get("amount") or 0) for q in _move(m, next(iter(did))).get("effects") or []
-                if q.get("type") == "apply_power" and q.get("target") == "self" and q.get("power")]
+        return _move(m, next(iter(did))).get("effects") or []
+
+    def two_things(self, i: int) -> bool:
+        """Whether a move it may be making now is an attack and something else as well: two intents side by side."""
+        t = self.now.get(i)
+        m = self.monster(t.first.name) if t else None
+        return any(is_attack(x) and len(x.get("intents") or []) > 1 for x in (_move(m, k) for k in self.states(i))) if m else False
 
     def given(self) -> list[tuple[str, int]]:
         """The powers (name, amount) that the enemies' last moves put on the player, where the move is known."""

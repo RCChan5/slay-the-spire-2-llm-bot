@@ -85,6 +85,27 @@ robe[450:800, 1180:1420] = (150, 85, 30)  # the robe's blue (BGR)
 check("the merchant's robe", sr.merchant_here(robe), True)
 
 
+# The Fake Merchant's cloth, run 22 (prices as measured on the picture), with his speech bubble
+CLOTH = [(0.524, 0.323, 57), (0.667, 0.388, 44), (0.455, 0.598, 46), (0.597, 0.660, 50), (0.771, 0.582, 57), (0.499, 0.905, 47)]
+ON_IT = ["Mango???", "Blood Vial???", "Venerable Tea Set???", "Orichalcum???", "Strike Dummy???", "Lee's Waffle???"]
+
+
+def cloth(gold=465, sold=()):
+    return [line(*b) for b in BAR] + [line(0.211, 0.036, str(gold), 0.03), line(0.7, 0.2, "You haven't seen any sentries around here"),
+                                      line(0.56, 0.45, "A S", 0.02)] + [
+        line(x, y, str(p), 0.02) for i, (x, y, p) in enumerate(CLOTH) if i not in sold]
+
+
+check("his six relics and their prices", [(w.kind, w.fake, w.price) for w in sr.read_wares(cloth(), W, H)],
+      [("relic", True, p) for _, _, p in CLOTH])
+check("his wares are recognised", (sr.wares_open(cloth(), W, H), sr.wares_open(cloth(sold=(0, 1)), W, H)), (True, True))
+check("a real shop is not his", any(w.fake for w in wares), False)
+check("nor one that is nearly sold out", [w.fake for w in sr.read_wares(
+    wares_lines(sold=[k for k in PRICES if k != ("relic", 1)]), W, H)], [False])
+check("the name from anywhere in the tooltip", [sr.fake_name([line(0.3, 0.3, t), line(0.3, 0.4, "Poor imitation 47")]) for t in (
+    "Orichalcum???", "0richalcum??", "Lees Waffle???", "Something else")], ["Orichalcum???", "Orichalcum???", "Lee's Waffle???", ""])
+
+
 # ---------- buying: a stand-in game
 class Game:
     """Answers clicks as the shop does. `stuck`: clicks on wares do nothing. `popup`: buying opens another screen."""
@@ -146,6 +167,7 @@ def visit(game, choose=None, **state):
     b = Bot.__new__(Bot)
     b.play, b.use_llm, b.win, b.relics = True, choose is not None, None, []
     b.shop_floor, b.shop_tries, b.shop_opens, b.last_pointer = -1, (-1, 0), 0, None
+    b.relic_end = 0
     b.grid_pick, b.grid_tries = None, (-1, "", 0)
     b.state = Run(floor=5, deck=Deck.starter(), hp=80, max_hp=80, gold=game.gold, **state)
     b.said = []
@@ -220,6 +242,37 @@ g = Game()
 g.lines = lambda: [line(*x) for x in BAR] + [line(0.211, 0.036, "154", 0.03), line(0.894, 0.761, "Proceed")]
 b = visit(g, pick())
 check("the wares never open: give up and leave", (b.shop_floor, len(g.clicks) <= 3), (5, True))
+
+
+class Cloth(Game):
+    def lines(self):
+        return cloth(self.gold, self.sold) if self.screen == "wares" else super().lines()
+
+    def click(self, win, fx, fy):
+        i = next((i for i, (x, y) in enumerate(sr.FAKE_AT) if abs(fx - x) < 0.02 and abs(fy - y) < 0.02), None)
+        if self.screen != "wares" or i is None:
+            super().click(win, fx, fy)
+        elif i not in self.sold:
+            self.gold -= CLOTH[i][2]
+            self.sold.add(i)
+
+
+def no_llm(shop, run):
+    raise AssertionError("his shop is decided by rules")
+
+
+real_tips, TIPS = TIPS, {("relic", sr.FAKE + i): (n, sr.FAKES[n]) for i, n in enumerate(ON_IT)}
+g = Cloth(gold=465)
+b = visit(g, no_llm)
+check("two good copies are bought, then out", (b.relics, g.gold, b.state.gold, b.done), (["Orichalcum???", "Strike Dummy???"], 358, 358, True))
+g = Cloth(gold=140)
+b = visit(g, no_llm)
+check("little gold: kept for a real shop", (b.relics, g.gold, b.done), ([], 140, True))
+TIPS = {}
+g = Cloth(gold=465)
+b = visit(g, no_llm)
+check("no tooltip could be read: nothing bought, and out", (b.relics, g.gold, b.done), ([], 465, True))
+TIPS = real_tips
 
 
 # ---------- choosing a card on a grid (positions from pictures of the game)

@@ -685,6 +685,25 @@ for p in (pic, pic + 20, pic, changed, changed):
     b7.read_strip(p, 0.2)
 check("status icons are read again only when a number changed", len(reads), 2)
 
+# ---------- the player's long row of icons (the Queen, run 20: a low bar and about 8 icons, 3 of them read)
+b8, regions = Bot.__new__(Bot), []
+b8.strips, b8.watch = {}, botmod.TurnWatch()
+ROW = [(str(n), 0.211 + 0.0225 * k, 0.77) for k, n in enumerate((7, 7, 1, 3, 2, 98, 98, 98))]
+b8.crop_read = lambda img, *a: regions.append(a[:4]) or [*ROW, ("5", 0.212, 0.771), ("1", 0.346, 0.79)]
+
+
+def row_of(n):
+    c = _C(60, 80, 0, 3, 3, 2, [], [], 0.25, status_slots=[(x, y, int(t)) for t, x, y in ROW[:n]], player_y=0.733)
+    b8.whole_row(pic, c)
+    return [s[2] for s in c.status_slots]
+
+
+check("few icons: nothing more is read", (row_of(3), regions), ([7, 7, 1], []))
+check("a row that goes on to the right is read whole", row_of(5), [7, 7, 1, 3, 2, 98, 98, 98])
+check("and once icons are missing", row_of(3), [7, 7, 1, 3, 2, 98, 98, 98])
+x0, x1, y0, y1 = regions[0]
+check("the crop holds the row, but no card costs", (x0 < 0.2, x1 > 0.4, y0 < 0.76, 0.785 < y1 < 0.8, len(regions)), (True, True, True, True, 1))
+
 # ---------- reads begun while the screen is read
 import threading
 from stsbot.ahead import Ahead
@@ -784,7 +803,17 @@ else:
 # ---------- how much of a decision is reading and how much waiting
 from stsbot.pause import pause as real_pause
 b9, o9 = Bot.__new__(Bot), Ocr("onnx")
-o9._read = lambda image, scale: time.sleep(0.05) or []
+naps = []  # how long each read really took: macOS can stretch a sleep to three times its length
+
+
+def nap(image, scale):
+    t = time.perf_counter()
+    time.sleep(0.05)
+    naps.append(time.perf_counter() - t)
+    return []
+
+
+o9._read = nap
 b9.ocr, b9.times, b9.split = o9, {}, {}
 b9.lap_from = o9.spent, o9.reads, botmod.waits.waited
 o9.read(None)
@@ -796,7 +825,7 @@ other.start()
 other.join()
 b9.lap("think", 0.1)
 reading, count, waiting = b9.split["details"]
-check("the split of a decision's time", (0.1 <= reading < 0.2, count, 0.03 <= waiting < 0.1, b9.times), (True, 2, True, {"details": 0.2, "think": 0.1}))
+check("the split of a decision's time", (-0.01 <= reading - sum(naps[:2]) < 0.05, count, 0.03 <= waiting < 0.1, b9.times), (True, 2, True, {"details": 0.2, "think": 0.1}))
 check("a read in another thread holds nobody up, and each part starts from zero", b9.split["think"], [0.0, 0, 0.0])
 
 print(f"test_speed: {passed} passed, {failed} failed")

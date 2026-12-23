@@ -7,8 +7,8 @@ play is harmful, and is asked again after every play (a drawn or added card chan
 answer must be legal (a card in hand, energy to pay, a living target); after two illegal answers the
 simulator's choice is played.
 
-Card picks: it leans toward a build early, commits by floor 4-6 (the play guide's build rules), then
-skips cards that do not serve the build, watching what the deck lacks (damage, block, AoE, draw).
+Card picks: it stays flexible until the deck holds what a build's "Commit when" line in the overview asks for
+(the user's choice, 2026-12-23; no floor forces it), then skips cards that do not serve the build, watching what the deck lacks (damage, block, AoE, draw).
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from .review import learned_rules
 from . import giant, ideas, llm
 from .cards import parse
 from .events import curses_in, hidden
-from .lookahead import power_first
+from .lookahead import hand_stays, power_first
 from .planner import BEHIND, WITHER_EVERY, Action, Plan, describe, plan_with
 from .screen import Combat
 from . import shop as sh
@@ -121,9 +121,6 @@ def lock_build(build: str, committed_at, new_build: str, deck) -> str:
     if committed_at and build != "flexible" and build_pieces(build, deck) > 0:
         return cx.find_build(build) or build  # under its name in context/builds ("Exhaust / infinite" -> "Exhaust")
     return new_build
-
-
-COMMIT_BY_FLOOR = 6
 
 
 # The rules (system text), the question, the thinking and the answer share the model's window (llm.OPTIONS num_ctx).
@@ -230,7 +227,9 @@ def _potion_step(step, potions, c: Combat) -> PotionStep | None:
 EXPLAINED = {"Slippery", "Intangible", "Asleep", "Thorns", "Vital Spark", "Skittish", "Reattach", "Hard to Kill", "Hardened Shell",
              "Steam Eruption", "Tender", "Smoggy", "Sloth", "Strength", "Dexterity", "Vulnerable", "Weak", "Frail",
              "Minion", "Slow", "Crab Rage", "Infested", "Back Attack", "Plow", "Shriek", "Ringing", "Sandpit",
-             "Artifact", "Enrage", "Adaptable", "Painful Stabs", "Nemesis", "Hex", "Dampen", "Chains of Binding", "Withering Presence"}
+             "Artifact", "Enrage", "Adaptable", "Painful Stabs", "Nemesis", "Hex", "Dampen", "Chains of Binding", "Withering Presence",
+             "Constrict", "Constricts", "Illusion", "Curl Up", "Flutter", "Soar", "Escape Artist", "Burrowed", "Imbalanced",
+             "Ravenous", "Galvanic", "Surprise", "Stock", "Retain Hand"}
 
 
 def _example(text: str) -> str:
@@ -285,6 +284,40 @@ def _power_lines(e, name: str, c: Combat) -> list[str]:
         out.append("   BACK ATTACK: it hits 50% harder from behind. You turn to the enemy your last single-target card was aimed at "
                    "(cards that hit ALL enemies do not turn you), so aim the LAST one of the turn at the enemy with the bigger attack."
                    + (f" It is {at} now." if at else ""))
+    if s.get("Surprise"):
+        out.append("   SURPRISE: when it dies, a Sneaky Gremlin (attacks for 9 a turn) and a Fat Gremlin (runs away) take its place, stunned "
+                   "for that turn. Killing it does not end the fight.")
+    if s.get("Stock"):
+        out.append(f"   STOCK {s['Stock']}: when it dies a new Axebot with more HP takes its place, {s['Stock']} more time(s). It starts by "
+                   "blocking and gaining Strength, so a kill still stops this turn's attack.")
+    if s.get("Constricts") and c.statuses.get("Constrict"):
+        out.append(f"   CONSTRICTS YOU: {c.statuses['Constrict']} damage at the end of every turn while it lives, more each time it squeezes "
+                   "again (block stops it). Kill this one first.")
+    if s.get("Illusion"):
+        out.append("   ILLUSION: killed, it is back next turn with full HP. Kill it only to stop its attack this turn if that is cheaper "
+                   "than block; it leaves when the real enemy dies, so put the damage there.")
+    if s.get("Curl Up"):
+        out.append(f"   CURL UP {s['Curl Up']}: once in the fight, after the first card that hurts it, it gains {s['Curl Up']} block. Use a small "
+                   "attack for that at the end of a turn, or the biggest one first.")
+    if s.get("Flutter"):
+        out.append(f"   FLUTTER {s['Flutter']}: Attacks deal HALF damage to it until {s['Flutter']} more hits have landed; the last one STUNS it. "
+                   "Multi-hit and cheap attacks are best.")
+    if s.get("Soar"):
+        out.append("   SOAR: Attacks deal HALF damage to it this turn. It lands with its big attack now: block, play Powers, and attack "
+                   "next turn.")
+    if s.get("Escape Artist"):
+        n = s["Escape Artist"]
+        out.append(f"   ESCAPE ARTIST: it leaves after {n} more turn(s) with the card it stole. Killing it before that brings the card back.")
+    if s.get("Burrowed"):
+        out.append(f"   BURROWED: its block ({e.block}) stays from turn to turn. Taking away ALL of it STUNS it at once: no attack this turn. "
+                   "If you cannot do that this turn, block, and do not waste small attacks.")
+    if s.get("Imbalanced"):
+        out.append("   IMBALANCED: if you block its attack COMPLETELY it is stunned next turn. Block all of it or put the energy elsewhere.")
+    if s.get("Ravenous") and sum(o.hp > 0 for o in c.enemies) > 1:
+        out.append(f"   RAVENOUS: when another enemy dies, this one is stunned for the turn but gains {s['Ravenous']} Strength for good. Wear "
+                   "all of them down and kill them close together.")
+    if s.get("Galvanic"):
+        out.append(f"   GALVANIC: every POWER you play costs you {s['Galvanic']} damage (block takes it). Play block before a Power.")
     if s.get("Infested"):
         out.append(f"   INFESTED: when it dies, {s['Infested']} new enemies come out of it, stunned for that turn. Keep attacks on ALL "
                    "enemies and block for them; killing it does not end the fight.")
@@ -422,6 +455,9 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
         left = WITHER_EVERY - c.withered
         lines.insert(2, f"WITHERING PRESENCE: every 6 cards played, over turns too, put a Wither in your hand ({c.wither} damage at the end of "
                         f"the turn). {left} more card(s) bring the next one: stop before that unless the card is worth it.")
+    if hand_stays(c):
+        lines.insert(2, "RETAIN: the cards left in your hand stay there for the next turn. Do not play block you do not need now: keep it for "
+                        "the next attack. With 10 cards in hand you draw nothing.")
     if c.statuses.get("Ringing"):
         lines.insert(2, "RINGING: you can play only ONE card this turn. Choose the single best one, whatever it costs.")
     if c.tender:
@@ -679,7 +715,7 @@ def _fight_answer(c: Combat, ans, fallback: Plan, attempt: int, potions) -> tupl
 # ---------- card rewards
 PICK_SYSTEM = """You choose card rewards in Slay the Spire 2 as the Ironclad, following the play guide below.
 
-Decide which build the deck is going for (one of the builds listed below the guide), using the guide's build rules. Commit only to a build the deck already has pieces for (the build progress below); with no pieces yet, stay "flexible" and pick for survival and for a build the offered cards can start. Before floor 4 you may stay "flexible" and pick for Act 1 survival (front-loaded damage and AoE, S and A tier first). By floor 6, if the deck leans to a build, commit to it and stick with it: from then on take only cards that serve that build or fill a real gap the deck shows (damage, block, AoE, draw), and skip everything else. Skipping is often right: every extra card makes the deck slower. Never take D or F tier cards unless they are core to the current build.
+Decide which build the deck is going for (one of the builds listed below the guide), using the guide's build rules. Commit to a build only once the deck, with the card you pick now, holds what that build's "Commit when" line in the guide asks for. Until then answer "flexible", whatever the floor: one piece of a build is not enough, and no floor forces a choice (only the guide's own rule for a deck that meets no line by the middle of Act 2 does). While flexible, take the card that fills a gap (front-loaded damage, AoE, block), works with the cards and relics already there, or starts a build and is good on its own. Once committed, stick with it: from then on take only cards that serve that build or fill a real gap the deck shows (damage, block, AoE, draw), and skip everything else. Skipping is often right: every extra card makes the deck slower. Never take D or F tier cards unless they are core to the current build.
 
 Reply with JSON only: {"pick": "<exact card name from the offer>" or "skip", "build": "<build name or flexible>", "reason": "<one short sentence>"}."""
 
@@ -765,8 +801,6 @@ def pick_prompt(offers, deck, floor: int, build: str, committed_at: int | None, 
         lines.append(note)
     if not can_skip:
         lines.append("\nThis offer cannot be skipped: you must pick one card.")
-    elif floor >= COMMIT_BY_FLOOR and build == "flexible":
-        lines.append(f"\nIt is floor {floor}: commit to a build now.")
     return "\n".join(with_notes(lines, at, notes))
 
 
@@ -966,8 +1000,9 @@ the play guide below. Pick the relic that helps this deck most: first what serve
 what fixes the deck's gaps (damage, block, AoE, draw, energy), then general power.
 
 The build: if the deck is not committed yet ("flexible"), a relic that strongly favours one build (for example a
-relic that rewards Exhausting, losing HP, gaining Strength, or keeping Block) can decide the build, more so early
-in the run. Then name that build. A committed build never changes.
+relic that rewards Exhausting, losing HP, gaining Strength, or keeping Block) pulls toward it, but name that build only
+if the deck with this relic holds what its "Commit when" line in the guide asks for. Otherwise answer "flexible". A
+committed build never changes.
 
 Reply with JSON only: {"pick": "<exact relic name>", "build": "<one of the builds named in the guide, or flexible>", "reason": "<one short sentence>"}."""
 

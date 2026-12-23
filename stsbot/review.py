@@ -277,8 +277,9 @@ Reply with JSON only:
  "mistakes": ["<a concrete mistake>", ...],
  "what_worked": ["<something that worked>", ...],
  "lessons": ["<a short rule to follow next time, written as an instruction>", ...]}
-Give at most 5 of each. Lessons must fit the player's strategy in the play guide rules (commit to a build
-early and skip cards that do not serve it): a lesson against that strategy is wrong."""
+Give at most 5 of each. Lessons must fit the player's strategy in the play guide rules (stay flexible until the
+deck holds what a build's "Commit when" line asks for, then stick with that build and skip cards that do not serve it):
+a lesson against that strategy, such as committing early or by a certain floor, is wrong."""
 
 RULES_SYSTEM = f"""You keep a bot's lists of the most important rules it has learned from playing Slay the Spire 2 as
 the Ironclad: one general list for any deck, and one list for each build. You get the current lists and the lessons
@@ -288,7 +289,8 @@ most, merge rules that say the same thing, drop vague ones.
 Sort each rule into one list only. "build": it is about this build's cards, engine, upgrades, removals or how this
 build wins and dies. "general": it helps any deck (HP, resting, elites, reading intents, one enemy's behaviour). Drop
 rules about another build. Never keep a rule that goes against the player's own strategy in the play guide rules
-(pick a build early, stick with it, and skip cards that do not serve it). Leave out when to use potions: the bot has
+(stay flexible until the deck holds what a build's "Commit when" line asks for, then stick with that build and skip
+cards that do not serve it): drop any rule that says to commit early or by a certain floor. Leave out when to use potions: the bot has
 its own potion rules. Each rule is one short instruction the bot can follow in a fight or a choice. At most
 {MAX_RULES} general rules and {BUILD_RULES} build rules, the most important first.
 
