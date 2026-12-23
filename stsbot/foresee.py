@@ -128,7 +128,7 @@ def _fits(m: dict, i: str, s: Seen) -> bool:
     low = int(x["damage"] * 0.7) - 1
     high = max(x["damage"], x.get("damage_asc") or 0) + s.strength
     same = s.hits >= x["hits"] if x.get("grows") else (x.get("hits") or 1) == s.hits
-    return same and low <= s.damage <= int((high + 2) * 1.5)
+    return same and low <= s.damage and (bool(x.get("damage_growth")) or s.damage <= int((high + 2) * 1.5))
 
 
 def _all_that_fit(m: dict, s: Seen) -> set:

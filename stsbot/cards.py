@@ -48,6 +48,12 @@ class Effects:
     needs_ashes: int = 0  # it does nothing with fewer cards than this in the exhaust pile (Pact's End)
     hurt_hits: int = 0  # how often it hits if HP was lost this turn (Spite)
     strength_block: int = 0  # more block for each Strength the player has (Expect a Fight)
+    shelter: bool = False  # Vulnerable enemies deal half damage this turn (Colossus)
+    reflect: int = 0  # damage to the attacker for each of its hits this turn (Flame Barrier)
+    next_free: bool = False  # the next Attack costs nothing (Unrelenting)
+    next_twice: int = 0  # so many Attacks after it are played twice (One-Two Punch)
+    bomb: int = 0  # damage to all enemies in three turns (The Bomb)
+    heal: int = 0  # HP (Not Yet)
     rage: int = 0  # block for each Attack played after it this turn (Rage)
     twice_vulnerable: bool = False  # hits twice if the enemy is Vulnerable (Dismantle)
     replay: int = 0  # how often it is played again at once ("Replay 1."): all it does happens once more
@@ -123,11 +129,23 @@ def parse(text: str, kind: str = "") -> Effects:
     e.weak = _debuff(_num(r"Apply\s*(\d+)\s*Weak", t))
     e.strength = _num(r"Gain\s*(\d+)\s*Strength", t)
     e.enemy_strength = _num(r"enem\w* gains?\s*(\d+)\s*Strength", t)
+    if m := re.search(r"Apply\s*(\d+)\s*(?:Weak and Vulnerable|Vulnerable and Weak)", t, re.I):  # Shockwave
+        e.weak = e.vulnerable = _debuff(int(m.group(1)))
     e.saps = _num(r"enem\w* loses?\s*(\d+)\s*Strength this turn", t)
     e.draw = _num(r"Draw\s*(\d+)\s*card", t) or (1 if re.search(r"Draw a card", t, re.I) else 0)
     if re.search(r"Add 1 random (?:Upgraded )?card into your Hand for each card Exhausted", t, re.I):  # Stoke
         e.draw = 1
     e.energy = _num(r"Gain\s*(\d+)\s*Energy", t)
+    if re.search(r"Add a random Attack into your Hand|Play the top card of your Draw Pile", t, re.I):  # Infernal Blade, Havoc
+        e.draw = 1
+    e.shelter = bool(re.search(r"50% less damage from Vulnerable enemies", t, re.I))
+    e.reflect = _num(r"Whenever you are attacked this turn, deal (\d+) damage back", e.text)
+    e.next_free = bool(re.search(r"next Attack you play costs 0", t, re.I))
+    if m := re.search(r"your next (?:(\d+) )?Attacks? (?:is|are) played an extra time", t, re.I):
+        e.next_twice = int(m.group(1) or 1)
+    e.bomb = _num(r"At the end of \d turns, deal (\d+) damage to ALL", t)
+    e.damage = 0 if e.bomb else e.damage
+    e.heal = _num(r"(?:^|\.\s*)Heal\s*(\d+)\s*HP", t)
     e.exhaust = bool(re.search(r"\bExhaust\.", t))
     e.upgrades_hand = bool(re.search(r"Upgrade\s*(a|\d+|ALL)\s*cards?\s*in\s*your\s*Hand", t, re.I))
     m = re.search(r"(Exhaust|Discard)\s*(a|\d+)\s*(random\s*)?cards?", t, re.I)
@@ -152,7 +170,8 @@ def parse(text: str, kind: str = "") -> Effects:
         e.unplayable = False
     e.known = e.unplayable or any((e.slam, e.doubles_block, e.escape, e.saps, e.damage, e.block, e.vulnerable, e.weak, e.strength, e.draw, e.energy,
                                    e.upgrades_hand, e.clears_hand, e.exhausts_hand, e.spent_block,
-                                   e.spent_energy, e.attack_energy, e.rage))
+                                   e.spent_energy, e.attack_energy, e.rage, e.shelter, e.reflect, e.next_twice,
+                                   e.bomb, e.heal))
     m = re.search(r"(?:^|\.\s*)Replay\s*(\d*)\s*(?:\.|$)", t, re.I)  # not "gains Replay 2": that is another card
     if m and not e.per_exhausted:  # (played again, such a card finds nothing left to exhaust)
         e.replay = min(int(m.group(1) or 1), 9)

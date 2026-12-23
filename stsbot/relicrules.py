@@ -31,6 +31,11 @@ class Rules:
     vulnerable: float = 0.0  # extra damage on Vulnerable, above 1.5
     boot: int = 0  # attack damage below this counts as this
     most_cards: int = 0  # cards that can be played in a turn (0: any number)
+    kill_energy: int = 0  # energy and a card for each enemy that dies
+    x_more: int = 0  # a card with cost X counts so much more energy
+    potion_strength: int = 0  # Strength this turn for a potion used
+    first_loss_free: bool = False  # the first HP lost on the player's turn come back
+    less_loss: int = 0  # each loss of HP is so much smaller
     # at the end of the turn
     bare_block: int = 0  # block if there is none
     hand_block: int = 0  # block for each card left in hand
@@ -90,7 +95,8 @@ RELICS = {
     "Pocketwatch": {"few_draw": 3}, "The Abacus": {"shuffle_block": 6},
     "Self-Forming Clay": {"hurt_block": 3}, "Centennial Puzzle": {"hurt_draw": 3},
     "Strike Dummy": {"strike_damage": 3}, "Strike Dummy???": {"strike_damage": 1},
-    "Miniature Cannon": {"upgraded_damage": 3},
+    "Miniature Cannon": {"upgraded_damage": 3}, "Gremlin Horn": {"kill_energy": 1}, "Chemical X": {"x_more": 2},
+    "Reptile Trinket": {"potion_strength": 3}, "Demon Tongue": {"first_loss_free": True}, "Tungsten Rod": {"less_loss": 1},
 }
 NONE = Rules()
 FAN_BLOCK, KUSARIGAMA = 4, 6
@@ -104,6 +110,7 @@ class Gain:
     all: int = 0  # damage to every enemy
     one: list = field(default_factory=list)  # damage to an enemy at random, one entry each
     draw: int = 0
+    energy: int = 0
 
 
 def rules(names: list[str]) -> Rules:

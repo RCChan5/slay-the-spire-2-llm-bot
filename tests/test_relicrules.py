@@ -82,6 +82,12 @@ check("Intimidating Helmet", plan(["Intimidating Helmet"], ["Bash"], 2, damage=9
 check("Permafrost: only the first Power", [plan(["Permafrost"], ["Inflame"], 1, damage=9, powers=n)[1].block_after for n in (0, 1)],
       [7, 0])
 
+check("Tungsten Rod: 1 less", "take 19 of 20" in plan(["Tungsten Rod"], ["Strike"], 1, damage=20)[1].why, True)
+TEXTS["Bloodletting"] = ("Skill", "Lose 3 HP. Gain 2 Energy.")
+COST["Bloodletting"] = 0
+check("Demon Tongue: the first HP paid come back",
+      ["Bloodletting" in plan(["Demon Tongue"], ["Bloodletting", "Strike"], 0, hurt=x)[0] for x in (False, True)], [True, False])
+
 # ---------- the turns after it
 check("Candelabra", [turns(["Candelabra"], n).energy for n in (1, 2, 3)], [3, 5, 3])
 f = fight(["Diamond Diadem"], start=True)

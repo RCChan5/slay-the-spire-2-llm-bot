@@ -1650,6 +1650,7 @@ class Bot:
         c.played, c.powers = self.watch.cards, self.watch.powers
         c.exhausted, c.rage = self.watch.exhausted, self.watch.rage
         c.ashes, c.hurt = self.watch.ashes, self.watch.hurt
+        c.sheltered, c.reflect = self.watch.sheltered, self.watch.reflect
         if self.play and c.hand:
             self.move(*REST)
             pause(0.1)

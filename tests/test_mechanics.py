@@ -387,9 +387,9 @@ check("an unknown enemy with a boss's HP is a boss: potions count", kinds, ["bos
 
 # ---------- what Qwen4 reads
 if cx.available():
-    text = brain.fight_prompt(fight([strike()], foe(60, 13, Illusion=1), statuses={"Constrict": 3}), [], ["Eye With Teeth"], [])
-    check("the game's text for a power without advice", "Illusion: When this dies" in text, True)
-    check("and for what is on the player", "Your status Constrict:" in text, True)
+    text = brain.fight_prompt(fight([strike()], foe(60, 13, **{"Paper Cuts": 2}), statuses={"Tangled": 1}), [], ["Scroll of Biting"], [])
+    check("the game's text for a power without advice", "Paper Cuts: Whenever" in text, True)
+    check("and for what is on the player", "Your status Tangled:" in text, True)
     text = brain.fight_prompt(fight([strike()], foe(60, 13, Minion=1), foe(100, x=0.8)), [], ["Kin Follower", "Kin Priest"], [])
     check("advice for a minion", "MINION: it leaves" in text, True)
 

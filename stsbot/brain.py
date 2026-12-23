@@ -230,7 +230,9 @@ def _potion_step(step, potions, c: Combat) -> PotionStep | None:
 EXPLAINED = {"Slippery", "Intangible", "Asleep", "Thorns", "Vital Spark", "Skittish", "Reattach", "Hard to Kill", "Hardened Shell",
              "Steam Eruption", "Tender", "Smoggy", "Sloth", "Strength", "Dexterity", "Vulnerable", "Weak", "Frail",
              "Minion", "Slow", "Crab Rage", "Infested", "Back Attack", "Plow", "Shriek", "Ringing", "Sandpit",
-             "Artifact", "Enrage", "Adaptable", "Painful Stabs", "Nemesis", "Hex", "Dampen", "Chains of Binding", "Withering Presence"}
+             "Artifact", "Enrage", "Adaptable", "Painful Stabs", "Nemesis", "Hex", "Dampen", "Chains of Binding", "Withering Presence",
+             "Constrict", "Constricts", "Illusion", "Curl Up", "Flutter", "Soar", "Escape Artist", "Burrowed", "Imbalanced",
+             "Ravenous", "Galvanic", "Surprise", "Stock"}
 
 
 def _example(text: str) -> str:
@@ -285,6 +287,40 @@ def _power_lines(e, name: str, c: Combat) -> list[str]:
         out.append("   BACK ATTACK: it hits 50% harder from behind. You turn to the enemy your last single-target card was aimed at "
                    "(cards that hit ALL enemies do not turn you), so aim the LAST one of the turn at the enemy with the bigger attack."
                    + (f" It is {at} now." if at else ""))
+    if s.get("Surprise"):
+        out.append("   SURPRISE: when it dies, a Sneaky Gremlin (attacks for 9 a turn) and a Fat Gremlin (runs away) take its place, stunned "
+                   "for that turn. Killing it does not end the fight.")
+    if s.get("Stock"):
+        out.append(f"   STOCK {s['Stock']}: when it dies a new Axebot with more HP takes its place, {s['Stock']} more time(s). It starts by "
+                   "blocking and gaining Strength, so a kill still stops this turn's attack.")
+    if s.get("Constricts") and c.statuses.get("Constrict"):
+        out.append(f"   CONSTRICTS YOU: {c.statuses['Constrict']} damage at the end of every turn while it lives, more each time it squeezes "
+                   "again (block stops it). Kill this one first.")
+    if s.get("Illusion"):
+        out.append("   ILLUSION: killed, it is back next turn with full HP. Kill it only to stop its attack this turn if that is cheaper "
+                   "than block; it leaves when the real enemy dies, so put the damage there.")
+    if s.get("Curl Up"):
+        out.append(f"   CURL UP {s['Curl Up']}: once in the fight, after the first card that hurts it, it gains {s['Curl Up']} block. Use a small "
+                   "attack for that at the end of a turn, or the biggest one first.")
+    if s.get("Flutter"):
+        out.append(f"   FLUTTER {s['Flutter']}: Attacks deal HALF damage to it until {s['Flutter']} more hits have landed; the last one STUNS it. "
+                   "Multi-hit and cheap attacks are best.")
+    if s.get("Soar"):
+        out.append("   SOAR: Attacks deal HALF damage to it this turn. It lands with its big attack now: block, play Powers, and attack "
+                   "next turn.")
+    if s.get("Escape Artist"):
+        n = s["Escape Artist"]
+        out.append(f"   ESCAPE ARTIST: it leaves after {n} more turn(s) with the card it stole. Killing it before that brings the card back.")
+    if s.get("Burrowed"):
+        out.append(f"   BURROWED: its block ({e.block}) stays from turn to turn. Taking away ALL of it STUNS it at once: no attack this turn. "
+                   "If you cannot do that this turn, block, and do not waste small attacks.")
+    if s.get("Imbalanced"):
+        out.append("   IMBALANCED: if you block its attack COMPLETELY it is stunned next turn. Block all of it or put the energy elsewhere.")
+    if s.get("Ravenous") and sum(o.hp > 0 for o in c.enemies) > 1:
+        out.append(f"   RAVENOUS: when another enemy dies, this one is stunned for the turn but gains {s['Ravenous']} Strength for good. Wear "
+                   "all of them down and kill them close together.")
+    if s.get("Galvanic"):
+        out.append(f"   GALVANIC: every POWER you play costs you {s['Galvanic']} damage (block takes it). Play block before a Power.")
     if s.get("Infested"):
         out.append(f"   INFESTED: when it dies, {s['Infested']} new enemies come out of it, stunned for that turn. Keep attacks on ALL "
                    "enemies and block for them; killing it does not end the fight.")

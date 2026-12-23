@@ -39,6 +39,7 @@ class TurnWatch:
         self.exhausted = False  # a card was exhausted this turn
         self.ashes = 0  # how many were exhausted this fight
         self.hurt = False  # a card has cost HP this turn
+        self.sheltered, self.reflect = False, 0  # Colossus and Flame Barrier, played this turn
         self.gone: list[str] = []  # cards that will not be drawn again this fight: exhausted ones and Powers in play
         self.rage = 0  # Rage: block for each Attack this turn
         self.powers = 0  # Powers played this fight
@@ -84,7 +85,8 @@ class TurnWatch:
                 self.turn = read if gap and gap == self.gap and read > 0 else self.turn + 1
                 self.gap = read - self.turn
                 self.cards, self.ended, self.unpaid = 0, None, 0
-                self.exhausted = self.guarded = self.hurt = False
+                self.exhausted = self.guarded = self.hurt = self.sheltered = False
+                self.reflect = 0
                 self.bound, self.bound_used = None, False
                 self.rage, self.block, self.block_doubted, self.paid = 0, None, False, None
                 self.kinds = dict.fromkeys(self.kinds, 0)
@@ -155,6 +157,8 @@ class TurnWatch:
         if e is not None:
             self.exhausted |= e.exhaust or bool(e.exhausts_hand) or bool(e.clears_hand and "xhaust" in e.text)
             self.hurt |= bool(e.self_loss)
+            self.sheltered |= e.shelter
+            self.reflect += e.reflect
             self.ashes += e.exhaust + (e.clears_hand if "xhaust" in e.text else 0)
             self.rage += e.rage
             self.escapes += e.escape
@@ -296,9 +300,11 @@ class TurnWatch:
             if starts_with(m, "Withering Presence"):
                 c.wither = (6 if ascension >= 9 else 3) + WITHER_STEP * ((c.turn - 1) // 3)  # stronger after turns 3, 6, ...
                 c.withered = self.dealt % WITHER_EVERY
-            for p in ("Minion", "Slow", "Crab Rage", "Infested", "Back Attack"):
-                if n := starts_with(m, p):
+            for p in ("Minion", "Slow", "Crab Rage", "Infested", "Back Attack", "Illusion", "Imbalanced", "Ravenous", "Galvanic",
+                      "Surprise"):
+                if n := next((_amount(q, ascension) for q in m.get("starting_powers") or [] if q.get("power") == p), 0):
                     e.statuses[p] = n
+            self.normal(c, e, m, ascension)
             if n := _first_gain(m, "Sandpit", ascension):
                 read = e.statuses.pop("Sandpit", 0) or c.statuses.get("Sandpit", 0)
                 if c.turn > 1:  # one less at the end of every turn after the first
@@ -320,6 +326,31 @@ class TurnWatch:
                 e.stunned = e.hp <= n and self.stunned.get(k) == c.turn
                 if e.stunned:  # a small number near its icon was read as an attack (run 16)
                     e.intent_damage, e.intent_hits, e.intent_attack = 0, 1, None
+
+    def normal(self, c: Combat, e, m: dict, ascension: int) -> None:
+        """The same for normal enemies: powers that come and go, by the turn or by what is seen."""
+        s = e.statuses
+        if n := starts_with(m, "Curl Up"):
+            if e.hp < e.max_hp:  # it has curled up already
+                s.pop("Curl Up", None)
+            else:
+                s["Curl Up"] = next(_amount(q, ascension) for q in m["starting_powers"] if q.get("power") == "Curl Up")
+        if n := starts_with(m, "Escape Artist"):
+            s["Escape Artist"] = max(1, n + 1 - c.turn)
+        if n := starts_with(m, "Stock"):  # each new one has more HP than the first can have
+            s.setdefault("Stock", n if e.max_hp <= max(m["hp"].get("max") or 0, m["hp"].get("asc_max") or 0 if ascension >= 8 else 0) else n - 1)
+        for x in m.get("moves") or []:
+            for q in x.get("effects") or []:
+                p = q.get("power")
+                if p == "Burrowed" and e.block and c.turn > 2:  # nothing else gives it block
+                    s[p] = 1
+                elif p == "Flutter" and c.turn == 3 and e.incoming:
+                    s.setdefault(p, q.get("amount") or 5)
+                elif p == "Soar" and c.turn % 4 == 0:  # it lands with the attack of that turn
+                    s[p] = 1
+                elif p == "Constrict" and c.turn > 1:
+                    s["Constricts"] = 1
+                    c.statuses.setdefault(p, (q.get("amount") or 3) * (c.turn // 2))  # every other move of it adds as much
 
     def rage_left(self, c: Combat) -> None:
         """The Strength that the last crab gained when the other one died, if its icon was not read (run 16)."""

@@ -105,8 +105,14 @@ WITHER = {"id": "wither", "name": "Wither", "character": "status", "type": "stat
           "keywords_upgraded": ["unplayable"], "tags": [], "notes": ""}
 
 
+# As read on a reward in the installed game (0.111.1), where the card file has "Gain 3 Energy." without the condition
+SEEN = {"Forgotten Ritual": {"text": "If you Exhausted a card this turn, gain 3 Energy.",
+                             "text_upgraded": "If you Exhausted a card this turn, gain 4 Energy."}}
+
+
 def add_cards(cards: list[dict]) -> list[dict]:
-    """The card file with the cards it lacks."""
+    """The card file with the cards it lacks, and with the texts seen in the game where it differs."""
+    cards = [{**c, **SEEN[c["name"]]} if c["name"] in SEEN else c for c in cards]
     return cards + [WITHER] if cards and all(c["name"] != WITHER["name"] for c in cards) else cards
 
 
