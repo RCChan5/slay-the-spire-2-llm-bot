@@ -101,7 +101,31 @@ ideas.off = before - {"quick"}
 answers[:] = [{"plan": [{"card": "Whirlwind"}]}, strike]
 brain.decide_fight(c, opts, [], [], best)
 check("asked again after an illegal play: with thinking", asked, [True, False])
-ideas.off, llm.ask = before, fake_ask
+answers[:] = [strike]
+check("and both questions are for the log", [(t["quick"], bool(t["refused"])) for t in brain.decide_fight(c, opts, [], [], best).tries], [(True, False)])
+ideas.off, asked[:] = before, []
+slow = [0.0]
+
+
+def slow_ask(system, user, kind="", careful=False, quick=False):
+    asked.append(quick)
+    llm.last.update(seconds=slow[0], error="" if answers[0] else "no answer: took too long")
+    return answers.pop(0)
+
+
+llm.ask = slow_ask
+for secs, want in ((10.0, [False, False]), (34.0, [False, True])):
+    slow[0], asked[:], answers[:] = secs, [], [{"plan": [{"card": "Whirlwind"}]}, strike]
+    ch = brain.decide_fight(c, opts, [], [], best)
+    check(f"refused after {secs:.0f} s: thought about again only if it was quick", (asked, [bool(t["refused"]) for t in ch.tries], ch.ran_out),
+          (want, [True, False], False))
+asked[:], answers[:] = [], [None]
+check("out of time", (brain.decide_fight(c, opts, [], [], best).ran_out, asked), (True, [False]))
+asked[:], answers[:] = [], [{"plan": [{"card": "Whirlwind"}]}, strike]
+brain.decide_fight(c, opts, [], [], best, tired=True)
+check("later in that turn nothing is thought about", asked, [True, True])
+llm.last.update(seconds=0.0, error="")
+llm.ask = fake_ask
 
 # where the simulator is sure, Qwen4 need not be asked (switch "trust")
 sure = Plan([Action(0, 1)], lead=4.0, tries=24)

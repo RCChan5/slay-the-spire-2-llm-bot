@@ -522,6 +522,12 @@ class FightChoice:
     # The LLM's later plays this turn: (card name, target 0-based or None) or PotionStep
     rest: list = field(default_factory=list)
     potion: PotionStep | None = None  # use this potion now (action is None then, but the turn does not end)
+    tries: list[dict] = field(default_factory=list)  # every question asked for it, for the log (_try)
+
+    @property
+    def ran_out(self) -> bool:
+        """Whether a question got no answer in time."""
+        return any(t["error"].startswith("no answer") for t in self.tries)
 
 
 def _match_card(name: str, c: Combat, energy: int) -> int | None:
@@ -669,12 +675,27 @@ def quick_fight(c: Combat, plan: Plan, room: str) -> bool:
     return ideas.on("quick") or (ideas.on("quickeasy") and room != "boss" and c.hp - hp_cost(plan) > DANGER)
 
 
+LONG = 15.0  # seconds: after an answer that took longer, the question is not thought about again
+
+
+def _try(quick: bool, refused: str) -> dict:
+    """The question just asked, for the log. refused: why its answer is not played, "" if it is."""
+    return {"seconds": round(llm.last["seconds"], 2), "wrote": llm.last["wrote"], "prompt_tokens": llm.last["tokens"], "quick": quick,
+            "error": llm.last["error"], "refused": " ".join(refused.split())[:120]}
+
+
 def decide_fight(c: Combat, options: list[Plan], names: list[str], relics: list[str], fallback: Plan,
                  new_cards: list[str] = (), build_plan: str = "", potions=(), reason: str = "", slots: int = 3,
                  held: int = 0, nudge: bool = False, notes=(), build: str | None = None,
-                 room: str = "normal") -> FightChoice:
+                 room: str = "normal", tired: bool = False) -> FightChoice:
     """potions: the ones that may be used now, with the reason (potions.spend_reason); nudge: ask once more if
-    the plan uses none of them; room: "normal", "elite" or "boss"."""
+    the plan uses none of them; room: "normal", "elite" or "boss"; tired: a question of this turn ran out of
+    time, so nothing more is thought about."""
+    tries: list[dict] = []
+
+    def done(choice: FightChoice) -> FightChoice:
+        choice.tries = tries
+        return choice
     info = potion_lines(c, potions, reason, slots, held or len(potions)) if potions else []
     system = FIGHT_SYSTEM + (POTION_RULES if potions else "")
     user = fight_prompt(c, options, names, relics, new_cards, build_plan, info, notes, build)
@@ -682,13 +703,16 @@ def decide_fight(c: Combat, options: list[Plan], names: list[str], relics: list[
     attempts = 2
     attempt = 0
     kind = ("" if room == "normal" else room + " ") + f"fight, turn {c.turn}" + (", new cards" if new_cards else "")
-    careful = "fight" in llm.CAREFUL_FOR and room in CAREFUL_FIGHTS
-    quick = not careful and quick_fight(c, fallback, room)
+    careful = "fight" in llm.CAREFUL_FOR and room in CAREFUL_FIGHTS and not tired
+    quick = tired or not careful and quick_fight(c, fallback, room)
     while attempt < attempts:
         ans = llm.ask(system, user, kind=kind, careful=careful, **({"quick": True} if quick else {}))
-        quick = False  # asked again, because the first answer was not good: with a little thinking
-        careful = careful and not llm.last["gave_up"]  # it ran out of time once: no second long wait this turn
         ch, objection = _fight_answer(c, ans, fallback, attempt, potions)
+        tries.append(_try(quick, objection if ch is None else ""))
+        # Asked again, because the first answer was not good: with a little thinking, unless that took long already
+        # (run 23: 34 s, refused, and 39 s more).
+        quick = tired or llm.last["seconds"] > LONG
+        careful = careful and not quick and not llm.last["gave_up"]  # it ran out of time once: no second long wait this turn
         attempt += 1
         if ch is None and not objection:
             break  # no usable JSON
@@ -702,12 +726,12 @@ def decide_fight(c: Combat, options: list[Plan], names: list[str], relics: list[
                      + ". Give the whole plan again, with a potion if one helps now; the same plan stands if none does.")
             continue
         if ch is not None:
-            return ch
+            return done(ch)
         user += objection
     if kept is not None:
-        return kept
+        return done(kept)
     # The whole plan of the simulator, not only its first card: each card asked again, and could wait for the limit again.
-    return simulator_choice(c, fallback, "simulator (the LLM gave no legal play)")
+    return done(simulator_choice(c, fallback, "simulator (the LLM gave no legal play)"))
 
 
 def _fight_answer(c: Combat, ans, fallback: Plan, attempt: int, potions) -> tuple[FightChoice | None, str]:

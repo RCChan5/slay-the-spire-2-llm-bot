@@ -1846,8 +1846,12 @@ class Bot:
                     ch = decide_fight(c, options, names, self.relics, plan, new_cards, self.fight_build_plan(),
                                       potions, spend, belt_slots(img, self.state.ascension), len(belt), nudge,
                                       self.state.notes.fight_lines(), room=self.fight_kind(c),
-                                      build=committed_build(self.state.build, self.state.build_floor))
-                beside = {"sure": sure, **compared(c, options, ch)}
+                                      build=committed_build(self.state.build, self.state.build_floor),
+                                      tired=getattr(self, "tired", None) == (self.state.floor, c.turn))
+                    if ch.ran_out:  # the rest of this turn, also after a potion, is asked without thinking
+                        self.tired = (self.state.floor, c.turn)
+                asked = {"asks": ch.tries} if len(ch.tries) > 1 else {}
+                beside = {"sure": sure, **asked, **compared(c, options, ch)}
             if potions and ch.potion is None and rule.potion is not None and (
                     ch.source == "simulator"
                     or (spend == "emergency" and not any(isinstance(s, PotionStep) for s in ch.rest))):
@@ -1856,6 +1860,10 @@ class Bot:
             foes = q["foes"] if queued is not None else [(e.x, e.max_hp) for e in c.enemies]
             if ch.potion is not None:
                 p = match_potion(ch.potion.name, potions)
+                if queued is None:
+                    self.log(kind="llm_potion", choice=ch.potion.name, source=ch.source, turn=c.turn, seconds=round(llm.last["seconds"], 2),
+                             error=llm.last["error"], prompt_tokens=llm.last["tokens"], wrote=llm.last["wrote"],
+                             first=round(llm.last["first"], 2), enemies=list(self.name_cache.values()), **beside)
                 self.fight_queue = {"turn": c.turn, "expect": +hand_now, "rest": ch.rest, "potions": True, "foes": foes,
                                     "reason": ch.reason if queued is None else q["reason"]}
                 if not self.use_potion(c, p, ch.potion.target, ch.reason, ch.source):
