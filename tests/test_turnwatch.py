@@ -43,6 +43,29 @@ def inflame(): return card("Inflame", 1, "Gain 2 Strength.", "Power")
 def ricochet(): return card("Ricochet+", 2, "Deal 4 damage to a random enemy 5 times.", "Attack")
 
 
+# ---------- debuffs on an enemy whose icons are not read
+def debuffed(*steps, artifact=0):
+    """Steps: (turn, Vulnerable as read), or a card that is played. Returns the Vulnerable counted on at each look."""
+    w, out, c = TurnWatch(), [], None
+    for s in steps:
+        if isinstance(s, tuple):
+            c = fight(s[0])
+            c.enemies[0].statuses.update({k: n for k, n in (("Vulnerable", s[1]), ("Artifact", artifact)) if n})
+            w.traits(c, [None])
+            out.append(c.enemies[0].statuses.get("Vulnerable", 0))
+        else:
+            w.aimed(c, 0, s.effects)
+    return out
+
+
+def bash(): return card("Bash", 2, "Deal 8 damage. Apply 2 Vulnerable.", "Attack")
+
+
+check("Bash, and the icon is never read", debuffed((1, 0), bash(), (1, 0), (2, 0), (3, 0)), [0, 2, 1, 0])
+check("a second Bash adds to it", debuffed((1, 0), bash(), (2, 0), bash(), (2, 0), (3, 0)), [0, 1, 3, 2])
+check("what is read counts, and is counted on from there", debuffed((1, 0), bash(), (1, 3), (2, 0), (4, 0)), [0, 3, 2, 0])
+check("Artifact swallows it", debuffed((1, 0), bash(), (1, 0), artifact=1), [0, 0])
+
 # ---------- the player's own block
 def shield(*steps):
     """Steps: a number is a look at the screen, a card is played. Returns the block the bot then counts on."""

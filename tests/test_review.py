@@ -54,6 +54,12 @@ busy = [combat(1, 80, "20/20 intent 6", ""), {"kind": "turn_over"}, {"kind": "a 
         {"kind": "look_again"}, combat(1, 78, "30/30 intent 9", ""), {"kind": "remove", "card": "Strike"}, combat(2, 70, "9/9 intent 3", "")]
 check("what is logged in a fight does not split it, a new turn 1 does", [len(review._turns(f)) for f in review.split_fights(busy)], [2, 1, 1])
 check("removed cards are in the story's head", review.run_story(busy).splitlines()[1], "Cards removed: Strike")
+longer = [r for n in range(1, 41) for r in (
+    {"kind": "map", "choice": f"room {n}", "why": "w" * 90}, combat(1, 80, "20/20 intent 6", "", n),
+    {"kind": "card_choice", "floor": n, "offers": [{"name": "Body Slam"}], "pick": "Body Slam", "why": "because " * 20})]
+told = review.run_story(longer)
+check("a long run keeps every fight, without the map", (len(told) <= review.STORY_CHARS, "left out" in told, "Map:" in told,
+      all(f"(floor {n})" in told for n in range(1, 41))), (True, False, False, True))
 check("enemy names come from the LLM records", fights[0].names, ["Shrinker Beetle"])
 
 story = review.run_story(run, ["Strike", "Body Slam"], "")

@@ -81,6 +81,7 @@ class TurnWatch:
         self.walls: dict[tuple, tuple] = {}  # (x, max HP) of an enemy -> (turn, HP, its block by counting)
         self.icons = 0  # the most status icons of the player read at one look
         self.shown: dict[str, tuple] = {}  # status of the player -> (turn, number) as last read
+        self.given: dict[tuple, dict] = {}  # (x, max HP) of an enemy -> {debuff the bot gave it: the turn it is gone}
         self.until: dict[str, int] = {}  # debuffs that last the whole fight -> the turn they would end on
 
     def see(self, c: Combat) -> int | None:
@@ -321,6 +322,11 @@ class TurnWatch:
             if n and e.hp > 0 and (j == target or effects.all_enemies):
                 k = self._who(self.stripped, e)
                 self.stripped[k] = self.stripped.get(k, 0) + n
+                if not e.statuses.get("Artifact"):
+                    given = self.given.setdefault(self._who(self.given, e), {})
+                    for p, much in (("Vulnerable", effects.vulnerable), ("Weak", effects.weak)):
+                        if much:
+                            given[p] = max(given.get(p, 0), c.turn) + much * effects.plays
 
     def hit_walls(self, c: Combat, target: int | None, e, x_cost: bool = False) -> None:
         """Take the damage of a card or potion off the enemies' block as it is counted."""
@@ -356,6 +362,19 @@ class TurnWatch:
                 e.block = wall
             self.walls[k] = c.turn, e.hp, e.block
 
+    def debuffs(self, c: Combat) -> None:
+        """Vulnerable and Weak that the bot gave an enemy, where the icon was not read: they lose 1 at the end of each turn.
+        43 of 1386 cards in runs 18 to 22 did more than planned for that, often for a whole fight."""
+        for e in c.enemies:
+            if e.hp <= 0:
+                continue
+            given = self.given.setdefault(self._who(self.given, e), {})
+            for p in ("Vulnerable", "Weak"):
+                if n := e.statuses.get(p, 0):
+                    given[p] = c.turn + n
+                elif (n := given.get(p, 0) - c.turn) > 0:
+                    e.statuses[p] = n
+
     @staticmethod
     def _who(known, e) -> tuple:
         """The key of this enemy: it can have moved a little."""
@@ -365,6 +384,7 @@ class TurnWatch:
         """Powers that decide boss and elite fights, from the monster data: their icons have no number, or one too big to
         be believed (Plow 150). An enemy that has just fallen to its Plow or Shriek is marked as stunned."""
         self.count_walls(c, monsters, gained)
+        self.debuffs(c)
         for e, m in zip(c.enemies, monsters):
             if m and (lives := life(m, e.max_hp)[0]):
                 e.statuses["Adaptable"] = lives  # also of one that is down: it stands up again

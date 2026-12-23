@@ -263,6 +263,12 @@ def run_story(run: list[dict], deck: list[str] | None = None, build: str = "", w
             out.append(f"Neow: picked {r.get('pick')}")
         elif k == "map" and r.get("choice"):
             out.append(f"Map: went to {r.get('choice')} ({str(r.get('why', ''))[:100]})")
+    # A long run: first the map goes, then the long reasons, and only then a piece of the run (run 22: all of act 2).
+    for shorter in (lambda x: "" if x.startswith("Map:") else x,
+                    lambda x: re.sub(r"(Why: .{40}).+", r"\1...", x),
+                    lambda x: re.sub(r"(Last plan: .{60}).+", r"\1...", x)):
+        if len("\n".join(out)) > STORY_CHARS:
+            out = [y for y in (shorter(x) for x in out) if y]
     story = "\n".join(out)
     if len(story) > STORY_CHARS:  # keep the start (deck, build) and the end (the death)
         story = story[:STORY_CHARS // 3] + "\n[... middle of the run left out ...]\n" + story[-2 * STORY_CHARS // 3:]
