@@ -28,6 +28,7 @@ class Card:
     y: float
     effects: Effects | None = None
     x_cost: bool = False  # costs X: spends all energy, its effect repeats once per energy spent
+    bound: bool = False  # Chains of Binding: only one Bound card can be played each turn
 
     @property
     def grab_point(self) -> tuple[float, float]:
@@ -104,6 +105,9 @@ class Combat:
     exhausted: bool = False  # a card was exhausted this turn
     down: list[int] = field(default_factory=list)  # killed parts that come back (Reattach): in how many turns
     rage: int = 0  # block for each Attack until the end of the turn (Rage was played)
+    bound_used: bool = False  # this turn's one Bound card was played
+    wither: int = 0  # Withering Presence: what a Wither in hand does at the end of the turn (0: no such enemy)
+    withered: int = 0  # cards played since the last Wither: the sixth brings the next one
     facing: int | None = None  # the enemy the player looks at, where those behind hit harder (Back Attack); None: not known
 
     @property

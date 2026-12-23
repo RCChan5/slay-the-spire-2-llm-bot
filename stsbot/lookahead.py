@@ -22,7 +22,8 @@ from dataclasses import dataclass, replace
 from . import context as cx, giant
 from .cards import KNOWN_TEXT, Effects, parse
 from .foresee import STUN, WAKES_WITH, _enter, _move, _order, _states, comes_back, is_attack
-from .planner import BEHIND, CRAB_RAGE, HP_LOSS_WEIGHT, Plan, plan_turn
+from .newer import life
+from .planner import BEHIND, CRAB_RAGE, WITHER_EVERY, WITHER_STEP, HP_LOSS_WEIGHT, Plan, plan_turn
 from .relicrules import NONE, Gain, after_card, at_end
 from .screen import Card, Combat, Enemy
 from .turnwatch import BACK_IN, starts_with
@@ -45,7 +46,10 @@ POWER_LEFT = 0.05  # by how much a Power whose later effect is not known shorten
 POWER_FIRST = 6
 LONG_FIGHT = 80  # HP left on the enemies
 DAZED = "Dazed"
+BOUND = "~"  # ends the name of a Bound card in hand
+BURN_BRIGHT, ENRAGED = "BURN_BRIGHT_FOR_ME_MOVE", "ENRAGE_MOVE"  # the Queen while her Amalgam lives, and once it is dead
 ESCAPE = "Frantic Escape"
+AMALGAM = 1.0  # what an HP of the Queen's Amalgam counts beside one of hers
 SLIP_HP = 8  # the HP that one more Slippery is worth to the enemy: about what the hit it swallows would have done
 ESCAPES = 3  # The Insatiable shuffles so many into the draw pile and as many into the discard pile (wiki; the file has 1)
 BROOD = "Wriggler"  # what comes out of an Infested enemy
@@ -112,7 +116,8 @@ class Foe:
     __slots__ = ("m", "hp", "max_hp", "block", "strength", "vuln", "weak", "state", "shown", "steam", "fuse", "ghost",
                  "thorns", "spark", "asleep", "hive", "dazed", "plating",
                  "skittish", "calm", "back", "gone", "slippery", "cap", "shell", "shell_left", "stun", "minion", "crab",
-                 "slow", "brood", "plow", "flank", "sapped")
+                 "slow", "brood", "plow", "flank", "sapped", "artifact", "enrage", "lives",
+                 "stabs", "nemesis", "used")
 
     def __init__(self, m: dict | None, hp: int, max_hp: int, state: str | None = None):
         self.m, self.hp, self.max_hp, self.state = m, hp, max_hp, state
@@ -140,9 +145,30 @@ class Foe:
         self.brood = starts_with(m, "Infested")  # so many new enemies come out when it dies
         self.plow = False  # the stun takes its Strength away too (Ceremonial Beast)
         self.flank = starts_with(m, "Back Attack") > 0  # hits harder while the player looks the other way
+        self.artifact = starts_with(m, "Artifact")  # so many more debuffs do nothing
+        self.lives = 0  # Adaptable: so many times more it comes back, stronger
+        self.enrage = 0  # Strength it gains for each Skill played
+        self.stabs = False  # Painful Stabs: each hit that costs HP puts a Wound into the discard pile
+        self.nemesis = False  # Intangible every other turn
+        if m and m.get("lives"):
+            self.begin_life()
+        self.used = 0  # how often it has made the move that grows
         self.sapped = 0  # Strength it has lost until the end of the turn
         self.fuse = 0  # fallen: the player's turns until it explodes
         self.shown: tuple[int, int] | None = None  # this turn's attack as read on screen: (damage, hits)
+
+    def begin_life(self) -> None:
+        """The powers of the life it is in."""
+        self.lives = life(self.m, self.max_hp)[0]
+        self.enrage = starts_with(self.m, "Enrage") if self.lives == 2 else 0
+        self.stabs, self.nemesis = self.lives == 1, self.lives == 0
+
+    def debuff(self, n: int) -> int:
+        """How much of a debuff sticks."""
+        if n and self.artifact:
+            self.artifact -= 1
+            return 0
+        return n
 
     def copy(self) -> "Foe":
         n = Foe.__new__(Foe)
@@ -183,6 +209,12 @@ class Fight:
         self.curses: dict[str, int] = {}  # CURSES the player has
         self.ringing = False  # only one card can be played this turn
         self.sandpit = 0  # The Insatiable: turns until the player is eaten
+        self.hex = False  # Hex: what is left in hand at the end of the turn is exhausted, while the Spectral Knight lives
+        self.chained = 0  # Chains of Binding: so many of the first cards drawn are Bound
+        self.bound_used = False  # this turn's one Bound card was played
+        self.wither = 0  # Withering Presence: the damage of a Wither in hand at the end of the turn
+        self.withered = 0  # cards played since the last one
+        self.late: list[str] = []  # cards put into the hand by the enemies' turn
         self.facing: Foe | None = None  # of the enemies with Back Attack, the one the player looks at
         self.turn = 0
 
@@ -191,12 +223,12 @@ class Fight:
         n.__dict__.update(self.__dict__)
         n.rng, n.foes, n.powers = rng, [f.copy() for f in self.foes], dict(self.powers)
         n.facing = next((b for a, b in zip(self.foes, n.foes) if a is self.facing), None)
-        n.hand, n.draw, n.discard = list(self.hand), list(self.draw), list(self.discard)
+        n.hand, n.draw, n.discard, n.late = list(self.hand), list(self.draw), list(self.discard), list(self.late)
         return n
 
     @property
     def over(self) -> bool:
-        left = [f for f in self.foes if f.hp > 0 or f.fuse]
+        left = [f for f in self.foes if f.hp > 0 or f.fuse or f.lives]
         return self.hp <= 0 or not left or all(f.minion for f in left) and any(not f.minion for f in self.foes)
 
     def pull(self, k: int) -> None:
@@ -244,7 +276,28 @@ class Fight:
             for f in self.foes:
                 f.strength += r.each_foe_strength
             self.relic_hits(Gain(all=r.each_all + r.each_turn_all * t))
+        kept = len(self.hand)
         self.pull(cards)
+        for i in range(kept, min(len(self.hand), kept + self.chained)):
+            self.bind(i)
+        for n in self.late:
+            self.hand.append(n) if len(self.hand) < 10 else self.discard.append(n)
+        self.bound_used, self.late = False, []
+
+    def bind(self, i: int) -> None:
+        name = self.hand[i]
+        self.hand[i] = name + BOUND
+        self.rules = {**self.rules, name + BOUND: self.rules[name]}
+
+    def add(self, card: str, n: int, pile: list[str]) -> None:
+        """Cards that an enemy adds."""
+        if card not in self.rules:
+            rule = CardRule(Effects(kind="Status", unplayable=True, known=True, end_hurt=self.wither or 3), None) if (
+                card == "Wither") else card_rule(card)
+            if rule is None:
+                return
+            self.rules = {**self.rules, card: rule}
+        pile += [card] * n
 
     def gain_block(self, n: int, card: bool = False) -> None:
         if card and n:
@@ -330,6 +383,7 @@ class Fight:
         """The card as the game shows it now, with Strength, Weak, Dexterity and Frail counted."""
         if not (e.damage or e.block):
             return e
+        name = name.rstrip(BOUND)
         more = (self.relics.strike_damage if "Strike" in name else 0) + (
             self.relics.upgraded_damage if name.endswith("+") and e.kind == "Attack" else 0)
         damage = max(0, e.damage + self.strength + more) if e.damage else 0
@@ -356,7 +410,7 @@ class Fight:
             sizes = [(x.get("damage") or 10) * (x.get("hits") or 1) if is_attack(x) else 0 for x in f.m.get("moves") or []]
             return max(0, int((sum(sizes) / len(sizes) + f.strength - f.sapped) * more)) if sizes else 0, 1
         x = _move(f.m, f.state)
-        return (max(0, int(((x.get("damage") or 10) + f.strength - f.sapped) * more)), x.get("hits") or 1) if is_attack(x) else (0, 1)
+        return (max(0, int(((x.get("damage") or 10) + f.strength - f.sapped) * more)), (x.get("hits") or 1) + (f.used if x.get("grows") else 0)) if is_attack(x) else (0, 1)
 
     def cost(self, r: CardRule) -> int | None:
         return r.cost if r.cost is None else max(0, r.cost - r.effects.cheaper * self.attacks)
@@ -366,7 +420,7 @@ class Fight:
         hand = []
         for n in self.hand:
             r = self.rules[n]
-            hand.append(Card(n, self.cost(r), 0.0, 0.0, self._live(r.effects, n), r.x_cost))
+            hand.append(Card(n, self.cost(r), 0.0, 0.0, self._live(r.effects, n), r.x_cost, n.endswith(BOUND)))
         foes = []
         for f in self.foes:
             damage, hits = self.attack(f) if f.hp > 0 else (0, 1)
@@ -380,7 +434,8 @@ class Fight:
                                                         ("Personal Hive", f.hive), ("Skittish", f.calm), ("Reattach", f.back), ("Slippery", f.slippery),
                                                         ("Hard to Kill", f.cap), ("Plow", f.stun), ("Minion", f.minion),
                                                         ("Crab Rage", f.crab), ("Slow", f.slow), ("Infested", f.brood),
-                                                        ("Back Attack", f.flank)) if n}
+                                                        ("Back Attack", f.flank), ("Artifact", f.artifact),
+                                                        ("Enrage", f.enrage), ("Adaptable", f.lives)) if n}
                               | ({"Hardened Shell": f.shell_left} if f.shell else {})))
         return Combat(self.hp, self.max_hp, self.block, self.energy, self.max_energy, self.turn, hand, foes,
                       statuses={**self.curses, **{k: n for k, n in (("Strength", self.strength), ("Weak", self.weak),
@@ -389,6 +444,7 @@ class Fight:
                       unmovable=bool(self.powers.get("double")), guarded=self.doubled,
                       double_every=self.double_every, double_by=self.double_by, relics=self.relics, attacks=self.attacks, skills=self.skills,
                       played=self.played, powers=self.power_cards, exhausted=self.spent, rage=self.rage,
+                      bound_used=self.bound_used, wither=self.wither, withered=self.withered,
                       facing=next((j for j, f in enumerate(self.foes) if f is self.facing), None))
 
     def play(self, i: int, target: int | None) -> bool:
@@ -396,6 +452,8 @@ class Fight:
         name = self.hand.pop(i)
         r = self.rules[name]
         e = self._live(r.effects, name)
+        if name.endswith(BOUND):
+            name, self.bound_used = name.rstrip(BOUND), True
         if e.slam:
             e = replace(e, damage=int(max(0, self.block + self.strength) * (0.75 if self.weak else 1)))
         hits, cost = e.hits, self.cost(r) or 0
@@ -435,13 +493,18 @@ class Fight:
                         self.lost(f.thorns - soak)
             if e.damage:  # Skittish: once the whole card has hit
                 f.block, f.calm = f.block + f.calm, 0
-            f.vuln += e.vulnerable
-            f.weak += e.weak
-            f.sapped += e.saps
+            f.vuln += f.debuff(e.vulnerable)
+            f.weak += f.debuff(e.weak)
+            f.sapped += f.debuff(e.saps)
         for _ in range(e.plays):
             self.gain_block(0 if self.curses.get("No Block") else shield, card=True)
             if e.kind == "Skill":
                 self.taint += sum(f.spark for f in self.foes if f.hp > 0)
+                for f in self.foes:
+                    if f.enrage and f.hp > 0:
+                        f.strength += f.enrage
+                        if f.shown and f.shown[0]:
+                            f.shown = (f.shown[0] + int(f.enrage * (1.5 if self.vuln else 1)), f.shown[1])
             if e.kind == "Attack":
                 self.gain_block(self.rage)
         self.face(None)  # one of the two may be dead now
@@ -476,6 +539,11 @@ class Fight:
                 self.dexterity += g.dexterity
                 self.relic_hits(g)
                 more += g.draw
+        if self.wither and e.kind != "Potion":
+            self.withered += 1
+            if self.withered == WITHER_EVERY:
+                self.withered = 0
+                self.add("Wither", 1, self.hand if len(self.hand) < 10 else self.discard)
         draw = 0 if self.relics.no_draw else e.draw * times + more
         self.pull(draw)
         return bool(draw)
@@ -489,7 +557,9 @@ class Fight:
             self.next_energy = (r.calm_energy if not self.attacks else 0) + (r.spare_energy if self.energy > 0 else 0)
             self.next_draw += r.few_draw if self.played <= 3 else 0
         held = [self.rules[n].effects for n in self.hand if n in self.rules]
-        self.hand = [n for n in self.hand if n != DAZED]  # Ethereal
+        self.hand = [n.rstrip(BOUND) for n in self.hand if n != DAZED]  # Ethereal
+        if self.hex and any(f.hp > 0 and (f.m or {}).get("id") == "spectral_knight" for f in self.foes):
+            self.hand = []  # so is every other card now
         if not r.keeps_hand:
             self.discard += self.hand
             self.hand = []
@@ -526,6 +596,8 @@ class Fight:
                 self.block -= soak
                 hit = damage - soak
                 self.lost(min(hit, max(0, r.most_loss - (before - self.hp))) if r.most_loss else hit)
+                if hit and f.stabs:
+                    self.add("Wound", 1, self.discard)
             f.shown = None
             if f.plating:  # seen: 8, 8, 7, 6 on turns 1 to 4, each with as much block
                 f.plating -= self.turn >= 2
@@ -534,14 +606,28 @@ class Fight:
             f.dazed, f.asleep = False, max(0, f.asleep - 1)
             if slept and not f.asleep:
                 f.plating = 0  # waking takes it away; this turn's block stays (Slumbering Beetle)
+            ghost = f.ghost
             f.vuln, f.weak, f.ghost = max(0, f.vuln - 1), max(0, f.weak - 1), max(0, f.ghost - 1)
+            if f.nemesis and not ghost:
+                f.ghost = 1
+            if f.state == BURN_BRIGHT and not any(o.minion and o.hp > 0 for o in self.foes):
+                f.state = ENRAGED
             if f.m is not None and f.state is not None and not quiet:
                 effects = _move(f.m, f.state).get("effects") or []
                 self._effects(f, effects)
                 new += [q.get("amount") or 4 for q in effects if q.get("power") == "Sandpit"]
                 after = _enter(f.m, _states(f.m).get(f.state, {}).get("next"), f.state)
+                f.used += any(q.get("grows") for q in effects) or bool(_move(f.m, f.state).get("grows"))
+                if BURN_BRIGHT in after and len(after) > 1:  # the Queen: it depends on her Amalgam
+                    after = {BURN_BRIGHT} if any(o.minion and o.hp > 0 for o in self.foes) else after - {BURN_BRIGHT}
                 f.state = self.rng.choice(sorted(after)) if after else None
         for f in self.foes:
+            if f.lives and f.hp <= 0:
+                next_hp = f.m["lives"][str(f.max_hp)][0]
+                f.hp = f.max_hp = next_hp
+                f.block = f.strength = f.vuln = f.weak = f.used = f.ghost = 0
+                f.state = life(f.m, next_hp)[1]
+                f.begin_life()
             f.gone -= f.gone > 0
             if f.back and f.hp <= 0 and not f.gone and not self.over:
                 f.hp, f.block, f.strength, f.vuln, f.weak = f.back, 0, 0, 0, 0
@@ -567,6 +653,8 @@ class Fight:
             n, power, on = q.get("amount") or 0, q.get("power"), q.get("target")
             if q.get("type") == "gain_block":
                 f.block += n
+            elif q.get("type") == "add_card" and q.get("card") != ESCAPE:
+                self.add(q["card"], q.get("count") or 1, {"Hand": self.late, "Draw": self.draw}.get(q.get("pile"), self.discard))
             elif q.get("type") != "apply_power":
                 continue
             elif on == "self" and power == giant.POWER:
@@ -583,8 +671,19 @@ class Fight:
                 self.ringing = True
             elif on == "player" and power == "Tender":
                 self.tender = True
+            elif on == "player" and power == "Hex":
+                self.hex = True
+            elif on == "player" and power == "Chains of Binding":
+                self.chained = n
+            elif on == "minion" and power == "Strength":
+                for o in self.foes:
+                    o.strength += n * (o.minion and o.hp > 0)
             elif on == "self" and power in ("Strength", "Ritual"):
-                f.strength += n
+                f.strength += n + (f.used if q.get("grows") else 0)
+                if q.get("grows") and self.wither:  # Increasing Intensity: every Wither hurts more from now on
+                    self.wither += WITHER_STEP
+                    self.rules = {k: replace(r, effects=replace(r.effects, end_hurt=r.effects.end_hurt + WITHER_STEP))
+                                  if k.startswith("Wither") else r for k, r in self.rules.items()}
             elif on == "player" and power in ("Weak", "Vulnerable", "Frail", "Strength", "Dexterity"):
                 a = {"Vulnerable": "vuln"}.get(power, power.lower())
                 setattr(self, a, getattr(self, a) + n)
@@ -627,10 +726,20 @@ def choices(c: Combat, options: list[Plan]) -> list[Plan]:
     return list(out.values())
 
 
+def _to_come(f: Foe) -> int:
+    """The HP of the lives after this one."""
+    n, k = 0, str(f.max_hp)
+    lives = (f.m or {}).get("lives") or {}
+    while k in lives:
+        n, k = n + lives[k][0], str(lives[k][0])
+    return n
+
+
 def _owed(foes: list[Foe]) -> int:
     """The HP that must still be taken from the enemies. Minions leave without a fight when the others are dead."""
     lead = any(not x.minion for x in foes)
-    return sum((max(0, x.hp) or x.back) + (x.slippery * SLIP_HP if x.hp > 0 else 0) + (x.brood * brood().hp if x.brood else 0) for x in foes if not (x.minion and lead))
+    return sum((max(0, x.hp) or x.back) + (x.slippery * SLIP_HP if x.hp > 0 else 0) + (x.brood * brood().hp if x.brood else 0) + _to_come(x) for x in foes if not (x.minion and lead)) + int(
+        AMALGAM * sum(max(0, x.hp) for x in foes if (x.m or {}).get("id") == "torch_head_amalgam") if lead else 0)
 
 
 def still_to_come(f: Fight) -> float:
@@ -705,6 +814,7 @@ def from_screen(c: Combat, deck, states: list[set], names: list[str], rng: rando
         s = e.statuses
         f.slippery, f.cap, f.shell_left = s.get("Slippery", 0), s.get("Hard to Kill", 0), s.get("Hardened Shell", 0)
         f.shell = (starts_with(f.m, "Hardened Shell") or f.shell_left or 20) if "Hardened Shell" in s else 0
+        f.artifact = s.get("Artifact", 0)
         f.stun, f.plow, f.flank = s.get("Plow", 0) or s.get("Shriek", 0), "Plow" in s, "Back Attack" in s
         f.minion, f.crab, f.slow, f.brood = "Minion" in s, "Crab Rage" in s, "Slow" in s, s.get("Infested", 0)
         f.asleep, f.plating = e.statuses.get("Asleep", 0), e.statuses.get("Plating", 0)
@@ -740,6 +850,11 @@ def from_screen(c: Combat, deck, states: list[set], names: list[str], rng: rando
                 f.rules = {**f.rules, f.hand[i]: CardRule(h.effects, h.cost)}
         if all(n in f.rules for n in f.hand):
             f.add_escapes(max(0, 2 * ESCAPES - sum(n.startswith(ESCAPE) for n in f.hand)), f.draw)
+    f.hex, f.chained, f.bound_used = bool(s.get("Hex")), s.get("Chains of Binding", 0), c.bound_used
+    f.wither, f.withered = c.wither, c.withered
+    for i, h in enumerate(c.hand):
+        if h.bound and f.hand[i] in f.rules:
+            f.bind(i)
     f.facing = f.foes[c.facing] if c.facing is not None else None
     f.relics, f.skills, f.played, f.power_cards = c.relics, c.skills, c.played, c.powers
     f.spent, f.rage = c.exhausted, c.rage

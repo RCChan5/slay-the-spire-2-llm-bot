@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from .newer import life
+
 
 @dataclass
 class Seen:
@@ -125,7 +127,8 @@ def _fits(m: dict, i: str, s: Seen) -> bool:
         return True
     low = int(x["damage"] * 0.7) - 1
     high = max(x["damage"], x.get("damage_asc") or 0) + s.strength
-    return (x.get("hits") or 1) == s.hits and low <= s.damage <= int((high + 2) * 1.5)
+    same = s.hits >= x["hits"] if x.get("grows") else (x.get("hits") or 1) == s.hits
+    return same and low <= s.damage <= int((high + 2) * 1.5)
 
 
 def _all_that_fit(m: dict, s: Seen) -> set:
@@ -153,8 +156,9 @@ class Foresight:
 
     def _begin(self, s: Seen, turn: int) -> _Track:
         m = self.monster(s.name) or {}
-        start = _order(m).get("initial")
-        opts = _enter(m, start) if turn == 1 or comes_back(m) else set()  # a part that came back starts anew
+        fresh = life(m, s.max_hp)[1]  # its next life has moves of its own
+        start = fresh or _order(m).get("initial")
+        opts = _enter(m, start) if turn == 1 or fresh or comes_back(m) else set()  # a part that came back starts anew
         return _Track(opts, s, sure=bool(opts))
 
     def _close(self, t: _Track, lost_more: bool | None) -> None:
