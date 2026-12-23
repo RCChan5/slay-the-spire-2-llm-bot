@@ -1389,6 +1389,8 @@ class Bot:
         self.reread_intents(c)
         names = self.watch_giant(c, names)
         self.check_patterns(img, c, names)
+        for i in self.watch.sleepers(c):
+            self.say(f"  enemy {i + 1} is still asleep, by counting: {c.enemies[i].statuses['Asleep']} turn(s)")
         saved = {d.name: (d.kind, d.text) for d in self.state.deck.cards}
         costs = {d.name: d.cost for d in self.state.deck.cards if d.cost is not None}
         self.recheck_texts(c)

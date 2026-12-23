@@ -32,6 +32,7 @@ class TurnWatch:
         self.rage = 0  # Rage: block for each Attack this turn
         self.powers = 0  # Powers played this fight
         self.tender = False
+        self.asleep: dict[tuple, tuple] = {}  # (x, max HP) of an enemy -> (turn, Asleep, HP, Plating) as last read
         self.unmovable = False  # the Power Unmovable is in play
         self.guarded = False  # a card has given block this turn
         self.asleep_until = 0  # the first turn on which a block card is doubled again
@@ -82,6 +83,29 @@ class TurnWatch:
         self.unmovable |= c.hand[i].name.startswith("Unmovable")
         if gives and c.double_in == 0:
             self.asleep_until, self.spent = c.turn + DOUBLERS["Pael's Legion"], True
+
+    def sleepers(self, c: Combat) -> list[int]:
+        """Asleep and Plating of enemies still asleep are carried on by counting: after turn 1 their icons were not read
+        (Lagavulin Matriarch), and she would look awake. Returns the enemies for which that was done."""
+        out = []
+        for i, e in enumerate(c.enemies):
+            if e.hp <= 0:
+                continue
+            k = next((k for k in self.asleep if k[1] == e.max_hp and abs(k[0] - e.x) < 0.04), (e.x, e.max_hp))
+            n = e.statuses.get("Asleep", 0)
+            if n:
+                self.asleep[k] = (c.turn, n, e.hp, e.statuses.get("Plating") or self.asleep.get(k, (0, 0, 0, 0))[3])
+            elif k in self.asleep:
+                turn, n, hp, plating = self.asleep[k]
+                n -= c.turn - turn
+                if n <= 0 or e.hp < hp or e.incoming:  # awake
+                    del self.asleep[k]
+                    continue
+                e.statuses["Asleep"] = n
+                if plating:
+                    e.statuses.setdefault("Plating", max(0, plating - max(0, c.turn - max(turn, 2))))
+                out.append(i)
+        return out
 
     def mark(self, c: Combat, monsters: list[dict | None], bases: list[int]) -> None:
         """Fill in Tender and the doubled block. monsters: the enemies' data; bases: each card's block without statuses

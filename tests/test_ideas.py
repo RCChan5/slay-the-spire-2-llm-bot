@@ -258,12 +258,28 @@ check("a kill wakes nobody", plays(fight7(["Strike"], 6, Asleep=3)), ["Strike"])
 told = brain.fight_prompt(fight7(["Strike"], Asleep=3), [], ["Test Ogre"], [])
 check("Qwen4 is told to wait", ("ASLEEP 3" in told, "spend the turn on damage" in told), (True, False))
 f = goes_on(fight7(["Strike"], Asleep=2, Plating=5), end=True)
-check("asleep it does nothing, and its Plating gives block", (f.hp, f.foes[0].asleep, f.foes[0].block, f.attack(f.foes[0])), (55, 1, 5, (0, 1)))
+check("asleep it does nothing, and its Plating gives block", (f.hp, f.foes[0].asleep, f.foes[0].block, f.attack(f.foes[0])), (55, 1, 4, (0, 1)))
 f.end_turn()
 check("then it wakes by itself", (f.hp, f.foes[0].asleep, f.attack(f.foes[0])[0] > 0), (55, 0, True))
 f = goes_on(fight7(["Strike"], Asleep=3), "Strike", end=True)
 check("a hit wakes it: quiet this turn, awake the next", (f.hp, f.foes[0].asleep, f.attack(f.foes[0])[0] > 0), (55, 0, True))
 cx.monster = real_monster
+from stsbot.turnwatch import TurnWatch  # noqa: E402
+
+w = TurnWatch()
+
+
+def sleeps(turn, foe_hp=60, damage=0, **its):
+    c = fight7(["Strike"], foe_hp, damage, **its)
+    c.turn = turn
+    w.sleepers(c)
+    return c.enemies[0].statuses
+
+
+check("Asleep and Plating go on when their icons are not read", [sleeps(1, Asleep=3, Plating=12), sleeps(2), sleeps(3), sleeps(4)],
+      [{"Asleep": 3, "Plating": 12}, {"Asleep": 2, "Plating": 12}, {"Asleep": 1, "Plating": 11}, {}])
+sleeps(1, Asleep=3)
+check("not after it lost HP, or when it attacks", (sleeps(2, 50), sleeps(1, Asleep=3), sleeps(2, damage=19)), ({}, {"Asleep": 3}, {}))
 
 DEMON = {"name": "Demon", "moves": [move("ponder", 11), move("curse"), move("slap", 17)],
          "state_machine": {"initial": "ponder", "states": {

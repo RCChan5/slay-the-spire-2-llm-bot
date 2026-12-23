@@ -393,9 +393,9 @@ class Fight:
                 hit = damage - soak
                 self.lost(min(hit, max(0, r.most_loss - (before - self.hp))) if r.most_loss else hit)
             f.shown = None
-            if f.plating:
+            if f.plating:  # seen: 8, 8, 7, 6 on turns 1 to 4, each with as much block
+                f.plating -= self.turn >= 2
                 f.block += f.plating
-                f.plating -= 1
             f.dazed = False
             quiet, f.asleep = f.asleep, max(0, f.asleep - 1)
             f.vuln, f.weak, f.ghost = max(0, f.vuln - 1), max(0, f.weak - 1), max(0, f.ghost - 1)
