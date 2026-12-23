@@ -24,7 +24,7 @@ from . import giant, ideas, llm
 from .cards import parse
 from .events import curses_in, hidden
 from .lookahead import hand_stays, power_first
-from .planner import BEHIND, WITHER_EVERY, Action, Plan, describe, plan_with
+from .planner import BEHIND, WITHER_EVERY, Action, Plan, describe, hp_cost, plan_with
 from .screen import Combat
 from . import shop as sh
 
@@ -624,7 +624,7 @@ def _wasted_block(c: Combat, e) -> bool:
 
 
 TRUST_LEAD = 3.0  # HP over the next turns
-TRUST_TRIES = 5  # of lookahead.SAMPLES
+TRUST_TRIES = 12  # of lookahead.SAMPLES
 
 
 def simulator_sure(c: Combat, options: list[Plan], potions=()) -> bool:
@@ -660,6 +660,15 @@ def compared(c: Combat, options: list[Plan], ch: FightChoice) -> dict:
             "behind": None if at is None else at.behind, "potion": ch.potion is not None}
 
 
+DANGER = 15  # HP left after this turn
+
+
+def quick_fight(c: Combat, plan: Plan, room: str) -> bool:
+    """Whether this fight question is asked without thinking: always with the switch "quick"; with "quickeasy" not in boss
+    fights, and not when the simulator's best turn leaves few HP. Both are off."""
+    return ideas.on("quick") or (ideas.on("quickeasy") and room != "boss" and c.hp - hp_cost(plan) > DANGER)
+
+
 def decide_fight(c: Combat, options: list[Plan], names: list[str], relics: list[str], fallback: Plan,
                  new_cards: list[str] = (), build_plan: str = "", potions=(), reason: str = "", slots: int = 3,
                  held: int = 0, nudge: bool = False, notes=(), build: str | None = None,
@@ -674,8 +683,10 @@ def decide_fight(c: Combat, options: list[Plan], names: list[str], relics: list[
     attempt = 0
     kind = ("" if room == "normal" else room + " ") + f"fight, turn {c.turn}" + (", new cards" if new_cards else "")
     careful = "fight" in llm.CAREFUL_FOR and room in CAREFUL_FIGHTS
+    quick = not careful and quick_fight(c, fallback, room)
     while attempt < attempts:
-        ans = llm.ask(system, user, kind=kind, careful=careful)
+        ans = llm.ask(system, user, kind=kind, careful=careful, **({"quick": True} if quick else {}))
+        quick = False  # asked again, because the first answer was not good: with a little thinking
         careful = careful and not llm.last["gave_up"]  # it ran out of time once: no second long wait this turn
         ch, objection = _fight_answer(c, ans, fallback, attempt, potions)
         attempt += 1

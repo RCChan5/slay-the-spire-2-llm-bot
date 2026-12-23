@@ -76,6 +76,9 @@ check("a slow answer is mentioned, so the next wait starts anew", (ask(GOOD), to
 llm.SLOW = keep
 check("the dashboard still says fighting", now.activity(["turn 3 (x)", "  thinking longer: elite fight, turn 3"])[0], "Fighting")
 
+ask(GOOD, quick=True)
+check("quick: no thinking, the makers' sampling, the same window", (sent[0].get("think", "left out"), sent[0]["options"]["temperature"],
+      sent[0]["options"]["num_predict"], sent[0]["options"]["num_ctx"]), (False, 0.7, 400, light["num_ctx"]))
 had, llm.THINK = llm.THINK, {llm.MODEL: False}
 ask(GOOD)
 check("no thinking has to be asked for: left out, Qwen4 thinks at its own level", sent[0].get("think", "left out"), False)
