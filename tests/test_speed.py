@@ -179,6 +179,17 @@ MENU = [Line(t, (1200, y, 200, 40), 1.0) for t, y in (("Resume", 575), ("Setting
 LEGEND = [Line("Legend", (2100, 480, 100, 30), 1.0), Line("Unknown", (2200, 540, 100, 30), 1.0)]
 check("the pause menu over the map", (screen_kind(LEGEND + MENU, 2560, 1440), screen_kind(LEGEND, 2560, 1440)), ("paused", "map"))
 
+# Dream Catcher, run 23: its card opens over the campfire, which shows through
+from stsbot.screen import read_card_choice, without_campfire
+FIRE = [Line(t, (int(x * 1920) - 40, int(y * 1080) - 10, 80, 20), 1.0) for t, x, y in (("What shall I do?", 0.5, 0.25), ("Rest", 0.44, 0.42), ("Smith", 0.56, 0.42))]
+OVER = [Line(t, (int(x * 1920) - 40, int(y * 1080) - 10, 80, 20), 1.0) for t, x, y in (
+    ("Choose a Card", 0.5, 0.2), ("Blood Wall", 0.35, 0.38), ("Skill", 0.35, 0.53), ("Anger", 0.45, 0.38), ("Attack", 0.45, 0.53),
+    ("Molten Fist", 0.57, 0.38), ("Attack", 0.57, 0.53), ("Skip", 0.5, 0.8))]
+LOOT = [Line(t, (900, y, 120, 20), 1.0) for t, y in (("Loot!", 250), ("Add a card to your deck.", 420), ("Proceed", 800))]
+check("the campfire, and what opens over it", [screen_kind(x, 1920, 1080) for x in (FIRE, FIRE + LOOT, FIRE + OVER)], ["campfire", "loot", "card_choice"])
+check("its labels are no cards", [o.name for o in read_card_choice(without_campfire(FIRE + OVER), 1920, 1080)], ["Blood Wall", "Anger", "Molten Fist"])
+check("nor rewards", [l.text for l in without_campfire(FIRE + LOOT)], ["Loot!", "Add a card to your deck.", "Proceed"])
+
 PAEL = [("You must quell your flames.", 0.425, 0.629), ("Father can free you...", 0.407, 0.658), ("Pael's Tears", 0.321, 0.726),
         ("If you end your turn with unspent , gain an additional next turn.", 0.469, 0.755), ("Pael's Tooth", 0.322, 0.814),
         ("Remove 5 cards from your Deck. After each combat, randomly add 1 back Upgraded.", 0.498, 0.844),
