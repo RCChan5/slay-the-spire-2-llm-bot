@@ -671,6 +671,21 @@ def win_rate_note(name: str) -> str:
     return f" [real runs with it: {r[0]:.0f}% won, middle card {r[1]:.0f}%]" if r else ""
 
 
+def block_build_note(offers, deck, build: str, committed_at: int | None) -> str:
+    """Barricade was offered twice in 16 runs and declined twice, and Body Slam was always judged alone (D tier): what the
+    two are worth for this deck. "" if neither matters now."""
+    if committed_at and "barricade" not in build.lower():
+        return ""
+    names, held = {o.name.rstrip("+") for o in offers}, {d.name.rstrip("+") for d in deck.cards}
+    if "Barricade" in names:
+        n = sum(parse(d.text, d.kind).block > 0 and d.name.rstrip("+") != "Defend" for d in deck.cards)
+        return (f"(Barricade is what the block build starts from, and it is rarely offered. The deck has {n} block cards besides "
+                "Defend" + ("; that is enough of a start: take it unless another card is clearly better.)" if n >= 3 else ".)"))
+    if "Body Slam" in names and "Barricade" in held:
+        return "(The deck has Barricade: Body Slam hits for all the block kept from turn to turn. A key card here, whatever its tier.)"
+    return ""
+
+
 def pick_prompt(offers, deck, floor: int, build: str, committed_at: int | None, can_skip: bool, hp: int, max_hp: int,
                 relics: list[str] = (), notes: list[str] = ()) -> str:
     guide = guide_for(build, committed_at, deck)
@@ -695,6 +710,8 @@ def pick_prompt(offers, deck, floor: int, build: str, committed_at: int | None, 
         lines.append(f"- {cx.card_line(o.name)}" + (win_rate_note(o.name) if rates else ""))
     if rates and any(cx.win_rate(o.name) for o in offers):
         lines.append(WIN_RATE_HINT)
+    if note := block_build_note(offers, deck, build, committed_at):
+        lines.append(note)
     if not can_skip:
         lines.append("\nThis offer cannot be skipped: you must pick one card.")
     elif floor >= COMMIT_BY_FLOOR and build == "flexible":

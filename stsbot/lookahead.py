@@ -39,6 +39,7 @@ DEATH = 40  # a death counts as this many HP more than were left
 FOE_HP = 0.45
 PACE = 14  # the damage a usual turn does without Strength; each point of Strength adds HITS to it
 HITS = 2
+KEPT = 0.7  # HP that a point of block kept by Barricade saves later
 POWER_LEFT = 0.05  # by how much a Power whose later effect is not known shortens the rest of the fight
 # The user's rule (run 16): early in a long fight a Power comes first once the block is enough. So many HP it may look worse.
 POWER_FIRST = 6
@@ -382,7 +383,8 @@ class Fight:
                                                         ("Back Attack", f.flank)) if n}
                               | ({"Hardened Shell": f.shell_left} if f.shell else {})))
         return Combat(self.hp, self.max_hp, self.block, self.energy, self.max_energy, self.turn, hand, foes,
-                      statuses={**self.curses, **({"Ringing": 1} if self.ringing else {}),
+                      statuses={**self.curses, **{k: n for k, n in (("Strength", self.strength), ("Weak", self.weak),
+                                                                    ("Barricade", self.keeps_block)) if n}, **({"Ringing": 1} if self.ringing else {}),
                                 **({"Sandpit": self.sandpit} if self.sandpit else {})}, tender=self.tender, double_in=self.double_in,
                       unmovable=bool(self.powers.get("double")), guarded=self.doubled,
                       double_every=self.double_every, double_by=self.double_by, relics=self.relics, attacks=self.attacks, skills=self.skills,
@@ -394,6 +396,8 @@ class Fight:
         name = self.hand.pop(i)
         r = self.rules[name]
         e = self._live(r.effects, name)
+        if e.slam:
+            e = replace(e, damage=int(max(0, self.block + self.strength) * (0.75 if self.weak else 1)))
         hits, cost = e.hits, self.cost(r) or 0
         if r.x_cost:
             hits, self.energy = max(1, e.hits) * self.energy, 0
@@ -406,7 +410,7 @@ class Fight:
         hits = hits * times if e.damage else hits
         gives = e.energy + (e.spent_energy if self.spent else 0) + e.attack_energy * sum(
             self.rules[n].effects.kind == "Attack" for n in self.hand)
-        shield = e.block * times + (e.spent_block if self.spent else 0)
+        shield = e.block * times + (e.spent_block if self.spent else 0) + (self.block if e.doubles_block else 0)
         self.spent |= bool(gone) or r.exhausts
         attacks, skills = self.attacks, self.skills  # before this card
         self.attacks += e.plays * (e.kind == "Attack")
@@ -645,6 +649,8 @@ def still_to_come(f: Fight) -> float:
     usual = FOE_HP * PACE  # HP lost in a usual turn
     block = 0.5 * p.get("mantle", 0) + 2 * bool(p.get("double")) + p.get("ash", 0) / 2
     soft = sum(1 for n in f.lasting if not f.rules[n].powers and not f.rules[n].effects.strength) * POWER_LEFT
+    if f.keeps_block:
+        turns -= min(turns / 2, KEPT * f.block / usual)
     return turns * max(usual / 2, usual - 0.5 * block) * max(0.7, 1 - soft)
 
 

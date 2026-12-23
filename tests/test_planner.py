@@ -246,6 +246,29 @@ check("Dexterity -4: Defend shows 1", is_minus(4, [(1, 5), (4, 8)]), True)
 check("Dexterity +4: Defend shows 9", is_minus(4, [(9, 5)]), False)
 check("with Frail: 5 + 4 gives 6", is_minus(4, [(6, 5)], 0.75), False)
 check("a card whose number was not read says nothing", is_minus(4, [(5, 5)]), None)
+# Body Slam, Entrench and Barricade: the bot knew the build, but its simulator left these cards out
+SLAM = "Deal damage equal to your Block."
+
+
+def block_deck(block, *cards, energy=3, damage=0, **statuses):
+    kinds = {"Body Slam": ("Attack", SLAM, 1), "Entrench": ("Skill", "Double your Block.", 2), "Defend": ("Skill", "Gain 5 Block.", 1),
+             "Barricade": ("Power", "Block is not removed at the start of your turn.", 3), "Strike": ("Attack", "Deal 6 damage.", 1)}
+    hand = [Card(n, kinds[n][2], 0.4, 0.82, effects_for(n, kinds[n][1], kinds[n][0])) for n in cards]
+    return Combat(60, 80, block, energy, 3, 2, hand, [Enemy(150, 150, 0.7, 0.7, damage, 1)], statuses=statuses)
+
+
+def order(c):
+    return [c.hand[a.card].name for a in plan_turn(c).actions]
+
+
+check("Body Slam hits for the block", plan_turn(block_deck(20, "Body Slam")).why, "deal 20, kill 0, take 0 of 0")
+check("with Strength 3 and Weak", plan_turn(block_deck(21, "Body Slam", Strength=3, Weak=1)).why, "deal 18, kill 0, take 0 of 0")
+check("block first, then Body Slam", order(block_deck(0, "Body Slam", "Defend", "Defend"))[-1], "Body Slam")
+check("Entrench before Body Slam", (order(block_deck(20, "Body Slam", "Entrench")), plan_turn(block_deck(20, "Body Slam", "Entrench")).block_after),
+      (["Entrench", "Body Slam"], 40))
+check("with Barricade block is worth having when nothing attacks", order(block_deck(0, "Defend", Barricade=1)), ["Defend"])
+check("without it, it is not", order(block_deck(0, "Defend")), [])
+
 from stsbot.cards import doubled_digit  # noqa: E402
 
 check("Strength 13 when the attacks show +3", doubled_digit(13, [(9, 6), (11, 8)]), 3)
