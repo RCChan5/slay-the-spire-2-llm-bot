@@ -24,7 +24,7 @@ POWER_VALUE = 7.0
 STRENGTH_VALUE = 3.0
 DRAW_VALUE = 1.5
 BEHIND = 1.5  # Back Attack: an enemy behind the player hits this much harder
-CRAB_RAGE = 5, 99  # Strength and block that one of the two crabs gains when the other dies
+CRAB_RAGE = 6, 99  # Strength and block that one of the two crabs gains when the other dies
 # The Insatiable: what it counts (as score) when so many turns are left before the player is eaten, once this turn is over
 PIT_COST = {0: 5000.0, 1: 150.0, 2: 40.0, 3: 10.0}
 WAKE_COST = 15.0  # for each quiet turn that is lost by waking an enemy (Asleep: it wakes when it loses HP)
@@ -112,9 +112,11 @@ def _face(foes: list[_Foe], target: int | None) -> None:
     pair = [f for f in foes if f.flank and f.hp > 0]
     front = pair[0] if len(pair) == 1 else foes[target] if target is not None and foes[target].flank else None
     for f in pair if front is not None else ():
-        if f is front and f.behind:
+        if f.behind is None:  # either way is as likely, so what is read is right or off by the 50%
+            f.incoming = round(f.incoming * ((1 + 1 / BEHIND) / 2 if f is front else (1 + BEHIND) / 2))
+        elif f is front and f.behind:
             f.incoming = round(f.incoming / BEHIND)
-        elif f is not front and f.behind is False:
+        elif f is not front and not f.behind:
             f.incoming = int(f.incoming * BEHIND)
         f.behind = f is not front
 

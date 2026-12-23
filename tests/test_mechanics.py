@@ -170,7 +170,7 @@ crab = monster("crab", [("Crab Rage", 1)])
 a, b = la.Foe(crab, 6, 200), la.Foe(crab, 180, 200)
 w = world(a, b)
 w.hurt(a, 6)
-check("turns ahead: the other one gains Strength and block", (b.strength, b.block), (5, 99))
+check("turns ahead: the other one gains Strength and block", (b.strength, b.block), (6, 99))
 
 # ---------- Slow
 c = fight([bludgeon(), anger(), anger()], foe(200, Slow=1))
@@ -225,7 +225,20 @@ def crabs(facing, cards):
 c = crabs(1, [strike(), defend(), defend()])  # the big attack comes from behind: 30 with its 50%
 check("turn to the one with the big attack", [a.target for a in plan_turn(c).actions if a.target is not None], [0])
 check("its attack is then a third less, the other's half more", "take 19" in plan_turn(c).why, True)
-check("not known which way: the numbers stay", "take 26" in plan_turn(crabs(None, [strike(), defend(), defend()])).why, True)
+check("not known which way: still the big one", [a.target for a in plan_turn(crabs(None, [strike(), defend(), defend()])).actions
+                                                if a.target is not None], [0])
+check("the last card turns the player to the bigger attack, on either side", [
+    [a.target for a in plan_turn(c).actions if a.target is not None][-1]
+    for big in (0, 1) for facing in (None, 0, 1)
+    for c in [fight([strike(), strike(), strike()], *(foe(h, 30 if i == big else 8, x=x, Back_Attack=1, Crab_Rage=1)
+                                                      for i, (h, x) in enumerate(((150, 0.18), (150, 0.82)))))]
+    if not setattr(c, "facing", facing)], [0, 0, 0, 1, 1, 1])
+c = crabs(1, [strike(), strike(), defend()])
+best = plan_turn(c)
+away = {"plan": [{"card": "Strike", "target": 1}, {"card": "Strike", "target": 2}]}
+back = {"plan": [{"card": "Strike", "target": 2}, {"card": "Strike", "target": 1}]}
+check("Qwen4's plan that ends facing the small attack is sent back once, the other way round is taken",
+      [brain._fight_answer(c, p, best, n, [])[0] is None for p, n in ((away, 0), (away, 1), (back, 0))], [True, False, False])
 CLAW = monster("claw", [("Back Attack", 1)], [{"id": "HIT", "damage": 10, "intents": ["SingleAttack"]}],
                {"initial": "HIT", "states": {"HIT": {"type": "move", "next": "HIT"}}})
 a, b = la.Foe(CLAW, 100, 100, "HIT"), la.Foe(CLAW, 100, 100, "HIT")

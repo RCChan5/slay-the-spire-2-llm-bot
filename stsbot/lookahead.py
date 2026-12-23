@@ -286,9 +286,11 @@ class Fight:
         front = pair[0] if len(pair) == 1 else front if front in pair else None
         if front is None or front is self.facing:
             return
-        for f in pair if self.facing is not None else ():  # the numbers on screen were for the other side
+        for f in pair:  # the numbers on screen were for the other side, or it is not known for which (as in the planner)
+            by = (1 / BEHIND if f is front else BEHIND) if self.facing is not None else (
+                (1 + 1 / BEHIND) / 2 if f is front else (1 + BEHIND) / 2)
             if f.shown:
-                f.shown = (round(f.shown[0] / BEHIND) if f is front else int(f.shown[0] * BEHIND), f.shown[1])
+                f.shown = (round(f.shown[0] * by), f.shown[1])
         self.facing = front
 
     def relic_hits(self, g: Gain) -> None:

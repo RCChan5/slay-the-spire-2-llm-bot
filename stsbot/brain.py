@@ -23,7 +23,7 @@ from .review import learned_rules
 from . import giant, ideas, llm
 from .cards import parse
 from .events import curses_in, hidden
-from .planner import Action, Plan, describe, plan_with
+from .planner import BEHIND, Action, Plan, describe, plan_with
 from .screen import Combat
 from . import shop as sh
 
@@ -256,7 +256,7 @@ def _power_lines(e, name: str, c: Combat) -> list[str]:
         out.append("   SLOW: each card you play this turn makes your later attacks hit it 10% harder. Play cheap cards and block "
                    "first and the biggest attack LAST.")
     if s.get("Crab Rage") and sum(o.hp > 0 for o in c.enemies) > 1:
-        out.append("   CRAB RAGE: when one of the two dies, the other gains 5 Strength for good and 99 block for this turn. Wear both "
+        out.append("   CRAB RAGE: when one of the two dies, the other gains 6 Strength for good and 99 block for this turn. Wear both "
                    "down, and make the killing hit the last attack of a turn.")
     if s.get("Back Attack") and sum(o.hp > 0 for o in c.enemies) > 1:
         at = None if c.facing is None else "in FRONT of you" if c.enemies[c.facing] is e else "BEHIND you"
@@ -502,6 +502,29 @@ def _eaten(c: Combat, plan: list, fallback: Plan) -> str:
     return way_out.name
 
 
+def _wrong_way(c: Combat, plan: list, fallback: Plan) -> str:
+    """Back Attack: what to say about a plan whose last aimed card leaves the bigger attack behind the player, "" if there
+    is nothing to say. The simulator's own best turn may do so for a reason (a kill, block that is worth more)."""
+    pair = [i for i, e in enumerate(c.enemies) if e.hp > 0 and "Back Attack" in e.statuses]
+    if len(pair) < 2:
+        return ""
+    front = {i: c.enemies[i].incoming / (BEHIND if c.facing not in (None, i) else 1) for i in pair}
+    big, small = sorted(pair, key=lambda i: -front[i])[:2]
+    aims = []
+    for s in plan:
+        i = _match_card(str(s.get("card", "")), c, 99) if isinstance(s, dict) and s.get("card") else None
+        if i is not None and c.hand[i].effects and c.hand[i].effects.needs_target:
+            try:
+                aims.append(int(s.get("target") or 0) - 1)
+            except (TypeError, ValueError):
+                pass
+    ours = [a.target for a in fallback.actions if a.target is not None]
+    if not aims or aims[-1] != small or front[big] - front[small] < 4 or not ours or ours[-1] != big:
+        return ""
+    return (f"\n\nThe last card aimed at an enemy goes to enemy {small + 1}, so enemy {big + 1}, with the bigger attack, hits you "
+            f"from BEHIND for 50% more. Choose again: the same cards if you like, but aim the LAST one at enemy {big + 1}.")
+
+
 def _wasted_block(c: Combat, e) -> bool:
     """A card that only gives block, played when nothing attacks and an attack could be played instead."""
     if e is None or not e.block or sum(en.incoming for en in c.enemies if en.hp > 0) > 0:
@@ -581,6 +604,8 @@ def _fight_answer(c: Combat, ans, fallback: Plan, attempt: int, potions) -> tupl
             if attempt == 0 and (way_out := _eaten(c, plan, fallback)):
                 return None, (f"\n\nWith this plan you are EATEN by the Sandpit at the end of this turn and lose the run. "
                               f"Choose again and start with {way_out}.")
+            if attempt == 0 and (turn := _wrong_way(c, plan, fallback)):
+                return None, turn
             alive = [j for j, en in enumerate(c.enemies) if en.hp > 0]
             t = None
             if e is not None and e.needs_target and alive:
