@@ -43,7 +43,7 @@ from .review import review_last_run
 from .mapfull import team_mark
 from .ding import ding
 from .devshots import ShopCapture
-from . import giant, ideas, lookahead, solo, unstick
+from . import giant, ideas, lookahead, priority, solo, unstick
 from . import runlog
 from .foresee import Foresight, Seen
 from .relicrules import rules as relic_rules
@@ -68,7 +68,7 @@ from .events import CURSE_GIVEN, best_option, option_hp_cost, read_options
 from .ocr import Line
 from .route import RunInfo, choose_room
 from .run import Run, read_top_bar
-from .screen import (DIGITS, FRAC, Card, Combat, Enemy, assign_intents, join_text, parse_intent_tooltip,
+from .screen import (DIGITS, FRAC, INTENT, Card, Combat, Enemy, assign_intents, join_text, parse_intent_tooltip,
                      last_row, read_card_choice, read_combat, screen_kind, settle_slots)
 from .status import StatusBook, icon_center, name_from_tooltip, red_icon
 from .window import GameWindow, bring_to_front, find_game, find_settled, grab, is_foreground
@@ -95,6 +95,8 @@ REWARD_KINDS = ("loot", "card_choice", "campfire", "upgrade_select", "remove_sel
 UNKNOWN_SECS = 12.0  # the same for a screen the bot has no step for: nothing else will move it on
 TEAM_WAIT = 15.0  # seconds to wait for a teammate's vote on the map
 TEAM_MIN = 120  # changed colourful pixels around a room that count as a vote mark
+NEAR_DEATH = 10  # HP left after the enemies' attacks at which ending the turn is thought over once more
+SAME_STRIP = 40  # of 255: status icons whose pixels all changed less than this since the last look are the same
 REST = (0.5, 0.3)  # where the pointer waits, away from cards and tooltips
 # Player statuses that change the numbers printed on cards (others, like Flame Barrier, do not).
 TEXT_STATUSES = {"Strength", "Weak", "Frail", "Dexterity", "Vigor", "?"}
@@ -188,6 +190,12 @@ class Stuck(Exception):
 def around_intent(nx: float, ny: float) -> tuple[float, float, float, float]:
     """Where the tooltip of an intent number is, on both sides of it. At the left edge (Crusher) it is wide and low."""
     return (nx - 0.3, nx + 0.3, ny - 0.15, ny + 0.2) if nx > 0.35 else (nx - 0.3, nx + 0.37, ny - 0.15, ny + 0.26)
+
+
+def intents_region(enemies) -> tuple[float, float, float, float]:
+    """The part of the screen where the enemies' intent numbers can be (see assign_intents), with room to spare."""
+    return (max(0, min(e.x for e in enemies) - 0.12), min(1, max(e.x for e in enemies) + 0.12),
+            0.12, min(0.665, max(e.y for e in enemies) - 0.06))
 
 
 BOSS_DX = 0.028  # the boss's picture is this far right of the floor number (measured on the Mac at 1867x1050)
@@ -299,6 +307,8 @@ class Bot:
         # Speed: reads reused while nothing they depend on changed (see enrich and step).
         self.slot_cache: dict[tuple, list] = {}  # (turn, enemy x, hp, block) -> status stack numbers
         self.clear_intents: dict[tuple, tuple[int, int]] = {}  # (turn, enemy x) -> (damage, hits) last read for sure
+        self.intent_seen: dict[tuple, tuple] = {}  # (turn, enemy x) -> (place, attack or not, damage, hits) of its intent
+        self.strips: dict[float, tuple] = {}  # x -> (picture of the status icons there, what was read)
         self.intent_read: tuple | None = None  # (key, digits) of the last intents read
         self.intent_retry: int | None = None  # the turn whose missing intents were looked at again
         self.reuse: tuple | None = None  # (time, img, lines, W, H) read right after a card play
@@ -462,6 +472,7 @@ class Bot:
         self.watch.turn = self.watch.ended = None  # or turns
         self.intent_cache.clear()
         self.clear_intents.clear()
+        self.intent_seen.clear()
         self.say("resumed")
         self.log(kind="resume")
         set_state("playing")
@@ -472,7 +483,10 @@ class Bot:
 
     def move(self, fx, fy):
         self.guard()
-        inputs.move(self.win, fx, fy)
+        x, y = self.pointer()
+        tx, ty = self.win.to_screen(fx * self.win.width, fy * self.win.height)
+        if abs(x - tx) > 1 or abs(y - ty) > 1:  # else it is there already
+            inputs.move(self.win, fx, fy)
         self.remember_pointer()
 
     def frame(self) -> np.ndarray:
@@ -627,6 +641,19 @@ class Bot:
             out.append((l.text.strip(), x0 + l.center[0] / W, y0 + l.center[1] / H))
         return out
 
+    def read_strip(self, img, x: float) -> list:
+        """The numbers under the health bar at x. A strip that looks the same as at the last look is not read again: a
+        number that changed differs strongly in some pixels, a glow or a moving background only a little."""
+        x0, x1, y0, y1 = max(0, x - 0.1), min(1, x + 0.1), 0.71 if x > 0.21 else 0.69, 0.77
+        H, W = img.shape[:2]
+        now = img[int(y0 * H):int(y1 * H), int(x0 * W):int(x1 * W)]
+        before = self.strips.get(round(x, 2))
+        if before and before[0].shape == now.shape and before[1] == x and int(cv2.absdiff(before[0], now).max()) < SAME_STRIP:
+            return before[2]
+        read = self.crop_read(img, x0, x1, y0, y1, 3.0)
+        self.strips[round(x, 2)] = (now.copy(), x, read)
+        return read
+
     def tooltip(self, fx, fy, region, min_wait: float = 0.15) -> str:
         """Hover a point and read the text in region (x0, x1, y0, y1 fractions)."""
         self.move(fx, fy)
@@ -644,7 +671,10 @@ class Bot:
         if c.enemies:
             key = (c.turn, tuple((round(e.x, 2), e.hp, e.block) for e in c.enemies))
             if self.intent_read is None or self.intent_read[0] != key:
-                self.intent_read = (key, self.crop_read(img, max(0, min(0.45, *(e.x - 0.12 for e in c.enemies))), 1.0, 0.12, 0.665, 2.0))
+                sure = self.intent_read is not None  # no card that changes intents was played since
+                self.intent_read = (key, self.crop_read(img, *intents_region(c.enemies), 2.0))
+                if sure and self.play:
+                    self.drop_popups(img, c, self.intent_read[1])
             assign_intents(c.enemies, self.intent_read[1])
         owners = [(c.player_x, c)] + [(e.x, e) for e in c.enemies]
         for x, who in owners:
@@ -654,7 +684,7 @@ class Bot:
             if key is not None and key in self.slot_cache:
                 who.status_slots.extend(self.slot_cache[key])
                 continue
-            for t, fx, fy in self.crop_read(img, max(0, x - 0.1), min(1, x + 0.1), 0.71 if x > 0.21 else 0.69, 0.77, 3.0):
+            for t, fx, fy in self.read_strip(img, x):
                 if who is c and fy - c.player_y < 0.02:
                     continue  # the block number, read a second time beside the bar
                 if DIGITS.match(t) and int(t) < 100:  # stacks are small; a big number is a misread
@@ -760,7 +790,31 @@ class Bot:
                 e.intent_damage, e.intent_hits = dmg, hits
             if e.intent_attack:
                 self.clear_intents[who] = (e.intent_damage, e.intent_hits)
+            if e.intent_attack is not None:
+                self.intent_seen[who] = ((nx, ny), e.intent_attack, e.intent_damage, e.intent_hits)
         return hovered
+
+    def drop_popups(self, img, c: Combat, digits: list) -> None:
+        """Take numbers that are no intents out of `digits` without hovering: the damage of the bot's own hits floats above
+        an enemy for a moment, and each one cost two hovers and a wait (5 s instead of 2). An enemy's intent stays in its
+        place while the turn lasts, so a number elsewhere, with no red icon beside it, is none. If the intent itself is
+        hidden, what was read for sure earlier this turn counts. Not for enemies that a hit can stun: their intent changes."""
+        for e in c.enemies:
+            seen = self.intent_seen.get((c.turn, round(e.x, 2)))
+            if seen is None or e.hp <= 0 or any(k[1] == e.max_hp and abs(k[0] - e.x) < 0.04
+                                                for k in (*self.watch.above, *self.watch.stunned)):
+                continue
+            place, attack, dmg, hits = seen
+            near = [d for d in digits if INTENT.match(d[0]) and abs(d[1] - e.x) < 0.07 and 0.12 < d[2] < e.y - 0.08]
+            there = [d for d in near if abs(d[1] - place[0]) < 0.02 and abs(d[2] - place[1]) < 0.03]
+            away = [d for d in near if d not in there]
+            if not away or any(red_icon(img, d[1], d[2]) for d in away):
+                continue
+            for d in away:
+                digits.remove(d)
+            if not there and attack:
+                e.intent_pos, e.intent_attack, e.intent_damage, e.intent_hits = place, True, dmg, hits
+                self.intent_cache[(c.turn, round(e.x, 2), dmg)] = (attack, dmg, hits)
 
     def look_past_popup(self, c: Combat, e) -> None:
         """A number above an enemy that is no intent (not red, no tooltip): look for the real one once it is gone.
@@ -794,7 +848,7 @@ class Bot:
         pause(0.5)
         img = self.frame()
         self.intent_read = None
-        assign_intents(c.enemies, self.crop_read(img, max(0, min([0.45] + [e.x - 0.12 for e in c.enemies])), 1.0, 0.12, 0.665, 2.0))
+        assign_intents(c.enemies, self.crop_read(img, *intents_region(c.enemies), 2.0))
         if self.intent_details(img, c):
             self.move(*REST)
             pause(0.2)
@@ -1458,6 +1512,14 @@ class Bot:
                 match = difflib.get_close_matches(card.name, known, n=1, cutoff=0.75)
                 if match:
                     card.name = match[0]
+        if self.play and self.turn_is_over(c):
+            names = [self.name_cache.get((round(e.x, 2), e.max_hp), "") for e in c.enemies]
+            self.watch.traits(c, [cx.monster(n) if n and cx.available() else None for n in names], self.state.ascension or 0)
+            self.say(c.summary())
+            self.say("  nothing left to play: end turn")
+            self.log(kind="turn_over", turn=c.turn, state=c.summary())
+            self.end_turn(c)
+            return True
         t0 = time.time()
         names: list[str] = []
         if self.play and self.use_llm:
@@ -1652,19 +1714,46 @@ class Bot:
             self.say("  time: " + ", ".join(f"{k} {v:.1f}s" for k, v in self.times.items()))
             self.log(kind="timing", **{k: round(v, 2) for k, v in self.times.items()})
         else:
-            self.guard()
-            inputs.click(self.win, *END_TURN)
-            self.state.notes.turn_ended(c.turn)
-            self.watch.end_turn(c)
-            self.state.save()
-            self.remember_pointer()
-            self.move(*REST)
-            self.turns_played += 1
-            self.intent_cache.clear()
-            self.clear_intents.clear()
-            self.intent_read = None
-            pause(1.0)
+            self.end_turn(c)
         return True
+
+    def turn_is_over(self, c: Combat) -> bool:
+        """No card in hand can be played and no potion is worth a thought: the turn can end without reading the enemies'
+        numbers again and without asking the LLM (that took 2 to 4 s, on nearly every turn). Only after a card was played
+        this turn, so the enemies have been looked at; when anything is unclear the answer is no."""
+        if not self.watch.cards or self.belt is None:
+            return False
+        q = self.fight_queue
+        if self.belt:
+            if not (q and q["turn"] == c.turn and not q["potions"]):
+                return False  # with potions: only if there was no reason to use one when this turn was planned
+            before = self.last_fight
+            if before is None or before.turn != c.turn or c.hp <= NEAR_DEATH + max(
+                    0, sum(e.incoming for e in before.enemies if e.hp > 0) - c.block):
+                return False  # nor if the turn went worse than planned and one may be needed to live
+        for card in c.hand:
+            if (c.turn, card.name) in self.blocked or card.cost is not None and card.cost > c.energy:
+                continue
+            known = cx.card(card.name) if card.cost is None and cx.available() else None
+            if not (known and parse(known.get("text") or "", str(known.get("type", "")).title()).unplayable):
+                return False
+        return True
+
+    def end_turn(self, c: Combat) -> None:
+        self.guard()
+        inputs.click(self.win, *END_TURN)
+        self.state.notes.turn_ended(c.turn)
+        self.watch.end_turn(c)
+        self.state.save()
+        self.remember_pointer()
+        self.move(*REST)
+        self.turns_played += 1
+        self.fight_queue = None
+        self.intent_cache.clear()
+        self.clear_intents.clear()
+        self.intent_seen.clear()
+        self.intent_read = None
+        pause(1.0)
 
     # ---------- rewards
     def loot_step(self, lines, W, H, img=None) -> bool:
@@ -3006,6 +3095,8 @@ class Bot:
 
     # ---------- main loop
     def run(self):
+        if trouble := priority.normal():
+            self.say(trouble)
         self.win = find_game()
         if self.win is None:
             sys.exit("Slay the Spire 2 is not running.")
@@ -3135,6 +3226,8 @@ class Bot:
             self.fighting, self.belt = False, None  # and so is the belt
             self.intent_cache.clear()  # keyed by turn: the last fight's must not answer for this one
             self.clear_intents.clear()
+            self.intent_seen.clear()
+            self.strips.clear()
             self.shell_seen = None
             self.minus.clear()
             self.eruption = giant.Eruption()
