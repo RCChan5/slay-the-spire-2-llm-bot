@@ -201,11 +201,18 @@ def around_intent(nx: float, ny: float) -> tuple[float, float, float, float]:
     return (nx - 0.3, nx + 0.3, ny - 0.15, ny + 0.2) if nx > 0.35 else (nx - 0.3, nx + 0.37, ny - 0.15, ny + 0.26)
 
 
-def strip_region(x: float, others=()) -> tuple[float, float, float, float]:
-    """Where the status icons under the health bar at x are: they start at its left end. others: where the others stand.
-    A big enemy's bar is up to 0.29 wide, and none of the Waterfall Giant's icons was read for a whole fight (run 18)."""
-    wide = others and all(o > x or x - o > 0.26 for o in others)
-    return max(0, x - (0.16 if wide else 0.1)), min(1, x + 0.1), 0.71 if x > 0.21 else 0.69, 0.77
+def strip_region(x: float) -> tuple[float, float, float, float]:
+    """Where the status icons under the health bar at x are."""
+    return max(0, x - 0.1), min(1, x + 0.1), 0.71 if x > 0.21 else 0.69, 0.77
+
+
+def far_left(x: float, others=()) -> tuple[float, float, float, float] | None:
+    """Where the first icons of a big enemy are: they start at the left end of its bar, which is up to 0.29 wide, and none of
+    the Waterfall Giant's was read for a whole fight (run 18). others: where the others stand; None if one is too near. A
+    crop of the usual size: in one wider crop the reader lost 13 single digits on 205 saved bars."""
+    if not others or x < 0.21 or any(o <= x and x - o <= 0.26 for o in others):
+        return None
+    return x - 0.18, x + 0.02, 0.71, 0.77
 
 
 def long_row(x: float, bar_y: float, enemies=()) -> tuple[float, float, float, float]:
@@ -354,7 +361,7 @@ class Bot:
         self.last_two: tuple | None = None  # the last two pictures of settled_frame, 0.15 s apart
         self.ahead: Ahead | None = None  # reads begun early (off unless the switch "ahead" is on)
         self.intent_seen: dict[tuple, tuple] = {}  # (turn, enemy x) -> (place, attack or not, damage, hits) of its intent
-        self.strips: dict[float, tuple] = {}  # x -> (picture of the status icons there, what was read)
+        self.strips: dict = {}  # x, or what else is read there -> (picture of the status icons there, what was read)
         self.intent_read: tuple | None = None  # (key, digits) of the last intents read
         self.intent_retry: int | None = None  # the turn whose missing intents were looked at again
         self.reuse: tuple | None = None  # (time, img, lines, W, H) read right after a card play
@@ -706,14 +713,22 @@ class Bot:
     def read_strip(self, img, x: float, others=()) -> list:
         """The numbers under the health bar at x. A strip that looks the same as at the last look is not read again: a
         number that changed differs strongly in some pixels, a glow or a moving background only a little."""
-        x0, x1, y0, y1 = strip_region(x, others)
+        read = self.same_strip(img, round(x, 2), strip_region(x))
+        left = far_left(x, others)
+        if left is not None:
+            read = [r for r in self.same_strip(img, (round(x, 2), "left"), left)
+                    if x - 0.165 < r[1] < x - 0.08 and all(abs(r[1] - o[1]) > 0.012 for o in read)] + read
+        return read
+
+    def same_strip(self, img, key, region) -> list:
+        x0, x1, y0, y1 = region
         H, W = img.shape[:2]
         now = img[int(y0 * H):int(y1 * H), int(x0 * W):int(x1 * W)]
-        before = self.strips.get(round(x, 2))
-        if before and before[0].shape == now.shape and before[1] == x and int(cv2.absdiff(before[0], now).max()) < SAME_STRIP:
+        before = self.strips.get(key)
+        if before and before[0].shape == now.shape and before[1] == region and int(cv2.absdiff(before[0], now).max()) < SAME_STRIP:
             return before[2]
-        read = self.crop_read(img, x0, x1, y0, y1, 3.0)
-        self.strips[round(x, 2)] = (now.copy(), x, read)
+        read = self.crop_read(img, *region, 3.0)
+        self.strips[key] = (now.copy(), region, read)
         return read
 
     def whole_row(self, img, c: Combat) -> None:

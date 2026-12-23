@@ -711,8 +711,13 @@ for p in (pic, pic + 20, pic, changed, changed):
     b7.read_strip(p, 0.2)
 check("status icons are read again only when a number changed", len(reads), 2)
 
-check("a big enemy's icons start far left of its middle; beside another enemy the crop stays narrow",
-      [round(botmod.strip_region(0.764, o)[0], 3) for o in ([0.25], [0.25, 0.55], [0.25, 0.9], [])], [0.604, 0.664, 0.604, 0.664])
+check("a big enemy's icons start far left of its middle; beside another enemy nothing is read there",
+      [botmod.far_left(0.764, o) and round(botmod.far_left(0.764, o)[0], 3) for o in ([0.25], [0.25, 0.55], [0.25, 0.9], [])],
+      [0.584, None, 0.584, None])
+b7.strips = {}
+b7.crop_read = lambda img, x0, *a: [("21", 0.62, 0.74), ("9", 0.668, 0.74), ("7", 0.59, 0.74)] if x0 < 0.6 else [("2", 0.67, 0.74)]
+check("both crops together: no number twice, none from outside the bar", b7.read_strip(pic, 0.764, [0.25]),
+      [("21", 0.62, 0.74), ("2", 0.67, 0.74)])
 
 # ---------- the player's long row of icons (the Queen, run 20: a low bar and about 8 icons, 3 of them read)
 b8, regions = Bot.__new__(Bot), []
