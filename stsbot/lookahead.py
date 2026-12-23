@@ -289,8 +289,8 @@ class Fight:
             self.hp -= 1
             self.gain_block(self.powers["mantle"])
             self.bled()
-        if self.powers.get("inferno"):
-            self.hp -= 1
+        if n := self.powers.get("inferno"):
+            self.hp -= math.ceil(n / 9)  # 1 for each copy in play (6 or 9 each): 15 took 2 HP (run 22)
             self.bled()
         cards = 5 + self.next_draw - self.curses.get("Mind Rot", 0)
         self.next_energy = self.next_draw = 0

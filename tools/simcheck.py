@@ -102,7 +102,7 @@ def steps(paths: list[Path]) -> list[Step]:
                     out.append(Step(c, r["t"], r.get("cards") or {}, r.get("plan", ""), "end turn" if kind == "turn_over" else "",
                                     names=names, relics=relics, floor=floor, ascension=ascension, bare=kind == "turn_over"))
             elif kind == "new_run" and last is None:
-                ascension = r.get("ascension") or 0
+                ascension = int(r.get("ascension") or 0)
             elif kind == "relics":
                 relics = r["relics"]
             elif last is None:
@@ -119,7 +119,7 @@ def steps(paths: list[Path]) -> list[Step]:
             elif kind in CHOOSES:
                 last.spoiled = last.spoiled or "cards were chosen"
             elif kind in ("new_run", "game_over"):
-                ascension = r.get("ascension", ascension) or 0
+                ascension = int(r.get("ascension", ascension) or 0)
                 last.spoiled = "the run ended"
     return out
 
@@ -172,7 +172,8 @@ def this_turn(c: Combat, name: str, target: int | None) -> int | None:
     if h is None or h.effects is None or h.effects.exhausts_hand or h.effects.attack_energy:
         return None
     options: list = []
-    plan_turn(replace(c, hand=[h], reflect=0), options)
+    now = replace(c.relics, seventh_all=0, shield_one=0, empty_all=0)  # these hit at the end of the turn
+    plan_turn(replace(c, hand=[h], reflect=0, relics=now), options)
     # what comes at the end of the turn anyway (relics) is in both numbers
     idle = next((int(m.group(1)) for p in options if not p.actions and (m := re.match(r"deal (-?\d+)", p.why))), 0)
     for p in options:
@@ -306,6 +307,15 @@ class Tally:
             self.off.append({"error": err, "real": real, "about": about, **why})
         return err
 
+    def late(self) -> None:
+        """The last two cards are off by the same, one up and one down: the screen between them still showed the old HP."""
+        a, b = self.errors[-2:] if len(self.errors) > 1 else (0, 0)
+        if abs(a) >= 5 and a * b < 0 and abs(a + b) <= 2 and len(self.off) > 1:
+            for x in self.off[-2:]:
+                self.causes[x["cause"]] -= 1
+                x["cause"] = "the screen was read before the HP had changed"
+                self.causes[x["cause"]] += 1
+
     def line(self) -> str:
         n = len(self.errors)
         if not n:
@@ -411,6 +421,8 @@ def run(all_steps: list[Step]) -> dict:
             err = card.add([start - sum(x[0]) for x in told], real, s.did, rnd, why, lambda: misread_hp(hp, s.c, b.c, later)
                            or unread_vulnerable(c, names, s.did, s.target, real))
             by_card[s.did].append(err)
+            if i and ts[i - 1].did not in ("", "end turn"):
+                card.late()
             if err and card.off[-1]["cause"] != "open":
                 bad = bad or card.off[-1]["cause"]
             own.add([x[2] for x in told], b.c.block, s.did, rnd, why)
@@ -424,6 +436,8 @@ def run(all_steps: list[Step]) -> dict:
                     hp if start - sum(hp) == n else [e.hp - (n if j == (s.target or 0) else 0) for j, e in enumerate(s.c.enemies)],
                     s.c, b.c, later) or unread_vulnerable(c, names, s.did, s.target, real))
                 by_now[s.did].append(err)
+                if i and ts[i - 1].did not in ("", "end turn"):
+                    now.late()
         tops = [e.max_hp for e in ts[0].c.enemies]
         if len(set(tops)) < len(tops) and len(ts[-1].c.enemies) < len(tops):
             whole = whole or "one of several alike died: which one is not in the log"
