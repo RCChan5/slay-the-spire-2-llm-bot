@@ -43,8 +43,11 @@ class Line:
 OUT_OF = re.compile(r"^(\d{1,3})\s*%\s*(\d{1,3})$")
 WHOLE_SCREEN = 1200  # pixels; pictures at least this wide are the whole window, not a crop
 KNOWN_CROPS = 600  # a look at a fight asks for up to about 200
-READERS = 4  # with the switch "readers": groups of crops read at the same time, by one loaded model
-READER_THREADS = 1  # processor threads of each of them
+# With the switch "readers": groups of crops read at the same time by one loaded model, and the processor threads of each.
+# STSBOT_READERS=6x1 sets both (what is fastest depends on the machine: python -m tools.speedcheck --readers).
+READERS, READER_THREADS = 4, 1
+if m := re.fullmatch(r"([1-8])x([1-8])", os.environ.get("STSBOT_READERS", "")):
+    READERS, READER_THREADS = int(m[1]), int(m[2])
 _threads: int | None = None  # threads of the model being loaded; None: ONNX Runtime decides
 
 
