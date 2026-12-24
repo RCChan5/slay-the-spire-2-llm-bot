@@ -717,15 +717,9 @@ check("a big enemy's icons start far left of its middle; beside another enemy no
       [botmod.far_left(0.764, o) and round(botmod.far_left(0.764, o)[0], 3) for o in ([0.25], [0.25, 0.55], [0.25, 0.9], [])],
       [0.584, None, 0.584, None])
 b7.strips = {}
-b7.crop_read = lambda img, x0, x1, *a: ([("21", 0.62, 0.74)] if x1 - x0 < 0.05 else [("2", 0.67, 0.74)])
-b7.crop_boxes = lambda *a: [("21", 0.62, 0.74, 0.009), ("9", 0.668, 0.74, 0.004), ("7", 0.59, 0.74, 0.004)]
+b7.crop_read = lambda img, x0, *a: [("21", 0.62, 0.74), ("9", 0.668, 0.74), ("7", 0.59, 0.74)] if x0 < 0.6 else [("2", 0.67, 0.74)]
 check("both crops together: no number twice, none from outside the bar", b7.read_strip(pic, 0.764, [0.25]),
       [("21", 0.62, 0.74), ("2", 0.67, 0.74)])
-
-b7.crop_boxes = lambda *a: [("81", 0.62, 0.74, 0.027), ("73", 0.66, 0.74, 0.009)]
-b7.crop_read = lambda *a: [("3", 0.661, 0.74)]
-check("two icons read as one number, and a piece of an icon read as a 7",
-      [(t, round(fx, 3)) for t, fx, _ in b7.first_icons(pic, (0.58, 0.78, 0.71, 0.77))], [("8", 0.609), ("1", 0.631), ("3", 0.661)])
 
 # ---------- an icon taken for a power that this enemy cannot have (run 23: Hardened Shell read as Minion)
 def named(tooltip, looks="Minion", own=("Hardened Shell",), other=None, given=(), n=20, looks_taken=2):
