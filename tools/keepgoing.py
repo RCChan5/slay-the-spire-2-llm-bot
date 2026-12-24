@@ -341,6 +341,8 @@ def watch() -> None:
                 if what:
                     say(f"{what}: {why}")
                 if what == "end":
+                    from stsbot import llm
+                    llm.unload()  # the user closed the game: Ollama would hold the model for another 30 minutes
                     return
                 if what in ("start", "give up") and k.returned and not own_run():
                     say("  the game was opened again after its crash, but it does not show the bot's own run; left alone")
