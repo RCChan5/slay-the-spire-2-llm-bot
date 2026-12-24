@@ -9,9 +9,11 @@ the main menu) is never offered.
 from __future__ import annotations
 
 import base64
+import difflib
 import json
 import re
 import time
+from collections import Counter
 from pathlib import Path
 
 import cv2
@@ -33,7 +35,8 @@ SYSTEM = """You help a bot that plays Slay the Spire 2 through the mouse. It is 
 for a while, or its last clicks did nothing. Look at the screenshot and the list of things it can press, and
 choose the one most likely to move the game on (a confirm or proceed button, the choice the screen asks for,
 closing an open window). If the screen asks to choose a card ("Choose a card to ..."), press one of the cards
-(its name), not End Turn or Skip: the game waits for the choice. If it asks for several ("Choose 2 cards to ..."),
+(its name), not End Turn or Skip: the game waits for the choice. Cards that lie open with a check mark beside them are
+already chosen: press the check mark. If it asks for several ("Choose 2 cards to ..."),
 press different cards one after the other, never one already pressed (that takes it back), then the check mark. Do not choose anything that would end or
 abandon the run.
 
@@ -58,7 +61,21 @@ def candidates(lines, W: int, H: int, kind: str = "") -> list[tuple[str, tuple[f
     return out[:60]
 
 
-def ask(img, lines, why: str, tried: list[str], kind: str = "") -> tuple[tuple[float, float] | str | None, str, str]:
+def alike(a: tuple, b: tuple) -> bool:
+    """Whether two reads (kind, texts) show the same screen: small text is read a little differently each time, so that
+    an unknown screen looked new at every look, and help came after 90 s instead of 12 (run 25)."""
+    if a[0] != b[0] or not a[1] or not b[1]:
+        return a == b
+    left, same = list(b[1]), 0
+    for t in a[1]:
+        near = next((x for x in left if x == t), None) or next(iter(difflib.get_close_matches(t, left, 1, 0.7)), None)
+        if near is not None:
+            left.remove(near)
+            same += len(t)
+    return same >= 0.85 * max(sum(map(len, a[1])), sum(map(len, b[1])))
+
+
+def ask(img, lines, why: str, tried: list[str], kind: str = "", before: list[str] = ()) -> tuple[tuple[float, float] | str | None, str, str]:
     """(what to press, its description, the model's reason); None if the model gave no usable answer."""
     if trouble := llm.problem():
         return None, "", trouble
@@ -69,6 +86,8 @@ def ask(img, lines, why: str, tried: list[str], kind: str = "") -> tuple[tuple[f
     pic = base64.b64encode(buf.tobytes()).decode() if ok else None
     user = (f"Why it seems stuck: {why}\n"
             + (f"Already pressed, and the screen is still there: {'; '.join(tried)}\n" if tried else "")
+            + ("Pressed earlier on this floor; the screen changed, but then the bot was stuck again, so choose another one: "
+               + "; ".join(f"{d} ({n} times)" for d, n in Counter(before).items()) + "\n" if before else "")
             + "\nThings it can press:\n" + "\n".join(f"{k}. {d}" for k, (d, _) in enumerate(cands, 1)))
     ans = llm.ask(SYSTEM, user, kind="unstick", images=[pic] if pic else None,
                   options={**llm.OPTIONS, "num_predict": 150})

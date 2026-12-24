@@ -71,7 +71,7 @@ from .events import CURSE_GIVEN, best_option, option_hp_cost, read_options
 from .ocr import Line
 from .route import RunInfo, choose_room
 from .run import Run, read_top_bar
-from .screen import (DIGITS, FRAC, INTENT, Card, Combat, Enemy, assign_intents, join_text, parse_intent_tooltip,
+from .screen import (DIGITS, FRAC, INTENT, Card, Combat, Enemy, Offer, assign_intents, join_text, parse_intent_tooltip,
                      last_row, read_card_choice, read_combat, screen_kind, settle_slots, without_campfire)
 from .status import PLAYERS, StatusBook, icon_center, name_from_tooltip, red_icon
 from .window import GameWindow, bring_to_front, find_game, find_settled, grab, is_foreground
@@ -230,6 +230,26 @@ def offered_name(name: str) -> str:
     return cx.proper_name(clean) if cx.available() else clean
 
 
+def read_packs(lines, W: int, H: int) -> list:
+    """The packs on a "Choose a Pack" screen as (x, y, names): the front card shows its kind; the names of those behind it
+    stand a little higher and further right."""
+    if not any(re.search(r"choose\s*a\s*pack", l.text, re.I) for l in lines):
+        return []
+    at = [(l.text.strip(), l.center[0] / W, l.center[1] / H) for l in lines]
+    fronts = sorted((x, y) for t, x, y in at if t.lower() in ("attack", "skill", "power"))
+    packs = [(x, y - 0.06, [t for t, tx, ty in at if y - 0.24 < ty < y - 0.12 and -0.03 < tx - x < 0.08
+                            and re.search(r"[A-Za-z]{3}", t)]) for x, y in fronts]
+    return [p for p in packs if p[2]]
+
+
+def pack_opened(lines, W: int, H: int) -> bool:
+    """An opened pack: three whole cards side by side without any title; a check mark and a back arrow have no text."""
+    kinds = sorted(l.center[0] / W for l in lines if l.text.strip().lower() in ("attack", "skill", "power")
+                   and 0.54 < l.center[1] / H < 0.6)
+    return (len(kinds) == 3 and all(abs(a - b) < 0.02 for a, b in zip(kinds, (0.291, 0.499, 0.707)))
+            and not any(re.search(r"choose|skip|loot|proceed", l.text, re.I) for l in lines))
+
+
 def intents_region(enemies) -> tuple[float, float, float, float]:
     """The part of the screen where the enemies' intent numbers can be. A tighter one was faster, but the reader then lost
     numbers it had read before (14, 23, 6x3): it scales a small picture differently."""
@@ -285,6 +305,7 @@ class Bot:
         self.same_since = time.time()
         self.busy_seen = llm.busy  # the LLM's thinking time that same_since already allows for
         self.dinged = False
+        self.unstick_before: tuple[int, list] = (-1, [])  # (floor, what was pressed there and changed the screen)
         self.unstick_tries = 0  # LLM unstick attempts in this stuck spell
         self.solo = solo.Solo()  # whether this is surely a solo run: only such a run may be given up
         self.single = False  # the bot has just clicked "Singleplayer"
@@ -419,7 +440,9 @@ class Bot:
         before = (screen_kind(lines, W, H), tuple(sorted(l.text for l in lines if l.center[1] / H > 0.07)))
         if before[0] == "paused":
             return False  # nothing in the pause menu is worth a guess
-        what, desc, reason = unstick.ask(img, lines, why, self.unstick_tried, before[0])
+        if self.unstick_before[0] != self.state.floor:
+            self.unstick_before = self.state.floor, []
+        what, desc, reason = unstick.ask(img, lines, why, self.unstick_tried, before[0], self.unstick_before[1])
         self.say(f"unstick {self.unstick_tries}/{UNSTICK_TRIES} ({why}): "
                  + (f"pressing {desc} ({reason}) [{llm.last['seconds']:.1f}s]" if what else f"no answer ({reason})"))
         record = {"why": why, "screen": before[0], "text": " | ".join(before[1])[:600], "choice": desc,
@@ -452,6 +475,7 @@ class Bot:
         unstick.log({**record, "worked": worked, "after": after[0]}, img)
         self.say("  the screen changed: carrying on" if worked else "  nothing changed")
         if worked:
+            self.unstick_before[1].append(desc)
             self.same_since = self.idle_since = time.time()
             self.dinged, self.map_tries = False, 0
             self.unstick_tries, self.unstick_tried = 0, []
@@ -492,7 +516,7 @@ class Bot:
             self.busy_seen = llm.busy
             self.same_sig, self.same_since = sig, now
             return
-        if sig != self.same_sig:
+        if sig != self.same_sig and not (kind == "unknown" and self.same_sig and unstick.alike(self.same_sig, sig)):
             self.same_sig, self.same_since, self.dinged = sig, now, False
             return
         self.same_since += thought  # nothing changes while the LLM thinks: that is not stuck
@@ -2068,6 +2092,27 @@ class Bot:
         pause(0.8)
         return True
 
+    def pack_step(self, packs: list) -> None:
+        """Scroll Boxes: "Choose a Pack" (run 25). Open the pack whose cards rate best together, then press the check mark.
+        The cards come into the tracked deck at the next map, where the deck's size no longer fits (sync_deck)."""
+        if packs:
+            worth = []
+            for x, y, names in packs:
+                known = [k for n in names if cx.available() and (k := cx.card(offered_name(n)))]
+                offers = [Offer(k["name"], int(k["cost"]) if str(k.get("cost")).isdigit() else None, (k.get("type") or "").capitalize(),
+                                k.get("text") or "", x, y) for k in known]
+                worth.append(round(sum(v for v, _ in choose(offers, self.state.deck, self.state.floor).values), 1))
+            best = max(range(len(packs)), key=lambda i: worth[i])
+            self.say("pack: " + "; ".join(f"{', '.join(p[2])} {w}" for p, w in zip(packs, worth)) + f" -> number {best + 1}")
+            self.log(kind="pack", packs=[p[2] for p in packs], worth=worth, pick=best + 1)
+        else:
+            self.say("pack: opened; the check mark takes it")
+        self.guard()
+        inputs.click(self.win, *(packs[best][:2] if packs else CONFIRM))
+        self.remember_pointer()
+        self.move(*REST)
+        pause(1.5)
+
     def card_choice_step(self, img, lines, W, H) -> bool:
         offers = read_card_choice(lines, W, H)
         if not offers:
@@ -3326,11 +3371,13 @@ class Bot:
 
     def hand_prompt_step(self, img, lines, W, H, prompt) -> bool:
         """A card asked to choose cards from the hand (upgrade, discard, exhaust): pick by the rules, confirm."""
-        if prompt.confirm:  # the preview is up: the card is chosen, confirm it
+        # "Confirm Card to Upgrade" with the card chosen: only the check mark is left. The same words can stand there with none
+        # chosen, and no check mark (Armaments, run 25, stuck for 20 minutes): if it had no effect, a card is chosen.
+        if prompt.confirm and self.prompt_tries % 2 == 0:
             self.say(f"  hand prompt: confirming the {prompt.action}")
             if not self.play:
                 return False
-            if self.prompt_tries >= 3:
+            if self.prompt_tries >= 4:
                 raise Stuck(f"the '{prompt.action}' confirm screen did not go away")
             self.prompt_tries += 1
             self.guard()
@@ -3360,7 +3407,7 @@ class Bot:
         self.log(kind="hand_prompt", action=prompt.action, picks=[hand[i].name for i, _ in picks], play=self.play)
         if not self.play or not picks:
             return False
-        if self.prompt_tries >= 2:
+        if self.prompt_tries >= (4 if prompt.confirm else 2):
             raise Stuck(f"the '{prompt.action}' prompt did not go away after choosing")
         self.prompt_tries += 1
         if prompt.action == "exhaust" and self.prompt_tries == 1:
@@ -3595,6 +3642,11 @@ class Bot:
                 self.ancient_step(offers)
                 self.idle_since = time.time()
             pause(0.5)
+            return False
+        if self.play and kind in ("unknown", "reward", "neow") and not self.fighting and (
+                (packs := read_packs(lines, W, H)) or pack_opened(lines, W, H)):
+            self.pack_step(packs)
+            self.idle_since = time.time()
             return False
         if kind == "neow":
             sig = "neow|" + str(self.state.floor)
