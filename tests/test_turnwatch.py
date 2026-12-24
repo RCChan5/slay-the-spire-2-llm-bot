@@ -43,6 +43,29 @@ def inflame(): return card("Inflame", 1, "Gain 2 Strength.", "Power")
 def ricochet(): return card("Ricochet+", 2, "Deal 4 damage to a random enemy 5 times.", "Attack")
 
 
+# ---------- debuffs on an enemy whose icons are not read
+def debuffed(*steps, artifact=0):
+    """Steps: (turn, Vulnerable as read), or a card that is played. Returns the Vulnerable counted on at each look."""
+    w, out, c = TurnWatch(), [], None
+    for s in steps:
+        if isinstance(s, tuple):
+            c = fight(s[0])
+            c.enemies[0].statuses.update({k: n for k, n in (("Vulnerable", s[1]), ("Artifact", artifact)) if n})
+            w.traits(c, [None])
+            out.append(c.enemies[0].statuses.get("Vulnerable", 0))
+        else:
+            w.aimed(c, 0, s.effects)
+    return out
+
+
+def bash(): return card("Bash", 2, "Deal 8 damage. Apply 2 Vulnerable.", "Attack")
+
+
+check("Bash, and the icon is never read", debuffed((1, 0), bash(), (1, 0), (2, 0), (3, 0)), [0, 2, 1, 0])
+check("a second Bash adds to it", debuffed((1, 0), bash(), (2, 0), bash(), (2, 0), (3, 0)), [0, 1, 3, 2])
+check("what is read counts, and is counted on from there", debuffed((1, 0), bash(), (1, 3), (2, 0), (4, 0)), [0, 3, 2, 0])
+check("Artifact swallows it", debuffed((1, 0), bash(), (1, 0), artifact=1), [0, 0])
+
 # ---------- the player's own block
 def shield(*steps):
     """Steps: a number is a look at the screen, a card is played. Returns the block the bot then counts on."""
@@ -310,6 +333,19 @@ check("played on: 10 + 5", (f.block, f.double_in), (15, 2))
 for _ in range(2):
     f.end_turn()
 check("awake again two turns later", f.double_in, 0)
+
+w, cruel = TurnWatch(), card("Cruelty", 1, "Vulnerable enemies take an additional 25% damage.", "Power")
+w.played(fight(3, [cruel]), 0)
+looks = [fight(3), fight(3, statuses={"Cruelty": 50}), fight(4)]
+for x in looks:
+    w.keep_icons(x)
+check("a Power just played counts before its icon is there", [x.statuses.get("Cruelty") for x in looks[:2]], [25, 50])
+
+KEY = " Strength Increases attack damage by 3."  # the word is explained beside it
+check("Strength for a turn is not Strength", [name_from_tooltip(t) for t in (
+    "Reptile Trinket Gain 3 Strength until the end of this turn." + KEY, "Lose Strength until the end of this turn." + KEY,
+    "Flex Potion Gain 5 Strength until the end of this turn." + KEY, KEY)],
+      ["Temporary Strength", "Temporary Strength Down", "Flex Potion", "Strength"])
 
 # Vambrace as well: the same card is doubled twice (run 16: 32 block, read as 2, and Demon Form was left out)
 BOTH = [*LEGION, "Vambrace"]

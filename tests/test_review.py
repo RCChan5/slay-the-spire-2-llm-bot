@@ -50,6 +50,20 @@ check("the last run starts at its new_run record", run[0]["kind"], "new_run")
 check("the last run ends at its game over", run[-1]["kind"], "game_over")
 fights = review.split_fights(run)
 check("two fights found", len(fights), 2)
+busy = [combat(1, 80, "20/20 intent 6", ""), {"kind": "turn_over"}, {"kind": "a kind of record added later"}, combat(2, 78, "14/20 intent 6", ""),
+        {"kind": "look_again"}, combat(1, 78, "30/30 intent 9", ""), {"kind": "remove", "card": "Strike"}, combat(2, 70, "9/9 intent 3", "")]
+check("what is logged in a fight does not split it, a new turn 1 does", [len(review._turns(f)) for f in review.split_fights(busy)], [2, 1, 1])
+check("removed cards are in the story's head", review.run_story(busy).splitlines()[1], "Cards removed: Strike")
+longer = [r for n in range(1, 41) for r in (
+    {"kind": "map", "choice": f"room {n}", "why": "w" * 90}, combat(1, 80, "20/20 intent 6", "", n),
+    {"kind": "card_choice", "floor": n, "offers": [{"name": "Body Slam"}], "pick": "Body Slam", "why": "because " * 20})]
+told = review.run_story(longer)
+check("a long run keeps every fight, without the map", (len(told) <= review.STORY_CHARS, "left out" in told, "Map:" in told,
+      all(f"(floor {n})" in told for n in range(1, 41))), (True, False, False, True))
+check("a fight made shorter keeps its potions and losses, the last one everything",
+      [review.shortened(x, 3) for x in ("Fight 1: A.\n  enemies at the last decision: 5/9\n  turn 2: lost 9 HP. Last plan: Strike\n"
+                                        "  potions: Fire Potion (kills (now)); Ashwater (junk)", "Fight 2: B.\n  DIED here. Last plan: Strike")],
+      ["Fight 1: A.\n  turn 2: lost 9 HP.\n  potions: Fire Potion; Ashwater", "Fight 2: B.\n  DIED here. Last plan: Strike"])
 check("enemy names come from the LLM records", fights[0].names, ["Shrinker Beetle"])
 
 story = review.run_story(run, ["Strike", "Body Slam"], "")
@@ -64,6 +78,10 @@ check("a turn worse than predicted is called out", "turn 3: lost 20 HP" in story
 check("the scaling enemy shows at the end", "Strength 15" in story, True)
 check("the death is marked", "DIED here" in story, True)
 check("card picks with reasons", "took Body Slam" in story, True)
+late = [combat(1, 80, "20/20 intent 6", "")] + [{"kind": "llm_fight", "source": "simulator", "error": e} for e in
+                                                ("no answer: took too long", "not JSON: Expecting value", "")]
+check("a late answer is not told as an illegal play", [x.strip().split(";")[0] for x in review.run_story(late).splitlines() if "LLM" in x],
+      ["the LLM's answer took too long or did not come 2 time(s)", "the LLM gave no legal play 1 time(s)"])
 check("simulator fallbacks are counted", "simulator played instead" in story, True)
 
 tmp = Path(tempfile.mkdtemp())

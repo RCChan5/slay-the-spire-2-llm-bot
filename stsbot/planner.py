@@ -292,6 +292,7 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
         """_score once the relics have acted at the end of the turn, and the block then."""
         sd, hl = pain(used | out)
         sd += max((f.binds for f in foes if f.hp > 0), default=0)
+        sd += c.gas if c.gas and _present(foes) else 0
         if c.wither:
             n = sum(1 for i in used if hand[i].effects and hand[i].effects.kind != "Potion")
             sd += c.wither * ((c.withered + n) // WITHER_EVERY)
@@ -328,6 +329,7 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
     score, why, after = rate(start, frozenset(), frozenset(), c.block, 0, 0, 0)
     best = Plan(score=score, why=why, block_after=after)
     seen: set = set()
+    vigor = int(c.statuses.get("Vigor", 0) * (0.75 if c.statuses.get("Weak") else 1))
 
     def look(used: frozenset, out: frozenset, energy: int, foes: list[_Foe], block: int, strength: int, powers: int, draws: int,
              actions: list[Action], taint: int = 0, stung: int = 0, given: bool = False) -> float | None:
@@ -408,6 +410,8 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
             if e.slam:  # its number is not on the card: the block at that moment, Strength and Weak as for other Attacks
                 e = replace(e, damage=int(max(0, block + c.statuses.get("Strength", 0)) * (0.75 if c.statuses.get("Weak") else 1)))
             hits = e.hits
+            if vigor and e.kind == "Attack" and e.damage and any(hand[j].effects and hand[j].effects.kind == "Attack" for j in used):
+                e = replace(e, damage=max(0, e.damage - vigor))  # every Attack shows it, the first one uses it up
             gone = [hand[j].effects for j in used if hand[j].effects and hand[j].effects.kind != "Potion"]
             less = len(gone) if c.tender and e.kind != "Potion" else 0  # Tender: 1 less for each card before it
             attacks = c.attacks + sum(g.plays for g in gone if g.kind == "Attack")  # before this card

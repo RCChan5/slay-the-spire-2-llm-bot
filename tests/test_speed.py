@@ -4,9 +4,11 @@ remembered as unnamed for the fight."""
 import sys
 import time
 
+import cv2
 import numpy as np
 
 from stsbot.bot import Bot
+from stsbot import status
 from stsbot.status import StatusBook
 
 passed = failed = 0
@@ -411,11 +413,11 @@ check("a damage number floats off, the intent shows again", after_popup([("4x2",
 check("a damage number hides the intent read before", after_popup([], (15, 1)), 15)
 
 
-def map_choice(rooms, tries=0):
+def map_choice(rooms, tries=0, unfinished=0):
     """What the bot clicks on a map with no room to enter, while the campfire's Proceed shows through."""
     b, clicks = Bot.__new__(Bot), []
     b.play, b.draw, b.mapping, b.use_route, b.win, b.last_room = True, False, "plan", False, None, ""
-    b.map_tries, b.room_unfinished = tries, (-1, 0)
+    b.map_tries, b.room_unfinished = tries, (16, unfinished)
     b.state = NS(floor=16, hp=80, max_hp=80, gold=278, ascension=0, deck=Deck.starter(), drawn_floors=[])
     b.say, b.log, b.move = lambda m: None, lambda **k: None, lambda *a: None
     b.frame = b.guard = b.remember_pointer = lambda: None
@@ -427,16 +429,29 @@ def map_choice(rooms, tries=0):
     botmod.pause = lambda s: None
     botmod.inputs = NS(click=lambda win, x, y: clicks.append((x, y)))
     botmod.mapfull = NS(MAX_STEPS=3, scroll_by=lambda *a, **k: None, same_view=lambda a, b: True)
-    b.map_step(None, [Line("Proceed", (1620, 780, 100, 40), 1.0)], 1867, 1050)
-    for n, v in saved.items():
-        setattr(botmod, n, v)
+    try:
+        b.map_step(None, [Line("Proceed", (1620, 780, 100, 40), 1.0)], 1867, 1050)
+    finally:
+        for n, v in saved.items():
+            setattr(botmod, n, v)
     return clicks
 
 
 fire = Room("rest", 0.651, 0.633, 0.9, visited=True)
 check("the last campfire: on to the boss", map_choice([fire, Room("rest", 0.4, 0.647, 0.9)]), [(0.492, 0.391)])
+check("another campfire drawn a little higher is in the same row (run 23)",
+      map_choice([Room("rest", 0.45, 0.678, 0.9), Room("rest", 0.6, 0.634, 0.9)]), [(0.492, 0.391)])
 check("the boss click did nothing: back to the campfire", map_choice([fire], tries=1), ["back"])
 check("rooms above that cannot be entered: back to the campfire", map_choice([fire, Room("elite", 0.5, 0.4, 0.9)]), ["back"])
+
+stuck_map = [fire, Room("elite", 0.5, 0.4, 0.9)]
+check("sent back to the room three times: the boss once", map_choice(stuck_map, unfinished=3), [(0.492, 0.391)])
+try:
+    after = map_choice(stuck_map, unfinished=4)
+except botmod.Stuck:
+    after = "stuck"
+check("and stuck after that", after, "stuck")
+
 
 def closed_room(failures, there=True):
     """The planned room cannot be entered: (what the map step gets, whether it plans again, whether it counts as closed)."""
@@ -698,6 +713,59 @@ for p in (pic, pic + 20, pic, changed, changed):
     b7.read_strip(p, 0.2)
 check("status icons are read again only when a number changed", len(reads), 2)
 
+check("a big enemy's icons start far left of its middle; beside another enemy nothing is read there",
+      [botmod.far_left(0.764, o) and round(botmod.far_left(0.764, o)[0], 3) for o in ([0.25], [0.25, 0.55], [0.25, 0.9], [])],
+      [0.584, None, 0.584, None])
+b7.strips = {}
+b7.crop_read = lambda img, x0, *a: [("21", 0.62, 0.74), ("9", 0.668, 0.74), ("7", 0.59, 0.74)] if x0 < 0.6 else [("2", 0.67, 0.74)]
+check("both crops together: no number twice, none from outside the bar", b7.read_strip(pic, 0.764, [0.25]),
+      [("21", 0.62, 0.74), ("2", 0.67, 0.74)])
+
+# ---------- an icon taken for a power that this enemy cannot have (run 23: Hardened Shell read as Minion)
+def named(tooltip, looks="Minion", own=("Hardened Shell",), other=None, given=(), n=20, looks_taken=2):
+    """The statuses of a lone enemy after two looks at its one icon, and how often it was hovered."""
+    b, hovers = Bot.__new__(Bot), []
+    b.play, b.intent_read, b.slot_cache, b.told_powers, b.shell_seen = True, None, {}, set(), None
+    b.name_cache, b.say, b.move, b.crop_read = {(0.7, 75): "X"}, lambda m: None, lambda *a: None, lambda *a: []
+    b.whole_row = lambda *a: None
+    b.intent_details = lambda *a: False
+    b.read_strip = lambda img, x, others=(): [(str(n), 0.68, 0.74)] if x == 0.7 else []
+    b.foresight = NS(gained=lambda *a: list(given))
+    b.watch = NS(for_good=lambda *a: False)
+    b.tooltip = lambda *a: hovers.append(1) or tooltip
+    learnt = []
+    b.statuses = NS(identify=lambda img, x, y, but=(): next((k for k in [*learnt, looks, other] if k and k not in but), None),
+                    is_unknown=lambda *a: not tooltip and bool(hovers), learn=lambda k, *a: learnt.append(k), mark_unknown=lambda *a: None)
+    m = {"name": "X", "starting_powers": [{"power": p, "amount": 20} for p in own], "moves": []}
+    saved = {k: getattr(botmod.cx, k) for k in ("monster", "available", "starting_powers", "power_names")}
+    botmod.cx.monster, botmod.cx.available = lambda name: m, lambda: True
+    botmod.cx.starting_powers, botmod.cx.power_names = lambda: frozenset(("Minion", "Hardened Shell")), lambda: ("Minion", "Hardened Shell")
+    try:
+        for _ in range(looks_taken):
+            c = _C(50, 80, 0, 3, 3, 2, [], [_E(75, 75, 0.7, 0.7)])
+            b.enrich(np.zeros((90, 160, 3), dtype=np.uint8), c)
+    finally:
+        for k, v in saved.items():
+            setattr(botmod.cx, k, v)
+    return c.enemies[0].statuses, len(hovers)
+
+
+check("the icon's own picture is taken instead", named("", other="Hardened Shell"), ({"Hardened Shell": 20}, 0))
+check("else it is hovered, once", named("Hardened Shell Can only lose 20 more HP this turn."), ({"Hardened Shell": 20}, 1))
+check("no tooltip: the enemy's own power", named("", n=7), ({"Hardened Shell": 7}, 2))
+check("no tooltip and a power of the player's cards: unknown", named("", looks="Demon Form", own=(), n=1)[0], {"?": 1})
+check("its last move gave it one", named("", looks="Demon Form", own=(), n=1, given=[("Intangible", 2)])[0], {"Intangible": 1})
+check("the tooltip says it is one all the same", named("Minion Leaves with its leader.", own=(), n=1), ({"Minion": 1}, 1))
+check("nothing in question: no hover", named("", looks="Minion", own=("Minion",), n=1), ({"Minion": 1}, 0))
+
+big = cv2.GaussianBlur(np.random.default_rng(2).integers(0, 255, (1440, 2560, 3), dtype=np.uint8), (0, 0), 4)
+book = StatusBook()
+book.icons = {"Hardened Shell": [status._crop(big, 0.5, 0.7, status.HALF_W, status.HALF_H)]}
+small = cv2.resize(big, (1867, 1050), interpolation=cv2.INTER_AREA)
+check("a picture saved in a larger window matches in this one",
+      [book.identify(p, 0.5 - status.ICON_DX, 0.7 - status.ICON_DY) for p in (big, small)], ["Hardened Shell"] * 2)
+check("elsewhere it does not", book.identify(small, 0.3, 0.7), None)
+
 # ---------- the player's long row of icons (the Queen, run 20: a low bar and about 8 icons, 3 of them read)
 b8, regions = Bot.__new__(Bot), []
 b8.strips, b8.watch = {}, botmod.TurnWatch()
@@ -840,6 +908,19 @@ b9.lap("think", 0.1)
 reading, count, waiting = b9.split["details"]
 check("the split of a decision's time", (-0.01 <= reading - sum(naps[:2]) < 0.05, count, 0.03 <= waiting < 0.1, b9.times), (True, 2, True, {"details": 0.2, "think": 0.1}))
 check("a read in another thread holds nobody up, and each part starts from zero", b9.split["think"], [0.0, 0, 0.0])
+
+# A card that may change the enemies' numbers costs a new look at them, others do not.
+def again(kind, text, target=None, **statuses):
+    foe = NS(hp=50, statuses={k.replace("_", " "): v for k, v in statuses.items()})
+    return botmod.changes_intents(NS(enemies=[foe]), botmod.effects_for("X", text, kind), target)
+
+
+check("Tainted: a Skill against Vital Spark, and only that", [
+    again("Skill", "Gain 5 Block.", Vital_Spark=2), again("Attack", "Deal 6 damage.", 0, Vital_Spark=2), again("Skill", "Gain 5 Block.")],
+    [True, False, False])
+check("Weak, turning around, a text not understood", [
+    again("Attack", "Deal 6 damage. Apply 1 Weak.", 0), again("Attack", "Deal 6 damage.", 0, Back_Attack=1),
+    again("Skill", "Gain 5 Block.", Back_Attack=1), again("Skill", "?")], [True, True, False, True])
 
 print(f"test_speed: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

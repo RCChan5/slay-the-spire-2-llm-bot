@@ -112,7 +112,23 @@ class Combat:
     bound_used: bool = False  # this turn's one Bound card was played
     wither: int = 0  # Withering Presence: what a Wither in hand does at the end of the turn (0: no such enemy)
     withered: int = 0  # cards played since the last Wither: the sixth brings the next one
+    gas: int = 0  # what a Gas Bomb that was not read does at the end of this turn (Living Fog)
     facing: int | None = None  # the enemy the player looks at, where those behind hit harder (Back Attack); None: not known
+
+    @property
+    def burns(self) -> int:
+        """The damage at the end of this turn that no enemy's intent shows and block stops: Infection, Burn or Wither in hand,
+        a Gas Bomb, Constrict, Disintegration."""
+        if not any(e.hp > 0 for e in self.enemies):
+            return 0
+        bound = any(e.hp > 0 and "Constricts" in e.statuses for e in self.enemies)
+        return (sum(h.effects.end_hurt for h in self.hand if h.effects) + self.gas + self.statuses.get("Disintegration", 0)
+                + (self.statuses.get("Constrict", 0) if bound else 0))
+
+    @property
+    def coming(self) -> int:
+        """All the damage of this turn that block stops."""
+        return sum(e.incoming for e in self.enemies if e.hp > 0) + self.burns
 
     @property
     def plays_left(self) -> int:
@@ -222,6 +238,9 @@ def screen_kind(lines: list[Line], W: int, H: int) -> str:
     return "unknown"
 
 
+FLOATING = 10  # a Gas Bomb (7 or 8 HP) hangs in the air: its bar is at 0.541, the others' near 0.67 (Living Fog, run 23)
+
+
 def read_combat(lines: list[Line], W: int, H: int) -> Combat | None:
     hp = max_hp = energy = max_energy = None
     turn = 0
@@ -237,7 +256,7 @@ def read_combat(lines: list[Line], W: int, H: int) -> Combat | None:
                 hp, max_hp = a, b  # top bar
             elif 0.74 < fy < 0.88 and fx < 0.14:
                 energy, max_energy = a, b  # energy orb
-            elif 0.55 < fy < 0.78:
+            elif 0.55 < fy < 0.78 or 0.5 < fy and 0.4 < fx and b <= FLOATING:
                 bars.append((a, b, fx, fy))
             continue
         mt = re.match(r"^(?:End\s*)?Turn\s*(\d+)", t, re.I)

@@ -281,6 +281,32 @@ b = make_bot(g, use_llm=True)
 answers[:] = [None]
 check("full belt and no answer from the LLM: the rules spend one", turn(b, g, fight())[0][0] in ("throw", "drink"), True)
 
+g = Game([SWIFT, BLOCK, FIRE])
+b = make_bot(g, use_llm=True)
+quicks = []
+
+
+def late_ask(system, user, kind="", careful=False, quick=False):
+    quicks.append(quick)
+    llm.last.update(seconds=1.0 if quick else 60.0, error="" if quick else "no answer: took too long", raw="")
+    return {"plan": [{"card": "Strike", "target": 1}], "reason": "r"} if quick else None
+
+
+llm.ask = late_ask
+first = turn(b, g, fight())[0][0]
+rec = [r for r in b.logged if r["kind"] == "llm_potion"]
+check("out of time, then a potion: the wait is in the log", (first in ("throw", "drink"), [(r["seconds"], r["error"][:9]) for r in rec]),
+      (True, [(60.0, "no answer")]))
+turn(b, g, fight())
+check("the rest of that turn is asked without thinking", (quicks[0], set(quicks[1:])), (False, {True}))
+for _ in range(2):  # nothing left to play: the turn ends
+    turn(b, g, fight(energy=0))
+quicks.clear()
+turn(b, g, fight(turn=2))
+check("the next turn is thought about again", quicks[0], False)
+llm.last.update(seconds=0.0, error="")
+llm.ask = fake_ask
+
 
 # ---------- cards to choose from in a fight
 def line(fx, fy, text, w=0.06):

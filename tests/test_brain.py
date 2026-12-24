@@ -86,16 +86,57 @@ ch = brain.decide_fight(c, opts, [], [], two)
 check("and its whole plan is kept, so the next card is not asked about again", (ch.action, ch.rest),
       (two.actions[0], [(c.hand[1].name, two.actions[1].target)]))
 
+# without thinking (switches "quick" and "quickeasy")
+asked, before = [], ideas.off
+llm.ask = lambda system, user, kind="", careful=False, quick=False: asked.append(quick) or fake_ask(system, user)
+hurt = lambda n: Plan([Action(0, None)], why=f"take {n} of 30")
+strike = {"plan": [{"card": "Strike", "target": 1}]}
+for name, room, loss, want in ((None, "normal", 0, False), ("quick", "boss", 0, True), ("quickeasy", "normal", 0, True), ("quickeasy", "boss", 0, False),
+                               ("quickeasy", "normal", c.hp - 10, False)):
+    ideas.off = before - {name}
+    answers[:] = [strike]
+    brain.decide_fight(c, opts, [], [], hurt(loss), room=room)
+    check(f"without thinking: {name}, {room} fight, {loss} HP lost", asked.pop(), want)
+ideas.off = before - {"quick"}
+answers[:] = [{"plan": [{"card": "Whirlwind"}]}, strike]
+brain.decide_fight(c, opts, [], [], best)
+check("asked again after an illegal play: with thinking", asked, [True, False])
+answers[:] = [strike]
+check("and both questions are for the log", [(t["quick"], bool(t["refused"])) for t in brain.decide_fight(c, opts, [], [], best).tries], [(True, False)])
+ideas.off, asked[:] = before, []
+slow = [0.0]
+
+
+def slow_ask(system, user, kind="", careful=False, quick=False):
+    asked.append(quick)
+    llm.last.update(seconds=slow[0], error="" if answers[0] else "no answer: took too long")
+    return answers.pop(0)
+
+
+llm.ask = slow_ask
+for secs, want in ((10.0, [False, False]), (34.0, [False, True])):
+    slow[0], asked[:], answers[:] = secs, [], [{"plan": [{"card": "Whirlwind"}]}, strike]
+    ch = brain.decide_fight(c, opts, [], [], best)
+    check(f"refused after {secs:.0f} s: thought about again only if it was quick", (asked, [bool(t["refused"]) for t in ch.tries], ch.ran_out),
+          (want, [True, False], False))
+asked[:], answers[:] = [], [None]
+check("out of time", (brain.decide_fight(c, opts, [], [], best).ran_out, asked), (True, [False]))
+asked[:], answers[:] = [], [{"plan": [{"card": "Whirlwind"}]}, strike]
+brain.decide_fight(c, opts, [], [], best, tired=True)
+check("later in that turn nothing is thought about", asked, [True, True])
+llm.last.update(seconds=0.0, error="")
+llm.ask = fake_ask
+
 # where the simulator is sure, Qwen4 need not be asked (switch "trust")
-sure = Plan([Action(0, 1)], lead=4.0, tries=6)
+sure = Plan([Action(0, 1)], lead=4.0, tries=24)
 check("a clear lead", brain.simulator_sure(c, [sure]), all(h.effects.known for h in c.hand))
 check("not with a small lead, few tries, potions, or nothing compared", [
-    brain.simulator_sure(c, [p], pots) for p, pots in ((Plan([Action(0, 1)], lead=2.0, tries=6), ()), (Plan([Action(0, 1)], lead=4.0, tries=2), ()),
+    brain.simulator_sure(c, [p], pots) for p, pots in ((Plan([Action(0, 1)], lead=2.0, tries=24), ()), (Plan([Action(0, 1)], lead=4.0, tries=2), ()),
                                                        (sure, ("x",)), (Plan([Action(0, 1)]), ()))], [False] * 4)
 check("off until it is asked for", ideas.on("trust"), False)
 n0, n1 = c.hand[0].name, c.hand[1].name
 t0, t1 = (1 if h.effects.needs_target else None for h in c.hand[:2])
-first, other = Plan([Action(0, t0), Action(1, t1)], lead=4.0, tries=6, behind=0.0), Plan([Action(1, t1)], behind=4.0, tries=6)
+first, other = Plan([Action(0, t0), Action(1, t1)], lead=4.0, tries=24, behind=0.0), Plan([Action(1, t1)], behind=4.0, tries=24)
 got = brain.compared(c, [first, other], brain.FightChoice(Action(1, t1), "", "llm", [(n0, t0)]))
 check("the log: the same cards in another order", (got["same"], got["behind"], got["lead"]), (True, 0.0, 4.0))
 got = brain.compared(c, [first, other], brain.FightChoice(Action(1, t1), "", "llm"))
@@ -235,6 +276,18 @@ if "--live" in sys.argv:
     check("live fight answer is legal", ch.source, "llm")
     p = brain.decide_pick(offers, deck, 7, "flexible", None, True, 60, 80, None)
     print("live pick:", p.source, None if p.pick is None else offers[p.pick].name, p.build, "|", p.reason)
+
+def sick(n, damage=0):
+    infection = card("Infection", None, "Unplayable. At the end of your turn, if this is in your Hand, take 3 damage.", "Status")
+    return Combat(20, 80, 0, 2, 3, 10, [card("Defend", 1, "Gain 5 Block.", "Skill"), card("Strike", 1, "Deal 6 damage.", "Attack")]
+                  + [infection] * n, [Enemy(12, 19, 0.7, 0.7, damage)])
+
+
+check("Infections in hand are damage that block stops (run 24)",
+      [(c.coming, brain._wasted_block(c, c.hand[0].effects)) for c in (sick(0), sick(3), sick(3, 4))], [(0, True), (9, False), (13, False)])
+told = [brain.fight_prompt(sick(n), [], ["Wriggler"], []) for n in (0, 3)]
+check("and Qwen4 is told", [("Nothing is attacking" in t, "9 more at the end of this turn" in t) for t in told],
+      [(True, False), (False, True)])
 
 print(f"test_brain: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

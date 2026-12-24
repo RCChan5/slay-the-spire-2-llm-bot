@@ -29,6 +29,15 @@ KNOWN = ["Vulnerable", "Weak", "Strength", "Dexterity", "Frail", "Artifact", "Ri
          # Given to the player by monsters; most of them are missing in the monster list.
          "Tainted", "Mind Rot", "Sloth", "Disintegration", "Tangled", "No Block", "Vital Spark", "Skittish", "Smoggy"]
 
+# Only the player's cards give these. An enemy's icon that looks like one is another power (Soul Fysh's Intangible, run 23).
+PLAYERS = frozenset(("Rupture", "Demon Form", "Feel No Pain", "Dark Embrace", "Corruption", "Juggernaut", "Flame Barrier",
+                     "Crimson Mantle", "Aggression", "Hellraiser", "Juggling", "Inferno", "Pyre", "Stampede", "Unmovable",
+                     "Vicious", "Cruelty", "Barricade", "Rage"))
+
+# Reptile Trinket, Setup Strike, shackles: an icon beside the one of Strength, which already has the amount in it. Named
+# Strength as well it counted twice, and on an enemy as a gain instead of a loss.
+PASSING = re.compile(r"\b(gain|lose)s?\s*(?:\d+\s*)?(Strength|Dexterity)\s*until", re.I)
+
 # Icon position relative to its stack number, and sizes, as fractions of the window.
 ICON_DX, ICON_DY = -0.009, -0.012
 HALF_W, HALF_H = 0.009, 0.013  # the saved picture
@@ -57,12 +66,16 @@ def name_from_tooltip(text: str, more: list[str] = ()) -> str | None:
                              text[:m.start()], re.I):
                 found.append((m.start(), -len(k), k))
                 break
-    return min(found)[2] if found else None
+    name = min(found)[2] if found else None
+    if name in (None, "Strength", "Dexterity") and (m := PASSING.search(text)):
+        return f"Temporary {m[2].capitalize()}" + (" Down" if m[1].lower() == "lose" else "")
+    return name
 
 
 class StatusBook:
     def __init__(self):
         self.icons: dict[str, list[np.ndarray]] = {}
+        self.resized: dict = {}  # saved pictures from a window of another size, at this one's
         self.unknown: list[np.ndarray] = []  # icons with no name this fight (cleared between fights)
         if ICONS.exists():
             for p in ICONS.glob("*.png"):
@@ -71,19 +84,33 @@ class StatusBook:
                 if img is not None:
                     self.icons.setdefault(name, []).append(img)
 
-    def identify(self, img: np.ndarray, dx: float, dy: float, min_score: float = 0.8) -> str | None:
-        """The status whose saved icon best matches the icon beside the stack number at (dx, dy)."""
+    def identify(self, img: np.ndarray, dx: float, dy: float, min_score: float = 0.8, but: frozenset = frozenset()) -> str | None:
+        """The status whose saved icon best matches the icon beside the stack number at (dx, dy). but: none of these."""
         cx, cy = icon_center(dx, dy)
         window = _crop(img, cx, cy, HALF_W + PAD_W, HALF_H + PAD_H)
         best, best_s = None, min_score
+        usual = round(2 * HALF_W * img.shape[1]), round(2 * HALF_H * img.shape[0])
         for name, temps in self.icons.items():
+            if name in but:
+                continue
             for t in temps:
+                t = self.sized(t, usual)
                 if t.shape[0] > window.shape[0] or t.shape[1] > window.shape[1]:
                     t = cv2.resize(t, (min(t.shape[1], window.shape[1]), min(t.shape[0], window.shape[0])))
                 s = float(cv2.matchTemplate(window, t, cv2.TM_CCOEFF_NORMED).max())
                 if s > best_s:
                     best, best_s = name, s
         return best
+
+    def sized(self, pic: np.ndarray, usual: tuple[int, int]) -> np.ndarray:
+        """The saved picture at the size (width, height) an icon has in this window: 48 of 208 came from a larger window and
+        could not match, so that a Hardened Shell passed for something else (run 23)."""
+        if abs(pic.shape[1] - usual[0]) <= 2 and abs(pic.shape[0] - usual[1]) <= 2:
+            return pic
+        key = id(pic), usual
+        if key not in self.resized:
+            self.resized[key] = cv2.resize(pic, usual, interpolation=cv2.INTER_AREA)
+        return self.resized[key]
 
     def mark_unknown(self, img: np.ndarray, dx: float, dy: float):
         """An icon whose tooltip gave no name (a teammate's power in multiplayer, say): remembered for this
@@ -107,8 +134,10 @@ class StatusBook:
         cx, cy = icon_center(dx, dy)
         pic = _crop(img, cx, cy, HALF_W, HALF_H)
         ICONS.mkdir(parents=True, exist_ok=True)
-        n = len(self.icons.get(name, []))
-        cv2.imwrite(str(ICONS / f"{name.replace(' ', '_')}__{n}.png"), pic)
+        stem, n = name.replace(" ", "_"), len(self.icons.get(name, []))
+        while (ICONS / f"{stem}__{n}.png").exists():  # a wrong one may have been taken out in between
+            n += 1
+        cv2.imwrite(str(ICONS / f"{stem}__{n}.png"), pic)
         self.icons.setdefault(name, []).append(pic)
 
 

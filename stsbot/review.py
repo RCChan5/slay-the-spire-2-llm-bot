@@ -39,10 +39,12 @@ RULES_OPTIONS = {**llm.OPTIONS, "num_predict": 1800}  # two lists of rules
 
 STATE = re.compile(r"turn (\d+)\s+HP (\d+)/(\d+) block (\d+)")
 ENEMIES = re.compile(r"enemies \[(.*)\]")
+NO_ANSWER = re.compile(r"^(no answer|not JSON)")
 TAKE = re.compile(r"take (\d+) of (\d+)")
-# Records that belong to a fight; anything else between two combat records means a new fight.
-FIGHT_KINDS = {"combat", "llm_fight", "timing", "play_failed", "potion", "hand_prompt", "pause", "resume", "stop",
-               "note", "upgrade"}
+# Records from outside a fight: the next combat record after one is a new fight. All others may come in the middle of one
+# (a list of those that may was forgotten when new kinds were logged, and run 22's 20 fights were told as 162).
+BETWEEN_KINDS = {"new_run", "neow", "ancient", "map", "route", "boss", "drawing", "event", "shop", "bought", "remove", "treasure",
+                 "card_choice", "llm_pick", "campfire", "potion_swap", "game_over"}
 
 
 # ---------- reading the log
@@ -86,22 +88,26 @@ class Fight:
 def split_fights(run: list[dict]) -> list[Fight]:
     fights: list[Fight] = []
     current: Fight | None = None
+    turn = 0
     for r in run:
         k = r.get("kind")
         if k == "combat":
+            m = STATE.search(r.get("state", ""))
+            before, turn = turn, int(m.group(1)) if m else turn
+            if turn < before:
+                current = None
             if current is None:
                 current = Fight(floor=r.get("floor"))
                 m = ENEMIES.search(r.get("state", ""))
                 current.enemies = m.group(1) if m else ""
                 fights.append(current)
             current.records.append(r)
-        elif k in FIGHT_KINDS:
-            if current is not None:
-                current.records.append(r)
-                if k == "llm_fight" and r.get("enemies") and not current.names:
-                    current.names = [n for n in r["enemies"] if n]
-        else:
+        elif k in BETWEEN_KINDS:
             current = None
+        elif current is not None:
+            current.records.append(r)
+            if k == "llm_fight" and r.get("enemies") and not current.names:
+                current.names = [n for n in r["enemies"] if n]
     return fights
 
 
@@ -155,15 +161,18 @@ def fight_story(f: Fight, n: int, final_hp: int | None, is_last: bool) -> str:
                          + (f" (the plan predicted {predicted})" if predicted is not None else "")
                          + f". Last plan: {plan[:160]}")
     plays = [r for r in f.records if r.get("kind") == "llm_fight"]
-    sim = sum(1 for r in plays if r.get("source") == "simulator")
-    if sim:
-        lines.append(f"  the LLM gave no legal play {sim} time(s); the simulator played instead")
+    sim = [str(r.get("error") or "") for r in plays if r.get("source") == "simulator"]
+    slow = sum(1 for e in sim if NO_ANSWER.search(e))  # run 22's review made a rule against "illegal plays" of these
+    if slow:
+        lines.append(f"  the LLM's answer took too long or did not come {slow} time(s); the simulator played (no mistake)")
+    if len(sim) > slow:
+        lines.append(f"  the LLM gave no legal play {len(sim) - slow} time(s); the simulator played instead")
     failed = [r.get("card") for r in f.records if r.get("kind") == "play_failed"]
     if failed:
         lines.append(f"  cards that would not play: {', '.join(failed)}")
-    for r in f.records:
-        if r.get("kind") == "potion":
-            lines.append(f"  potion: {r.get('potion')} ({r.get('why', '')[:80]})")
+    drunk = [f"{r.get('potion')} ({r.get('why', '')[:80]})" for r in f.records if r.get("kind") == "potion"]
+    if drunk:
+        lines.append("  potions: " + "; ".join(drunk))
     if is_last and final_hp is not None and final_hp <= 0:
         last = next((r for r in reversed(f.records) if r.get("kind") == "combat"), None)
         if last:
@@ -202,6 +211,25 @@ def event_story(r: dict) -> list[str]:
     return [f"Event {r.get('title')}: picked {picked[0]}." + (f" NOT picked: {'; '.join(others)}." if others else "")]
 
 
+SHORTER = 5
+
+
+def shortened(part: str, step: int) -> str:
+    """A part of the story (a line, or a whole fight) made shorter; "" leaves it out."""
+    if step == 0:
+        return "" if part.startswith("Map:") else part
+    if step == 1:
+        return re.sub(r"(Why: .{40}).+", r"\1...", part)
+    if step == 2:
+        return re.sub(r"(Last plan: .{60}).+", r"\1...", part)
+    if step == 4:
+        return re.sub(r" Why: .*", "", part)
+    if not part.startswith("Fight") or "DIED" in part:  # the fight that killed stays as it is
+        return part
+    lines = [re.sub(r" Last plan: .*", "", x) for x in part.split("\n") if not x.startswith("  enemies at the last decision")]
+    return "\n".join(re.sub(r" \([^;]*\)(?=;|$)", "", x) if x.startswith("  potions:") else x for x in lines)
+
+
 def run_story(run: list[dict], deck: list[str] | None = None, build: str = "", won: bool | None = None) -> str:
     over = next((r for r in reversed(run) if r.get("kind") == "game_over"), None)
     final_hp = over.get("hp") if over else None
@@ -217,6 +245,8 @@ def run_story(run: list[dict], deck: list[str] | None = None, build: str = "", w
            + (f", ascension {asc}" if asc not in (None, "?") else "") + (f". Build: {build}." if build else ".")]
     if deck:
         out.append("Final deck: " + ", ".join(sorted(deck)))
+    gone = [str(r.get("card")) for r in run if r.get("kind") == "remove"]
+    out.append(f"Cards removed: {', '.join(gone) or 'none'}")  # up here, where the story is never cut
     fights, in_event = split_fights(run), event_death(run)
     fight_ids = {id(r): (i, f) for i, f in enumerate(fights) for r in f.records}
     told = set()
@@ -237,7 +267,9 @@ def run_story(run: list[dict], deck: list[str] | None = None, build: str = "", w
             out.append(f"Card reward (floor {r.get('floor')}): offered {offers}; took {r.get('pick') or 'nothing (skip)'}. "
                        f"Why: {str(r.get('why', ''))[:160]}")
         elif k == "llm_pick" and r.get("committed_at"):
-            out.append(f"Build: {r.get('build')} (committed on floor {r.get('committed_at')})")
+            line = f"Build: {r.get('build')} (committed on floor {r.get('committed_at')})"
+            if line not in out:
+                out.append(line)
         elif k == "campfire":
             out.append(f"Campfire at HP {r.get('hp')}/{r.get('max_hp')}: {r.get('pick')}")
         elif k == "upgrade":
@@ -252,6 +284,10 @@ def run_story(run: list[dict], deck: list[str] | None = None, build: str = "", w
             out.append(f"Neow: picked {r.get('pick')}")
         elif k == "map" and r.get("choice"):
             out.append(f"Map: went to {r.get('choice')} ({str(r.get('why', ''))[:100]})")
+    # A long run: the least important goes first, and only at the very end a piece of the run (run 22: all of act 2).
+    for step in range(SHORTER):
+        if len("\n".join(out)) > STORY_CHARS:
+            out = [y for x in out if (y := shortened(x, step))]
     story = "\n".join(out)
     if len(story) > STORY_CHARS:  # keep the start (deck, build) and the end (the death)
         story = story[:STORY_CHARS // 3] + "\n[... middle of the run left out ...]\n" + story[-2 * STORY_CHARS // 3:]
