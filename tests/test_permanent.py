@@ -124,6 +124,16 @@ check("added by hand", (permanent.rules(), len(review.stored_rules()), permanent
       (["g3", "new one"], 15, "2026-12-22"))
 permanent.add({"refused": {"general": {"g5": "the guide says otherwise"}}})
 check("refused by hand", (permanent.evidence()["general"]["g5"]["refused"], permanent.rules()), ("the guide says otherwise", ["g3", "new one"]))
+permanent.add({"dropped": {"general": ["g5"]}})
+check("dropped by hand; the others stay", ("g5" in review.stored_rules(), len(review.stored_rules()), permanent.rules()), (False, 14, ["g3", "new one"]))
+asked.clear()
+answers[:] = [{"general": ["g0", "g5", "Rest only under 40% HP before a boss.", "fine"], "build": []}]
+got = review.update_rules(["x"])[None]
+check("a review can't bring back what goes against the player's rules", ([r in got for r in ("g5", "Rest only under 40% HP before a boss.", "fine")],
+      "never write these, in any words):\n- g5" in asked[0][1]), ([False, False, True], True))
+answers[:] = [None]
+permanent.after_run("2027-03-01", ["x"], {None: got}, {None: got})
+check("it stays known after the next run", permanent.refused(), ["g5"])
 p = review.rules_file()
 p.write_text(p.read_text(encoding="utf-8").replace("- g3\n", ""), encoding="utf-8")
 answers[:] = [{"general": ["g0"], "build": []}]

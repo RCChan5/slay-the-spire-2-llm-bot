@@ -13,7 +13,8 @@ meanwhile. The user can move, edit or delete lines by hand: the headings in the 
 
     python -m stsbot.permanent                 # the rules with their evidence
     python -m stsbot.permanent --add FILE      # make rules permanent by hand: {"general": {"<rule>": ["<run>", ...]}, "Strength": ...,
-                                               # "refused": {"general": {"<rule>": "<why it never may be>"}}}
+                                               # "refused": {"general": {"<rule>": "<why it never may be>"}},
+                                               # "dropped": {"general": ["<rule>", ...]}}: taken out of the list
 """
 
 from __future__ import annotations
@@ -154,12 +155,25 @@ def runs_got_worse(since: str, build: str | None = None) -> bool:
     return bool(before) and len(after) >= RUNS_SINCE and sum(after) / len(after) < sum(before) / len(before) - FLOORS_WORSE
 
 
-def guide_problem(rule: str, build: str | None = None) -> str | None:
-    """Why the rule goes against the player's guides or own rules; "" if it fits, None if the LLM gave no usable answer."""
+def known_problem(rule: str) -> str:
+    """Why the rule surely goes against the player's own rules, without asking the LLM; "" if it does not."""
     if EARLY.search(rule):
         return "the player commits only once the build's \"Commit when\" line is met"
     if RESTS.search(rule) and "HP" in rule and any(int(p) != round(REST_BELOW * 100) for p in PERCENT.findall(rule)):
         return f"the player's rule is to rest below {REST_BELOW:.0%} HP"
+    return ""
+
+
+def refused(build: str | None = None) -> list[str]:
+    """Rules that were found to go against the player's guides: a review may not write them again."""
+    lists = evidence()
+    return [r for k in dict.fromkeys(("general", _key(build))) for r, e in lists.get(k, {}).items() if e.get("refused")]
+
+
+def guide_problem(rule: str, build: str | None = None) -> str | None:
+    """Why the rule goes against the player's guides or own rules; "" if it fits, None if the LLM gave no usable answer."""
+    if why := known_problem(rule):
+        return why
     from . import context as cx
     guides = cx.overview_text() + ("\n\n" + cx.build_guide(build) if build else "")
     if not guides.strip():
@@ -194,6 +208,7 @@ def after_run(run: str, lessons: list[str], old: dict, new: dict) -> tuple[dict,
     for b, kept in new.items():
         had = ev.get(_key(b), {})
         mine = ev[_key(b)] = {r: had.get(r) or {"since": now, "backed": [], "against": []} for r in kept}
+        mine |= {r: e for r, e in had.items() if e.get("refused") and r not in mine}  # stays known when it left the list
         for r in kept:
             e = mine[r]
             if r not in old.get(b, []) or run in e["backed"] + e["against"]:
@@ -229,12 +244,14 @@ def add(wanted: dict) -> list[str]:
             new = {"since": time.strftime("%Y-%m-%dT%H:%M:%S"), "backed": [], "against": []}
             ev.setdefault(name, {}).setdefault(r, new)["refused"] = why
             notes.append(f"{name}: never permanent: {r} ({why})")
-    for name, given in wanted.items():
-        if name == "refused":
+    gone = wanted.get("dropped", {})
+    for name in dict.fromkeys([*wanted, *gone]):
+        if name in ("refused", "dropped"):
             continue
+        given = wanted.get(name, {})
         b = None if name == "general" else name
-        have = review.stored_rules(b)
-        fixed = list(dict.fromkeys(rules(b) + list(given)))
+        have = [r for r in review.stored_rules(b) if r not in gone.get(name, [])]
+        fixed = list(dict.fromkeys([r for r in rules(b) if r in have] + list(given)))
         if len(fixed) > most(b):
             notes.append(f"{name}: {len(fixed)} permanent rules are more than {most(b)}; nothing changed")
             continue
