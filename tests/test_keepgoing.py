@@ -114,7 +114,10 @@ check("a moment without the game's window is not that", play(Keeper(0), 30, lamb
 check("the disk is full", play(Keeper(0), 10, lambda m: Facts(free_gb=9)), [(0, "end")])
 check("macOS took the permissions away", play(Keeper(0), 10, lambda m: Facts(allowed=False)), [(0, "end")])
 check("little memory: the model is unloaded, not every ten seconds",
-      play(Keeper(0), 30, lambda m: Facts(**{**busy(m).__dict__, "free_memory": 40})), [(0, "memory"), (20, "memory")])
+      play(Keeper(0), 30, lambda m: Facts(**{**busy(m).__dict__, "free_memory": 30, "lines": [f"map: room {m}"], "floor": int(m)})), [(0, "memory"), (20, "memory")])
+check("in a fight the bot is only stopped once almost none is left",
+      [Keeper(0).look(0, Facts(lines=["turn 2  HP 60/80  enemies [40/60 intent 5]", "  LLM: Strike"], free_memory=n))[0] for n in (26, 10)],
+      ["", "memory"])
 tmp = Path(tempfile.mkdtemp())
 (tmp / kg.HOLD).write_text(json.dumps({"until": 1000}))
 (tmp / "installing.json").write_text(json.dumps({"t": 2000}))
@@ -122,7 +125,7 @@ check("a hold and a note, until they are old", [kg.held(t, tmp) for t in (900, 1
 
 from stsbot import llm
 
-calls, free = [], [40, 40, 55, 70]
+calls, free = [], [30, 30, 50, 70]
 llm.unload = lambda: calls.append("unload")
 check("the model is unloaded until there is room", (kg.room_to_start(lambda: free.pop(0), lambda s: None), calls, free), (True, ["unload"], []))
 check("no room: not started", kg.room_to_start(lambda: 40, lambda s: None), False)

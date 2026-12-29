@@ -56,7 +56,9 @@ GAME_GONE = 10 * MIN  # someone closed it
 CRASHED = 12 * 60 * MIN  # it closed by itself (run 13): wait for it to be opened again, and play on if it is the bot's run
 WEEK = 7 * 24 * 60 * MIN
 DISK_GB = 15.0  # free
-MEMORY, TO_START = 50.0, 60.0  # percent free: below the first the bot is stopped, and it is started only above the second
+# Percent free. The user's other programs (Aito, a virtual machine) need some too: 26% was fine without any swapping.
+MEMORY, TO_START = 35.0, 55.0  # below the first the bot is stopped, and it is started only above the second
+TOO_LITTLE = 12.0  # the bot is stopped even in the middle of a fight
 MEMORY_AGAIN = 20 * MIN
 NO_NEWS = re.compile(r"unstick|nothing changed|ding|saved shots/|screen: |paused|stopped|the screen changed|found |main menu|"
                      r"note: |review|game over|mode: |character: |this screen needs|the game is paused|status icon|enemy: ")
@@ -148,7 +150,8 @@ class Keeper:
             if now - self.gone > (CRASHED if self.crashed else GAME_GONE):
                 return "end", "the game is closed"
             return "", ""
-        if f.free_memory < MEMORY and (self.memory is None or now - self.memory > MEMORY_AGAIN):
+        fighting = f.running and any(re.match(r"(\d\d:\d\d:\d\d )?turn \d", l) for l in f.lines[-6:])
+        if f.free_memory < (TOO_LITTLE if fighting else MEMORY) and (self.memory is None or now - self.memory > MEMORY_AGAIN):
             self.memory = self.progress = now
             return "memory", f"only {f.free_memory:.0f}% of memory free"
         if f.running and f.state == "paused":
