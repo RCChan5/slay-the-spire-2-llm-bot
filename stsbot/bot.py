@@ -319,6 +319,7 @@ class Bot:
         self.route_failures = 0
         self.no_start = 0  # looks at a map with no open room, no current one and no Ancient
         self.room_closed = False  # the planned room was read on the map, but could not be entered
+        self.line_to: int | None = None  # the room of the route the red line reaches (None: nothing drawn for it yet)
         self.force_replan = to_shop  # a route saved earlier was not planned for that
         self.use_llm = use_llm and cx.available()
         self.draw = draw
@@ -2342,7 +2343,7 @@ class Bot:
         here = s.route[s.route_pos - 1] if 0 < s.route_pos <= len(s.route) else None
         if fresh:
             s.act_fights = s.act_elites = 0
-            s.route, s.route_pos = [], 0
+            s.route, s.route_pos, s.route_map = [], 0, []
             here = None
         entered = [r for r in s.route[:s.route_pos] if not r.get("anchor")]  # the anchor was counted before
         st = pp.State(s.act, s.hp, s.max_hp, s.gold, self.deck_strong(),
@@ -2547,7 +2548,7 @@ class Bot:
         if from_bottom:
             # A new act or run: the game may not open the map at the start, so go to the bottom first
             # (user's note, 2026-11-13). Mid-act reads start where the map already is.
-            mapfull.scroll_by(self.win, inputs, -mapfull.MAX_STEPS, moved=self.remember_pointer)
+            mapfull.to_bottom(self.win, inputs, grab, moved=self.remember_pointer)
         frames, offs = mapfull.capture(self.win, inputs, grab, moved=self.remember_pointer)
         self.remember_pointer()
         fm = mapfull.build(frames, offs)
@@ -2560,13 +2561,38 @@ class Bot:
         s = self.state
         return max(0, (16 if s.act == 1 else s.act_floor + 14) - s.floor)
 
-    def plan_route(self, st, here, why, again: bool = False):
+    def saved_map(self, why: str, here):
+        """The map read at the start of the act, with the rooms on the open screen as they are now: a new plan then needs
+        no scrolling. None: it has to be read (again)."""
+        s = self.state
+        if why in ("a fresh act map", "the last plan ended well before the boss"):
+            return None  # nothing read yet, or not all of it
+        if why == "the plan did not match the map" and not (self.room_closed or self.to_shop):
+            return None  # the planned room was not where the map has it
+        for look in range(3):  # a room can be missed while it pulses
+            if look:
+                pause(0.4)
+            img = self.frame()
+            off = mapfull.view_offset(img, [tuple(q[:3]) for q in s.route_map])
+            fm = mapfull.from_saved(s.route_map, read_map(img).rooms, off)
+            if fm is not None and (here is not None or any(r.visited for r in fm.rooms)):
+                self.say(f"  planning from the map read before ({len(fm.rooms)} rooms in {len(fm.rows)} rows)")
+                return fm
+            if not s.route_map:
+                break
+        return None
+
+    def plan_route(self, st, here, why, again: bool = False, read: bool = False):
+        """Choose the way up from here. `again`: the second reading of the map; `read`: do not use the saved map."""
         s = self.state
         kept = {k: getattr(s, k) for k in ("route", "route_pos", "route_map", "act_fights", "act_elites")}
         came_from = here
         self.say(f"route: planning ({why}); act {st.act}, HP {st.hp}/{st.max_hp}, gold {st.gold}, "
                  f"deck {'strong' if st.strong else 'weak'}")
-        fm = self.read_whole_map(from_bottom=why == "a fresh act map")
+        fm = None if again or read else self.saved_map(why, here)
+        saved = fm is not None
+        if not saved:
+            fm = self.read_whole_map(from_bottom=why == "a fresh act map")
         if not fm.rows:
             self.say("  no rooms read; using the step-by-step route")
             return None
@@ -2594,6 +2620,11 @@ class Bot:
                 self.say("  no shop can be reached in this act any more; using the normal plan")
             routes = [shop] if shop else pp.top_routes(nodes, starts, st)
         if not routes:
+            if saved:
+                for k, v in kept.items():
+                    setattr(s, k, v)
+                self.say("  the map read before leads nowhere from here; reading it again")
+                return self.plan_route(st, came_from, why, read=True)
             self.say("  no route found on the map; using the step-by-step route")
             return None
         # Every route goes up to the last row, below the boss. If none does, paths were missed on this read.
@@ -2602,11 +2633,15 @@ class Bot:
         longest = max(len(r.nodes) for r in routes)
         if self.mapping == "plan" and (max(nodes[r.nodes[-1]].row for r in routes) < len(fm.rows) - 2
                                        or longest < self.rooms_left() - 3):
-            self.save_shot(self.frame(), "route_short")
+            if not saved:
+                self.save_shot(self.frame(), "route_short")
             old_left = kept["route_pos"] < len(kept["route"])
             if not again or old_left:
                 for k, v in kept.items():
                     setattr(s, k, v)
+            if saved:
+                self.say("  the map read before ends halfway up; reading it again")
+                return self.plan_route(st, came_from, why, read=True)
             if not again:
                 self.say("  the routes end halfway up the map: paths were missed; reading it once more")
                 return self.plan_route(st, came_from, why, again=True)
@@ -2630,15 +2665,10 @@ class Bot:
         planned = [{"kind": fm.rooms[i].kind, "x": fm.rooms[i].x, "y": fm.rooms[i].y} for i in r.nodes]
         done = s.route[:s.route_pos] if here is not None else []
         s.route, s.route_pos = done + planned, len(done)
-        s.route_map = [[q.kind, q.x, q.y] for q in fm.rooms]
+        s.route_map = mapfull.to_save(fm)
         s.route_hp, s.route_gold = s.hp, s.gold
         s.save()
-        if self.route_line:
-            n = mapfull.draw_route(self.win, inputs, fm, r.nodes,
-                                   start=(here["x"], here["y"]) if here else None,
-                                   guard=self.guard, after_stroke=self.remember_pointer, grab=grab)
-            self.remember_pointer()
-            self.say(f"  drew the route in red ({n} segments)")
+        self.line_to = None  # the red line is drawn anew, on the way (draw_line)
         return fm
 
     def sync_route(self, here, off: float) -> None:
@@ -2653,35 +2683,53 @@ class Bot:
             near = [r for r in here.rooms if abs(r.x - node["x"]) < 0.025 and abs(r.y - sy) < 0.04]
             if near and near[0].visited:
                 last = k
+        if last is not None and last + 1 < s.route_pos and s.route[last + 1]["y"] + off < 0.12:
+            return  # the screen ends above that room: the player is further up, not back there
         if last is not None and last + 1 != s.route_pos:
             self.say(f"  the map shows room {last + 1} of the route as the last one entered (was counting "
                      f"{s.route_pos}); following the map")
             s.route_pos = last + 1
             s.save()
 
+    def draw_line(self, off: float) -> None:
+        """Draw the route in red as far as this screen shows it. The rest follows as the map moves up with the player."""
+        s = self.state
+        at = max(0, s.route_pos - 1)  # the room the player stands on
+        start = at if self.line_to is None else max(at, self.line_to)
+        n = mapfull.draw_route(self.win, inputs, [(q["x"], q["y"]) for q in s.route[start:]], off, guard=self.guard,
+                               after_stroke=self.remember_pointer, clear=self.line_to is None)
+        self.line_to = start + n
+
     def walk_route(self, fm=None) -> bool | None:
         """Click the next planned room: scroll so it is on screen, check it is reachable there, click. None: the route
         does not lead on, and the room is chosen from the screen."""
         s = self.state
-        known = [tuple(q) for q in s.route_map] or [(q["kind"], q["x"], q["y"]) for q in s.route]
+        known = [tuple(q[:3]) for q in s.route_map] or [(q["kind"], q["x"], q["y"]) for q in s.route]
         img = self.frame()
         off = mapfull.view_offset(img, known)
+        for _ in range(2):  # rooms pulse, and the map may still be moving: look again before a long reading
+            if off is not None:
+                break
+            pause(0.4)
+            img = self.frame()
+            off = mapfull.view_offset(img, known)
         if off is None:
             self.say("  cannot tell where the map is scrolled; planning again")
             self.force_replan = True
             return False
         here = read_map(img)
-        for _ in range(4):  # from the current view: sync the position, scroll up only if the room is above
+        for _ in range(4):  # from the current view: sync the position, then straight to the room if it is off screen
             self.sync_route(here, off)
             if s.route_pos >= len(s.route):
                 return False
             nxt = s.route[s.route_pos]
-            if nxt["y"] + off >= 0.2:
+            steps = mapfull.steps_to(nxt["y"] + off)
+            if not steps:
                 break
-            mapfull.scroll_by(self.win, inputs, 1, moved=self.remember_pointer)
+            mapfull.scroll_by(self.win, inputs, steps, moved=self.remember_pointer)
             img = self.frame()
             seen = mapfull.view_offset(img, known)
-            off = seen if seen is not None else off + mapfull.STEP
+            off = seen if seen is not None else off + steps * mapfull.STEP
             here = read_map(img)
         nxt = s.route[s.route_pos]
         sy = nxt["y"] + off
@@ -2708,6 +2756,9 @@ class Bot:
         self.route_failures, self.room_closed = 0, False
         r = near[0]
         self.say(f"route: next {nxt['kind']} (room {s.route_pos + 1} of {len(s.route)})")
+        if self.route_line:
+            self.draw_line(off)
+            pause(0.2)  # the pen is up before the click
         self.last_room = r.kind
         self.guard()
         inputs.click(self.win, r.x, r.y)

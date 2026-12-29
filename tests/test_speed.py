@@ -460,7 +460,7 @@ def closed_room(failures, there=True):
     b.say, b.log, b.move, b.save_shot, b.sync_route = lambda m: None, lambda **k: None, *[lambda *a: None] * 3
     b.frame, b.force_replan, b.route_failures = lambda: None, False, failures
     saved = botmod.read_map, botmod.mapfull, botmod.pause
-    botmod.read_map, botmod.mapfull, botmod.pause = lambda img: NS(rooms=rooms), NS(view_offset=lambda *a: 0.0), lambda s: None
+    botmod.read_map, botmod.mapfull, botmod.pause = lambda img: NS(rooms=rooms), NS(view_offset=lambda *a: 0.0, steps_to=lambda y: 0), lambda s: None
     out = b.walk_route()
     botmod.read_map, botmod.mapfull, botmod.pause = saved
     return out, b.force_replan, b.room_closed

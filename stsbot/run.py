@@ -74,7 +74,7 @@ class Run:
     route_pos: int = 0  # how many planned rooms have been entered
     route_hp: int = 0  # HP and gold when the route was planned (re-plan triggers)
     route_gold: int = 0
-    route_map: list = field(default_factory=list)  # every room of the last whole-map read: [kind, x, y]
+    route_map: list = field(default_factory=list)  # the act's map as read: [kind, x, y, rooms above it]
     act_fights: int = 0  # normal fights and elites entered this act before the current plan
     act_elites: int = 0
     act_floor: int = 0  # the floor the act was counted up on
@@ -163,7 +163,7 @@ class Run:
                 self.build, self.build_floor = "flexible", None
                 self.reviewed = False
                 self.notes = Notes()
-                self.act, self.act_floor, self.route, self.route_pos = 1, 0, [], 0
+                self.act, self.act_floor, self.route, self.route_pos, self.route_map = 1, 0, [], 0, []
                 note = f"new run (floor {bar.floor} after {self.floor}); deck reset to the starter deck"
             if bar.floor != self.floor:
                 self.floor = bar.floor
@@ -182,7 +182,7 @@ class Run:
         self.build, self.build_floor = "flexible", None
         self.reviewed = False
         self.notes = Notes()
-        self.act, self.act_floor, self.route, self.route_pos = 1, 0, [], 0
+        self.act, self.act_floor, self.route, self.route_pos, self.route_map = 1, 0, [], 0, []
         self.save()
 
     def add(self, name: str, kind: str, text: str, cost: int | None):

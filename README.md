@@ -290,7 +290,9 @@ The bot writes `what_i_learned.md` and the `learned_rules/` folder there itself 
     sections for that act. The route is drawn in red with the map pen (right-drag; the pen is red in single
     player; the broom clears old drawings first, pictures included) and walked room by room. It is planned
     again at a fork after an elite, when HP falls below half, when gold crosses the shop plan, or when the
-    next planned room is not reachable. `python -m tools.routetest` tries it on the open map without playing
+    next planned room is not reachable. The map is read once per act and kept: a new plan uses that reading and
+    does not scroll, unless it does not fit the screen. The red line reaches as far as the screen shows and
+    grows as the player walks up. `python -m tools.routetest` tries it on the open map without playing
     (`--no-llm`, `--no-draw`). Reading the map takes about 15 to 25 seconds, the LLM pick about 1 to 4.
     **Mapping modes** (dashboard section "Mapping", or `--mapping`): `plan` (the above), `random` (one
     random route from start to boss, kept for the act), `teammates` (multiplayer: follow the room a
