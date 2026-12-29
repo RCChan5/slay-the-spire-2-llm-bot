@@ -18,7 +18,7 @@ import json
 import re
 import sys
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import llm, permanent, rulecheck
@@ -88,12 +88,16 @@ class Fight:
 def split_fights(run: list[dict]) -> list[Fight]:
     fights: list[Fight] = []
     current: Fight | None = None
+    aside: Fight | None = None  # the fight before what was read as an event
     turn = 0
     for r in run:
         k = r.get("kind")
         if k == "combat":
             m = STATE.search(r.get("state", ""))
             before, turn = turn, int(m.group(1)) if m else turn
+            if aside and turn > 1 and turn >= before and r.get("floor") == aside.floor:
+                current = aside  # a card on the screen, not an event: a review was told The Insatiable cost 0 HP
+            aside = None
             if turn < before:
                 current = None
             if current is None:
@@ -103,6 +107,7 @@ def split_fights(run: list[dict]) -> list[Fight]:
                 fights.append(current)
             current.records.append(r)
         elif k in BETWEEN_KINDS:
+            aside = (current or aside) if k == "event" else None
             current = None
         elif current is not None:
             current.records.append(r)
@@ -125,6 +130,41 @@ def _turns(f: Fight) -> list[tuple[int, int, int, str]]:
             turns[t] = [hp, hp, r.get("plan", "")]
         turns[t][1], turns[t][2] = hp, r.get("plan", "")
     return [(t, a, b, p) for t, (a, b, p) in sorted(turns.items())]
+
+
+HAND = re.compile(r"energy (\d+)/\d+\s+hand \[(.*?)\]\s+enemies")
+HAND_CARD = re.compile(r"\s*([^,(]+?)\((\d+)\)")
+WASTED = 5  # HP lost, about what one Defend stops
+UNSPENT = "energy unspent and"  # marks these lines in the story; permanent.judge looks for them
+
+
+def unspent(f: Fight, turns: list, final_hp: int | None) -> list[str]:
+    """The turns that ended with energy left, a playable block card in hand and HP lost: what the learned rule against unspent
+    energy is about. Reviews repeated that rule after runs in which it never happened (20 votes, 6 real cases)."""
+    from . import context as cx
+    last = {int(m.group(1)): r for r in f.records if r.get("kind") == "combat" and (m := STATE.search(r.get("state", "")))}
+    out = []
+    for (t, _, hp, plan), after in zip(turns, [x[1] for x in turns[1:]] + [final_hp]):
+        m = HAND.search(last[t].get("state", ""))
+        if after is None or hp - after < WASTED or not m or not plan.strip().startswith("End turn"):
+            continue
+        energy = int(m.group(1))
+        held = [n for n, cost in HAND_CARD.findall(m.group(2)) if int(cost) <= energy
+                and re.search(r"\bBlock\b", (cx.card(n) or {}).get("text") or "")]
+        if energy and held:
+            out.append(f"  turn {t}: ended with {energy} {UNSPENT} {', '.join(held)} in hand, then lost {hp - after} HP")
+    return out
+
+
+def hp_losses(f: Fight, final_hp: int | None) -> list[int]:
+    """The HP lost in the fight: in all, from start to end, and each single loss. What the last turn of a won fight cost is not
+    in it."""
+    seen = [int(m.group(2)) for r in f.records if r.get("kind") == "combat" and (m := STATE.search(r.get("state", "")))]
+    seen += [final_hp] if final_hp is not None else []
+    if not seen:
+        return []
+    drops = [a - b for a, b in zip(seen, seen[1:]) if a > b]
+    return [sum(drops), seen[0] - seen[-1], *drops]
 
 
 def fight_story(f: Fight, n: int, final_hp: int | None, is_last: bool) -> str:
@@ -160,6 +200,7 @@ def fight_story(f: Fight, n: int, final_hp: int | None, is_last: bool) -> str:
             lines.append(f"  turn {t}: lost {lost} HP in the enemy turn"
                          + (f" (the plan predicted {predicted})" if predicted is not None else "")
                          + f". Last plan: {plan[:160]}")
+    lines += unspent(f, turns, final_hp if is_last else None)
     plays = [r for r in f.records if r.get("kind") == "llm_fight"]
     sim = [str(r.get("error") or "") for r in plays if r.get("source") == "simulator"]
     slow = sum(1 for e in sim if NO_ANSWER.search(e))  # run 22's review made a rule against "illegal plays" of these
@@ -302,6 +343,8 @@ Find what went wrong and what went right, from the run story below. Look at: car
 weak cards, skipping when the deck needed something), when and which build it committed to, fights where it
 lost HP it could have blocked (turns where it lost more than the plan predicted), elite and boss fights,
 campfire choices (rest or upgrade), potion use, and what killed it. Be concrete: name cards, enemies, floors.
+A rule it already had is a lesson again only when this story shows
+a moment where following or breaking it mattered: name that moment, or leave the rule out.
 State only facts the story shows: do not invent builds, upgrades, relics or cards that are not in it. The line "How it
 died" is certain: when it names a cause, one lesson must be about that. An
 enemy whose Strength rises over the fight is scaling: the lesson there is usually to kill it faster. But an enemy with
@@ -434,11 +477,24 @@ def _no_potions(texts: list[str], keep=()) -> list[str]:
 CHANGES = 2  # so many rules of a list one run may add
 
 
+SMALL_WORDS = {"the", "and", "for", "with", "that", "before", "after", "your", "you", "once", "are", "its", "one", "only", "not",
+               "then", "this", "like", "them", "from", "than"}
+
+
+def same_rule(a: str, b: str) -> bool:
+    """Whether one of the rules says nearly nothing that the other does not."""
+    x, y = (set(re.findall(r"[a-z]{3,}", r.lower())) - SMALL_WORDS for r in (a, b))
+    return min(len(x), len(y)) >= 5 and len(x & y) >= 0.8 * min(len(x), len(y))
+
+
 def slowly(old: list[str], new: list[str], most: int) -> list[str]:
     """The list with at most CHANGES new rules added at its end. The old ones stay; only in a full list the least important of
     those that the review left out make room. In a few days the reviews of lost runs had turned "take cards that fill a gap" and
     "spend the gold in act 1" into their opposites (2026-12-29)."""
-    added = [r for r in new if r not in old][:CHANGES]
+    added = []
+    for r in new:
+        if r not in old and len(added) < CHANGES and not any(same_rule(r, o) for o in old + added):
+            added.append(r)
     left_out = [r for r in old if r not in new]
     n = min(len(left_out), max(0, len(old) + len(added) - most))
     out = set(left_out[len(left_out) - n:])
@@ -479,6 +535,7 @@ def update_rules(lessons: list[str], build: str | None = None) -> dict[str | Non
     for b, rules in new.items():
         if rules and rules_file(b).exists():  # not when the old single list is sorted
             always = permanent.rules(b)
+            rules = [r for r in rules if r in old[b] or not any(same_rule(r, o) for o in always)]
             new[b] = always + slowly([r for r in old[b] if r not in always], [r for r in rules if r not in always],
                                      (BUILD_RULES if b else MAX_RULES) - len(always))
     # an empty list in a usable answer never wipes the rules already there
@@ -597,10 +654,12 @@ def review_last_run(deck: list[str] | None = None, build: str = "", won: bool | 
         return False
     known = rulecheck.facts(load_records(days=1000))
     r["checked"] = []
-    for key in ("mistakes", "what_worked", "lessons"):
-        r[key], notes = checked(r.get(key, []), known, committed)
-        r["checked"] += notes
     fights = split_fights(run)
+    of_run = replace(known, fights=[(f.floor, rulecheck.fight_names(f.names, f.records[0].get("state", "")),
+                                     hp_losses(f, over.get("hp") if f is fights[-1] and not won else None)) for f in fights])
+    for key in ("mistakes", "what_worked", "lessons"):
+        r[key], notes = checked(r.get(key, []), of_run, committed)
+        r["checked"] += notes
     in_event = event_death(run)
     how = fight_death(fights[-1]) if fights and not won and over.get("hp") == 0 and in_event is None else None
     if in_event and not any(str(in_event.get("title")).lower() in x.lower() for x in r["lessons"]):
@@ -619,7 +678,7 @@ def review_last_run(deck: list[str] | None = None, build: str = "", won: bool | 
         at = max(2, len(permanent.rules()))
         rules[None] = rules[None][:at] + [how.lesson] + rules[None][at:MAX_RULES - 1]
     began = next((x.get("t") for x in run if x.get("t")), None) or time.strftime("%Y-%m-%dT%H:%M:%S")
-    fixed, notes = permanent.after_run(began, r["lessons"], old, rules)
+    fixed, notes = permanent.after_run(began, r["lessons"], old, rules, story)
     r["checked"] += notes
     write_lessons(r, won, floor, committed or "", asc)
     for b, kept in rules.items():

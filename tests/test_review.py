@@ -166,5 +166,34 @@ review.write_rules(["x1"], "Barricade")
 review.write_rules(["x2"], "Barricade")
 check("the rules before are kept in a copy", any("x1" in p.read_text() for p in (review.rules_file("Barricade").parent / "before").glob("*.md")), True)
 
+OLD = "After committing, upgrade Strikes and the Strike-scaling payoffs (Perfected Strike, Twin Strike) before utility cards like Pillage."
+NEW = "After committing, upgrade Strikes and the Strike-scaling payoffs (Perfected Strike, Twin Strike, Setup Strike) before utility cards like Pillage or Taunt."
+OTHER = "Take Strength powers like Inflame that scale Strike damage, and never let an event remove one."
+check("a rule that nearly repeats one takes no second place", review.slowly([OLD], [NEW, OTHER], 10), [OLD, OTHER])
+check("two on one subject are not the same", review.same_rule("Keep the deck at 15-20 cards: remove curses, then Strikes, then Defends.",
+      "Removal order: curses, then Strikes, then Defends; once committed remove at every opportunity."), False)
+
+def at(turn, floor=33):
+    return {"kind": "combat", "floor": floor, "plan": "", "state": f"turn {turn}  HP 50/80 block 0  energy 3/3  hand []  enemies [9/9 intent 9]"}
+
+
+EVENT = {"kind": "event", "title": "Sandpit", "options": ["280/321: 4 4"]}
+check("a card read as an event does not split a fight; a real event, another floor or a new first turn does",
+      [len(review.split_fights(x)) for x in ([at(1), EVENT, EVENT, at(2)], [at(3), EVENT, at(1)], [at(1), EVENT, at(2, 34)],
+                                             [at(1), {"kind": "card_choice"}, at(2)])], [1, 2, 2, 2])
+card, cx.card = cx.card, lambda n: {"name": n, "text": "Gain 5 Block." if n == "Defend" else "Deal 6 damage."}
+
+
+def ends(energy, hand, after, plan="End turn (deal 0, kill 0, take 9 of 9)"):
+    f = review.split_fights([{"kind": "combat", "floor": 3, "plan": plan, "state": f"turn 1  HP 50/80 block 0  energy {energy}/3  hand [{hand}]  enemies [9/9 intent 9]"},
+                             {"kind": "combat", "floor": 3, "plan": "", "state": f"turn 2  HP {after}/80 block 0  energy 3/3  hand []  enemies [9/9 intent 9]"}])[0]
+    return len(review.unspent(f, review._turns(f), None))
+
+
+check("unspent energy: with a block card and HP lost, and not without one of them",
+      [ends(1, "Defend(1)", 41), ends(0, "Defend(1)", 41), ends(1, "Defend(2)", 41), ends(1, "Defend(None)", 41), ends(1, "Strike(1)", 41),
+       ends(1, "Defend(1)", 47), ends(1, "Defend(1)", 41, "Defend, end turn (take 4 of 9)")], [1, 0, 0, 0, 0, 0, 0])
+cx.card = card
+
 print(f"test_review: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

@@ -22,6 +22,7 @@ tmp = Path(tempfile.mkdtemp())
 review.LESSONS_FILE, review.RULES_DIR, review.OLD_RULES_FILE = tmp / "l.md", tmp / "learned_rules", tmp / "none.md"
 runlog.RUNS_FILE = tmp / "runs.jsonl"
 answers, asked = [], []
+STORY = "Result: DIED\nFight 1: A."
 real_problem, permanent.guide_problem = permanent.guide_problem, lambda rule, build=None: ""  # tested on its own below
 
 
@@ -41,8 +42,8 @@ def floors(*pairs):
 def one_run(n, answer, old=None, new=None):
     """A finished run with one lesson: counted, then written."""
     old = old or {None: review.stored_rules()}
-    answers[:] = [answer]
-    fixed, notes = permanent.after_run(f"2027-01-{n:02}", ["a lesson"], old, new or old)
+    answers[:] = [answer and {**answer, "backed": [{"rule": n, "line": 1} for n in answer["backed"]]}]
+    fixed, notes = permanent.after_run(f"2027-01-{n:02}", ["a lesson"], old, new or old, STORY)
     for b, kept in (new or old).items():
         review.write_rules(kept, b, fixed[b])
     return [x.split(":")[0] for x in notes]
@@ -112,9 +113,17 @@ check("another build's runs do not count for a build", permanent.earned("X", e, 
 runlog.RUNS_FILE.unlink()
 
 # an odd answer
-answers[:] = [{"backed": [0, 9, "1", True, 2], "against": [2, 1]}]
-check("numbers out of range, and one in both lists", permanent.judge(["a", "b"], ["x"]), (set(), {"a"}))
-check("no lessons: no question", (permanent.judge(["a"], []), answers), ((set(), set()), []))
+answers[:] = [{"backed": [0, 9, "1", True, 2, {"rule": 9, "line": 1}, {"rule": 2, "line": 1}], "against": [2, 1]}]
+check("numbers out of range, and one in both lists", permanent.judge(["a", "b"], ["x"], STORY), (set(), {"a"}))
+check("no lessons: no question", (permanent.judge(["a"], [], STORY), answers), ((set(), set()), []))
+answers[:] = [{"backed": [{"rule": 1, "line": 2}, {"rule": 2, "line": 3}, {"rule": 3}, 4]}]
+check("a vote needs a line of the story", permanent.judge(list("abcd"), ["x"], STORY), ({"a"}, set()))
+WASTE = "Never end a turn with unspent energy when a hit is coming."
+yes = {"backed": [{"rule": 1, "line": 1}]}
+answers[:] = [yes, yes]
+check("unspent energy counts only when the log shows it",
+      [permanent.judge([WASTE], ["x"], t)[0] for t in (STORY, STORY + "\n  turn 5: ended with 1 energy unspent and Defend in hand, then lost 9 HP")],
+      [set(), {WASTE}])
 
 # by hand
 review.write_rules([f"g{i}" for i in range(15)], None, [])
@@ -132,7 +141,7 @@ got = review.update_rules(["x"])[None]
 check("a review can't bring back what goes against the player's rules", ([r in got for r in ("g5", "Rest only under 40% HP before a boss.", "fine")],
       "never write these, in any words):\n- g5" in asked[0][1]), ([False, False, True], True))
 answers[:] = [None]
-permanent.after_run("2027-03-01", ["x"], {None: got}, {None: got})
+permanent.after_run("2027-03-01", ["x"], {None: got}, {None: got}, STORY)
 check("it stays known after the next run", permanent.refused(), ["g5"])
 p = review.rules_file()
 p.write_text(p.read_text(encoding="utf-8").replace("- g3\n", ""), encoding="utf-8")
@@ -149,7 +158,7 @@ RUN = [{"kind": "new_run", "ascension": 0, "t": "2027-02-01T10:00:00"},
 review.load_records = lambda days=2: RUN
 review.write_rules(["Block more.", "Rest."], None, [])
 permanent._save({"general": {"Block more.": {"since": "2027-01-01", "backed": ["1", "2", "3"], "against": []}}})
-answers[:] = [{"summary": "Died.", "lessons": ["Block earlier."]}, {"general": ["Block more.", "Rest."]}, {"backed": [1], "against": []}]
+answers[:] = [{"summary": "Died.", "lessons": ["Block earlier."]}, {"general": ["Block more.", "Rest."]}, {"backed": [{"rule": 1, "line": 1}], "against": []}]
 review.review_last_run([], "", False, say=lambda m: None)
 check("a review makes the rule permanent", permanent.rules(), ["Block more."])
 check("and says so", "- Permanent now: Block more. (said again after 4 runs)" in review.LESSONS_FILE.read_text(encoding="utf-8"), True)
@@ -162,11 +171,19 @@ if "--live" in sys.argv:  # does the real model see what a lesson repeats and wh
              "Never end a turn with unspent energy when incoming damage exceeds your block.",
              "Lagavulin Matriarch: leave her Asleep while you play Powers and draw.",
              "While flexible, take cards that fill a gap (damage, AoE, Block)."]
-    got = permanent.judge(RULES, ["Keep some gold for the Act 2 shop instead of spending it all in Act 1.",
-                                  "Upgrade at the campfire before the boss unless HP is under about 40%.",
-                                  "Spend leftover energy on Block cards before passing when a big hit is coming.",
-                                  "Never spread picks across Strength, AoE, draw and block, even before a build is chosen."])
-    check("live: backed and contradicted", got, ({RULES[1], RULES[2]}, {RULES[0], RULES[4]}))
+    TOLD = """Result: DIED on floor 17. Build: flexible (never committed to a build).
+Cards removed: none
+Fight 5 (floor 12): Bygone Effigy. HP 60 -> 31 over 5 turn(s).
+  HP lost each enemy turn: 0, 0, 23, 6 (the plans predicted 0, 0, 13, 6)
+Campfire at HP 70/80: smith
+Fight 6 (floor 17): Vantom. HP 80 -> 0 over 9 turn(s).
+  turn 5: ended with 2 energy unspent and Defend in hand, then lost 27 HP"""
+    LESSONS = ["Keep some gold for the Act 2 shop instead of spending it all in Act 1.",
+               "Leave the Lagavulin Matriarch asleep and play Powers first.",
+               "Spend leftover energy on Block cards before passing when a big hit is coming.",
+               "Never spread picks across Strength, AoE, draw and block, even before a build is chosen."]
+    got = permanent.judge(RULES, LESSONS, TOLD)
+    check("live: backed and contradicted", got, ({RULES[2]}, {RULES[0], RULES[4]}))
     for rule, build, fits in (("Draft a real Block card before an AoE card in Act 1.", None, False),
                               ("Strip Strikes first, then Defends, as soon as the build commits.", "Strength", False),
                               ("Keep the deck at 15-20 cards by end of Act 1: take at least one removal per act.", None, True),

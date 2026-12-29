@@ -2,7 +2,8 @@
 
 After every run review.py asks the LLM which stored rules the run's lessons say again and which they contradict. The runs are
 kept for each rule in context/learned_rules/evidence.json. A rule moves under "## Permanent" in its file when
-- the lessons of BACKED different runs said it, and at least RATIO times as many as said the opposite,
+- the lessons of BACKED different runs said it, each time with a line of the run's story that shows why (the review sees the
+  rules and likes to repeat them: it told the bot not to leave energy unspent after a turn that ended with 0 energy), and at least RATIO times as many as said the opposite,
 - the runs since it was written did not end clearly earlier than the runs before it (data/runs.jsonl), and
 - it fits the player's guides and own rules. The reviews said several things again and again that do not: commit early, rest
   only under 40% HP (the player's rule is 75%), a Block card before an AoE card. A rule to commit early or to rest at another
@@ -43,11 +44,14 @@ EARLY = re.compile(r"\bcommit\w*\b[^.;]*\b(?:early|by (?:floor|act)|floors? \d)"
 
 SYSTEM = """You compare a bot's rules for Slay the Spire 2 with the lessons from the run that just ended. For each rule decide
 whether a lesson says the same thing, says the opposite, or neither.
-"backed": the numbers of the rules that a lesson clearly says again in other words, about the same situation.
+"backed": the rules that a lesson clearly says again in other words, about the same situation, AND that this run put to the
+test: a line of the run's story shows a moment where breaking the rule cost something or following it helped. Give the
+number of that line. The lesson alone is no proof, as its writer had read the rules. Without such a line leave the rule out.
 "against": the numbers of the rules that a lesson contradicts, so that the bot could not follow both.
 A rule that no lesson is about goes in neither list. Most rules usually go in neither.
 
-Reply with JSON only: {"backed": [<number>, ...], "against": [<number>, ...]}"""
+Reply with JSON only: {"backed": [{"rule": <number>, "line": <number of the story's line>}, ...], "against": [<number>, ...]}"""
+ENERGY = re.compile(r"\bunspent energy\b", re.I)  # the story says when that happened (review.unspent), so the LLM isn't believed
 
 
 GUIDE_SYSTEM = """A bot plays Slay the Spire 2 by its player's guides. A rule it learned by itself is about to become permanent.
@@ -132,17 +136,25 @@ def _save(ev: dict) -> None:
     tmp.replace(p)
 
 
-def judge(asked: list[str], lessons: list[str]) -> tuple[set[str], set[str]]:
-    """(the rules the lessons say again, those they contradict)"""
+def judge(asked: list[str], lessons: list[str], story: str) -> tuple[set[str], set[str]]:
+    """(the rules the lessons say again and the run's story bears out, those the lessons contradict)"""
     if not asked or not lessons:
         return set(), set()
-    ans = llm.ask(SYSTEM, "Rules:\n" + "\n".join(f"{n}. {r}" for n, r in enumerate(asked, 1))
+    told = [x.strip() for x in story.splitlines() if x.strip()]
+    ans = llm.ask(SYSTEM, "The run's story:\n" + "\n".join(f"[{n}] {x}" for n, x in enumerate(told, 1)) + "\n\nRules:\n" + "\n".join(f"{n}. {r}" for n, r in enumerate(asked, 1))
                   + "\n\nLessons from the run:\n" + "\n".join(f"- {x}" for x in lessons), kind="rule evidence", options=OPTIONS)
 
-    def named(key):
+    def listed(key):
         got = ans.get(key) if isinstance(ans, dict) else None
-        return {asked[n - 1] for n in got if type(n) is int and 0 < n <= len(asked)} if isinstance(got, list) else set()
-    backed, against = named("backed"), named("against")
+        return got if isinstance(got, list) else []
+
+    def among(n, of):
+        return type(n) is int and 0 < n <= len(of)
+    against = {asked[n - 1] for n in listed("against") if among(n, asked)}
+    backed = {asked[x["rule"] - 1] for x in listed("backed") if isinstance(x, dict) and among(x.get("rule"), asked)
+              and among(x.get("line"), told)}
+    if not any(_review().UNSPENT in x for x in told):
+        backed = {r for r in backed if not ENERGY.search(r)}
     return backed - against, against - backed  # in both lists: the answer says nothing
 
 
@@ -195,14 +207,14 @@ def refuted(e: dict) -> bool:
     return len(last) == AGAINST and sum(run >= last[0] for run in e["backed"]) < AGAINST
 
 
-def after_run(run: str, lessons: list[str], old: dict, new: dict) -> tuple[dict, list[str]]:
+def after_run(run: str, lessons: list[str], old: dict, new: dict, story: str) -> tuple[dict, list[str]]:
     """Counts what this run says about the rules it was played with (old), and settles which of the new lists' rules are
     permanent. run: when it began, so that a second review of one run counts once. Both dicts: build or None -> rules.
     Returns (build or None -> its permanent rules, what changed)."""
     fixed = {b: [r for r in marked(b) if r in new[b]] for b in new}
     if not ideas.on("permanent"):
         return fixed, []
-    backed, against = judge(list(dict.fromkeys(r for b in new for r in old.get(b, []))), lessons)
+    backed, against = judge(list(dict.fromkeys(r for b in new for r in old.get(b, []))), lessons, story)
     ev, notes = evidence(), []
     now = time.strftime("%Y-%m-%dT%H:%M:%S")
     for b, kept in new.items():
