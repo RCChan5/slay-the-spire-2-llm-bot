@@ -3038,7 +3038,7 @@ class Bot:
         if len(opts_white) == len(opts):
             for o, w in zip(opts, opts_white):
                 o.text = f"{w.text} | {o.text}"
-        for o in opts:  # a red curse name can be missed: run 3 of 2026-12-29 took Greed as if it were free gold
+        for o in opts:  # a curse can be misread ("ReceiveGreed", 2026-12-29: taken as if it were free gold)
             known = cx.relic(o.title, o.text) if cx.available() else None
             if known and known.get("text"):
                 o.text += f" | {known['text']}"

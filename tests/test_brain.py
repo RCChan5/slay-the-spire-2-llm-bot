@@ -222,13 +222,16 @@ answers[:] = [{"option": 2, "reason": "rest when HP is low"}, {"option": 1, "rea
 check("healing at full HP is asked again", brain.decide_event("Dense Vegetation", "", veg, deck, 3, "flexible", 80, 80, 119, 0).option, 0)
 answers[:] = [{"option": 2}]
 check("healing when HP is low is fine", brain.decide_event("Dense Vegetation", "", veg, deck, 3, "flexible", 20, 80, 119, 0).option, 1)
-from stsbot.events import Option, best_option, gives_up
+from stsbot.events import Option, best_option, gives_up, spaced
 bridge = [("Overcome", "Inflame+ is removed from your Deck."), ("Hold On", "Lose 3 HP. A different card is chosen.")]
 have = _Deck.starter()
 have.cards.append(_DC("Inflame+", "Power", "Gain 3 Strength.", 1))
 answers[:] = [{"option": 1, "reason": "free removal"}, {"option": 2, "reason": "keep Inflame"}]
 check("a good card taken away is asked about again (Slippery Bridge, 2026-12-29)",
       brain.decide_event("Slippery Bridge", "", bridge, have, 40, "Strike", 60, 80, 119, 0).option, 1)
+check("lost spaces are put back", [spaced(t) for t in ("ReceiveGreed. Gain 333 Gold.", "Add 1Guilty", "drops2Relics", "Add 1 random Curseto your Deck",
+      "At the start of your 2nd turn, gain 18 Block.")], ["Receive Greed. Gain 333 Gold.", "Add 1 Guilty", "drops 2 Relics",
+      "Add 1 random Curse to your Deck", "At the start of your 2nd turn, gain 18 Block."])
 pearl = [Option("Cursed Pearl", "Receive Greed. Gain 333 Gold.", 0, 0), Option("Precise Scissors", "Gain 40 Gold.", 0, 0)]
 check("a curse for gold, until a learned rule says never", [best_option(pearl, 80, 80, rules=r)[0] for r in (
     [], ["Never take Greed or accept Clumsy for gold or a relic."], ["Never take Clumsy."])], [0, 1, 0])

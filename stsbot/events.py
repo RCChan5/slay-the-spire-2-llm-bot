@@ -42,6 +42,12 @@ def hidden(title: str) -> str:
     return next((note for k, note in HIDDEN.items() if k in words), "")
 
 
+def spaced(text: str) -> str:
+    """The spaces that the reader loses before names and at numbers: "ReceiveGreed", "Add 1Dowsing", "drops2Relics"."""
+    text = re.sub(r"(?<=[a-z\d])(?=[A-Z])|(?<=[A-Za-z])(?=\d)|(?<=\d)(?=[a-z])(?!st\b|nd\b|rd\b|th\b|x\b)", " ", text)
+    return re.sub(r"\b(Curse)(?=to\b)", r"\1 ", text)
+
+
 def curses_in(text: str) -> list[str]:
     """The curses named in an option."""
     return [c for c in CURSES[1:] if re.search(rf"\b{re.escape(c)}\b", text)]
@@ -146,7 +152,7 @@ def read_options(lines: list[Line], W: int, H: int, region=(0.24, 0.8, 0.6, 0.97
         rest = [l for l in rows[1:] if abs(l.center[1] - title.center[1]) > 0.01 * H]
         same_row = [l for l in rows[1:] if abs(l.center[1] - title.center[1]) <= 0.01 * H]
         title_text = " ".join(l.text for l in sorted([title] + same_row, key=lambda l: l.box[0]))
-        out.append(Option(title_text, join_text(rest, H), title.center[0] / W, title.center[1] / H))
+        out.append(Option(title_text, spaced(join_text(rest, H)), title.center[0] / W, title.center[1] / H))
     return [o for o in out if o.text or bare and re.search(r"[A-Za-z]{3}", o.title)]
 
 
