@@ -383,6 +383,11 @@ check("what it exhausts cannot be played any more", len(played([SW, D], 3, 0)[0]
 FF = ("Fiend Fire", 2, "Exhaust your Hand. Deal 7 damage for each card Exhausted.", "Attack")
 check("Fiend Fire hits once for each card", "deal 21" in played([FF, S, S, D], 2, 0)[1].why, True)
 RITUAL = ("Forgotten Ritual", 1, "If you Exhausted a card this turn, gain 3 Energy.", "Skill")
+from stsbot.cards import fill_from_known
+e = fill_from_known(effects_for("Forgotten Ritual", "Gain Exhaust.", "Skill"), RITUAL[2], "Skill")
+check("a text read without its words: the card file's counts", (e.known, e.spent_energy), (True, 3))
+e = fill_from_known(effects_for("Strike", "Deal 9 damage.", "Attack"), "Deal 6 damage.", "Attack")
+check("what was read stays", e.damage, 9)
 check("no energy without an exhausted card", played([RITUAL, S, S], 1, 0)[0], ["Strike"])
 check("energy after one", len(played([RITUAL, S, S], 1, 0, exhausted=True)[0]), 3)
 EYE = ("Evil Eye", 1, "Gain 8 Block. Gain another 8 Block if you have Exhausted a card this turn.", "Skill")

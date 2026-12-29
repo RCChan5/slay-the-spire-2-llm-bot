@@ -393,6 +393,20 @@ check("a number that stays beside a shield is an attack (Aeonglass, run 16)",
 
 
 
+check("a number that stays beside a buff is one too (Waterfall Giant, 2026-12-29)",
+      incoming_of(False, "Strategic This enemy intends to use a Buff", later=[("15", 0.484, 0.528)]), (15, 0))
+check("but not beside an enemy that does nothing",
+      incoming_of(False, "Sleeping This enemy is doing nothing this turn", later=[("15", 0.484, 0.528)]), (0, 0))
+check("no tooltip, not red, but the number stays: an attack", incoming_of(False, "", "30X", "", "30X", later=[("30", 0.484, 0.528)])[0], 30)
+check("a power's damage beside the intent is not the intent's", [parse_intent_tooltip(t) for t in (
+    "Aggressive This enemy intends to Steam Eruption deals 51 damage. Attack for 30 damage.",
+    "This enemy intends to Buff. Steam Eruption When it dies, deals 51 damage")], [(True, 30, 1), (False, 0, 1)])
+b = Bot.__new__(Bot)
+b.shop_floor, b.shop_tries, b.shop_opens, b.boss_looks, b.loot_clicks = 4, (4, 2), 1, {1: 2}, {"Gold": 1}
+b.forget_rooms()
+check("a new run forgets the last one's shop", (b.shop_floor, b.shop_tries[0], b.shop_opens, b.boss_looks, b.loot_clicks), (-1, -1, 0, {}, {}))
+
+
 def after_popup(later, sure=None):
     """A pop-up "9" of the bot's own hit is read as the intent; `later` is what shows when it is gone."""
     b = Bot.__new__(Bot)

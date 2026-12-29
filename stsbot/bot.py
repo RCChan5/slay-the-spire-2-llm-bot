@@ -230,6 +230,14 @@ def offered_name(name: str) -> str:
     return cx.proper_name(clean) if cx.available() else clean
 
 
+def usable_text(name: str, kind: str, text: str) -> str:
+    """The text read on a reward, or the card file's if nothing of it was understood: Forgotten Ritual was read as "Gain
+    Exhaust." and left out of every fight of that run (2026-12-29)."""
+    known = cx.card(name) if cx.available() else None
+    file = (known or {}).get("text_upgraded" if name.endswith("+") else "text") or ""
+    return file if file and not parse(text, kind).known and parse(file, kind).known else text
+
+
 def read_packs(lines, W: int, H: int) -> list:
     """The packs on a "Choose a Pack" screen as (x, y, names): the front card shows its kind; the names of those behind it
     stand a little higher and further right."""
@@ -257,6 +265,7 @@ def intents_region(enemies) -> tuple[float, float, float, float]:
 
 
 SHIELD = re.compile(r"fensive|\bto\s*(?:gain\s*)?Block\b", re.I)
+IDLE = re.compile(r"doing\s*nothing|sleeping|stunned", re.I)
 WITH_SHIELD = 4  # smaller numbers beside a shield may count status cards
 ROW_ABOVE = 0.07  # a room this much higher on the map is in the next row: rows are 0.13 apart, rooms of one row up to 0.044 (run 23)
 COMMON = {"Strength", "Artifact", "Plating", "Thorns", "Intangible", "Weak", "Vulnerable"}  # any enemy may come by these
@@ -926,11 +935,12 @@ class Bot:
                 if trusted:  # was the tooltip needed? For tools.intentreport.py
                     self.log(kind="intents", what="attack", turn=c.turn, number=number, used=False, tooltip=(attack, dmg, hits),
                              text=text[:80], seconds=round(time.time() - t0, 2))
-                if attack is False and not red and e.intent_damage >= WITH_SHIELD and SHIELD.search(text) and self.stays(e):
+                if attack is False and not red and e.intent_damage >= WITH_SHIELD and not IDLE.search(text) and self.stays(e):
                     # A shield has no number: one that stays belongs to the sword beside it. Aeonglass attacked for 29 and
-                    # blocked, the shield's tooltip was read, and the bot took the 29 with hardly any block (run 16).
+                    # blocked, the shield's tooltip was read, and the bot took the 29 with hardly any block (run 16). The
+                    # same with the Waterfall Giant's 30 beside its buff (2026-12-29).
                     attack, dmg, hits = True, 0, 1
-                    self.say(f"  intent {e.incoming}: the tooltip is the shield's; the number beside it is an attack")
+                    self.say(f"  intent {e.incoming}: the tooltip is of what it does beside it; the number is an attack")
                     self.log(kind="intent_shield", number=e.intent_damage, tooltip=text)
                 if attack is None or (red and not attack):  # once more, nearer the number, on both sides of it
                     first = text
@@ -948,6 +958,8 @@ class Bot:
                              counted=e.incoming)
                     if attack is None:
                         continue
+                if attack is False:
+                    self.log(kind="intent_other", turn=c.turn, number=e.intent_damage, red=red, tooltip=text)
                 e.intent_text = text
                 e.intent_attack = attack
                 self.intent_cache[key] = (attack, dmg, hits)
@@ -1010,7 +1022,8 @@ class Bot:
             self.intent_read = (self.intent_read[0], digits)
         e.intent_pos, e.intent_damage, e.intent_hits, e.intent_attack = None, 0, 1, None
         assign_intents([e], digits)
-        if e.intent_pos is not None and red_icon(img, *e.intent_pos):
+        if e.intent_pos is not None and (red_icon(img, *e.intent_pos) or e.intent_damage >= WITH_SHIELD and self.stays(e)):
+            # a number that stays is an attack, even if its icon does not look red (Waterfall Giant, 2026-12-29)
             e.intent_attack = True
             self.clear_intents[(c.turn, round(e.x, 2))] = (e.intent_damage, e.intent_hits)
             return
@@ -2145,7 +2158,7 @@ class Bot:
         else:
             o = offers[ch.pick]
             inputs.click(self.win, o.x, o.y + 0.12)
-            self.state.add(o.name, o.kind, o.text, o.cost)
+            self.state.add(o.name, o.kind, usable_text(o.name, o.kind, o.text), o.cost)
         self.remember_pointer()
         self.move(*REST)
         pause(1.0)
@@ -2828,6 +2841,7 @@ class Bot:
             self.state.new_run()  # a new deck from the start, not only when the floor number drops
             self.relic_slots, self.relic_end = -1, 0
             self.event_added = None
+            self.forget_rooms()
             self.say(f"  new run: tracked deck reset to the starter deck ({len(self.state.deck.cards)} cards)")
             self.log(kind="new_run", ascension=asc, version=VERSION, off=sorted(ideas.off))
             if self.single and self.mapping != "teammates":
@@ -3159,6 +3173,16 @@ class Bot:
         self.state.save()
         pause(1.5)
         return True
+
+    def forget_rooms(self) -> None:
+        """A new run: what was counted by floor or act in the last one is over. A shop on floor 4 was passed by, because
+        the run before had finished its own on floor 4 (2026-12-29, 343 gold left)."""
+        self.shop_floor, self.shop_tries, self.shop_opens = -1, (-1, 0), 0
+        self.room_unfinished, self.grid_tries, self.grid_pick = (-1, 0), (-1, "", 0), None
+        self.unstick_before = (-1, [])
+        self.boss_looks = {}
+        self.loot_clicks = {}
+        self.card_skipped, self.event_seen, self.last_room = False, None, ""
 
     # ---------- shops
     def shop_step(self, kind, img, lines, W, H) -> None:
@@ -3555,6 +3579,8 @@ class Bot:
         else:
             self.floor_x = bar.floor_x
         note = self.state.see(bar)  # it also takes misread floors out of the bar
+        if note and note.startswith("new run"):
+            self.forget_rooms()
         if self.play and kind not in ("main_menu", "mode_select", "char_select", "game_over"):
             if why := self.solo.look(bar, time.time()):
                 self.say("  " + why)
