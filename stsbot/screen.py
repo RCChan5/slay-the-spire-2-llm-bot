@@ -379,11 +379,16 @@ def assign_intents(enemies: list[Enemy], digits: list[tuple[str, float, float]])
             e.intent_pos = (best[1], best[2])
 
 
+# Words of a power's text beside the intent that would make it an attack
+OF_POWERS = re.compile(r"attack damage by|by an attack|attacks deal|attacks for \d+ turns?", re.I)
+
+
 def parse_intent_tooltip(text: str) -> tuple[bool | None, int, int]:
     """(is an attack, damage per hit, hits) from an intent tooltip. None instead of yes or no if the text does not
     say: an unread tooltip once counted as "not an attack", and the bot died without blocking."""
     if re.search(r"\bdoing\s*nothing\b|\bsleeping\b", text, re.I):  # its powers' texts may name attacks and damage
         return False, 0, 1
+    text = OF_POWERS.sub(" ", text)
     # Only what it intends counts: beside it may stand the tooltip of a power ("Increases attack damage by 2.", which
     # made the Knowledge Demon attack when it did not).
     m = re.search(r"\bintends?|\bto\s+attack\b|\battack\s*for\b", text, re.I)  # "intends" may be cut off
@@ -392,7 +397,7 @@ def parse_intent_tooltip(text: str) -> tuple[bool | None, int, int]:
     says = text[m.start():]
     # "for N" first: beside it may stand a power's text ("Steam Eruption ... deals 51 damage", Waterfall Giant)
     dmg = re.search(r"\bfor\s*(\d+)\b(?!\s*turns?)()", says) or re.search(r"(?<!deals )()\b(\d+)\s*damage", says, re.I)
-    attack = bool(dmg or re.search(r"\battack(?!s for \d+ turns?)|\bintends?\s*to\s*At{0,2}\b", says, re.I)
+    attack = bool(dmg or re.search(r"\battack|\bintends?\s*to\s*At{0,2}\b", says, re.I)
                   or re.search(r"\bAggressive\s*This\s*enemy", text, re.I))  # cut off: "Aggressive This enemy intends to At"
     hits = re.search(r"(\d+)\s*times", says)
     return attack, int(dmg.group(1) or dmg.group(2)) if dmg else 0, int(hits.group(1)) if hits else 1

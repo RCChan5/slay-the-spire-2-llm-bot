@@ -410,6 +410,12 @@ b.forget_rooms()
 check("a new run forgets the last one's shop", (b.shop_floor, b.shop_tries[0], b.shop_opens, b.boss_looks, b.loot_clicks), (-1, -1, 0, {}, {}))
 
 
+check("nor are the words of its powers", [parse_intent_tooltip(t)[0] for t in (
+    "intends to give you 3 Status cards Strength Increases attack damage by 4", "intends to summon Monsters. Weak Attacks deal 25% less",
+    "intends to apply a Debuff. When hit by an Attack, add 1 Dazed", "intends to Attack Strength Increases attack damage by 2")],
+      [False, False, False, True])
+
+
 def after_popup(later, sure=None):
     """A pop-up "9" of the bot's own hit is read as the intent; `later` is what shows when it is gone."""
     b = Bot.__new__(Bot)
