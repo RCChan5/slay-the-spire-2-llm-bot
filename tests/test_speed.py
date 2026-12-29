@@ -949,5 +949,41 @@ check("Weak, turning around, a text not understood", [
     again("Attack", "Deal 6 damage. Apply 1 Weak.", 0), again("Attack", "Deal 6 damage.", 0, Back_Attack=1),
     again("Skill", "Gain 5 Block.", Back_Attack=1), again("Skill", "?")], [True, True, False, True])
 
+# The deck count was never read on the map (all of December 2026): enlarged, twice, once per floor
+def deck_counts(*looks):
+    b, given = Bot.__new__(Bot), [t for look in looks for t in look]
+    b.state = Run(floor=9)
+    b.crop_read = lambda *a: [(given.pop(0), 0.939, 0.057)]
+    return [b.count_deck(None) for _ in looks] + [len(given)]
+
+
+check("the deck count: two sizes agree", deck_counts(("24", "24"), ("24", "24")), [24, None, 2])
+check("they do not: one more look, then the next floor", deck_counts(("24", "4"), ("24", "24"), ("24", "24")), [None, 24, 2])
+
+from types import SimpleNamespace as _NS
+from stsbot.campfire import GridCard
+def synced(names, count, times=1):
+    b, says, keys = Bot.__new__(Bot), [], []
+    b.state = Run(floor=9)
+    b.state.save = lambda: None
+    b.win, b.say, b.log = None, says.append, lambda **k: None
+    b.guard = b.remember_pointer = lambda: None
+    b.move = lambda *a: None
+    b.read_grid_pages = lambda **k: [[GridCard(n, "Attack", "", 0.1 * i, 0.4) for i, n in enumerate(names)]]
+    keep = botmod.inputs, botmod.pause
+    botmod.inputs, botmod.pause = _NS(click=lambda *a: None, key=lambda *a: keys.append(a[1])), lambda s: None
+    try:
+        got = [b.sync_deck(count) for _ in range(times)]
+    finally:
+        botmod.inputs, botmod.pause = keep
+    return got, len(b.state.deck.cards), len(keys), says
+
+
+start = [c.name for c in Deck.starter().cards]
+got = synced(start + ["Headbutt"], len(start) + 1)
+check("the deck view adds what was not tracked", (got[0], got[1], "new: Headbutt; gone: none" in got[3][-1]), ([True], len(start) + 1, True))
+check("a view that does not settle it is opened twice at most", synced(start, len(start) + 2, 4)[:3], ([False] * 4, len(start), 2))
+check("a name that was not read leaves the deck as it is", synced(start + ["Unknown card"], len(start) + 1)[:2], ([False], len(start)))
+
 print(f"test_speed: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
