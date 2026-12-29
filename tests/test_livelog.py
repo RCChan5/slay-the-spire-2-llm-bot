@@ -414,6 +414,25 @@ log, got = recorder("read")
 look(log, fight(turn=2, block=3))
 check("a number that was read stands", [got("enemies")[-1][k] for k in ("turn", "player")], [2, {"block": 3, "energy": 3, "statuses": []}])
 
+log, got = recorder("potion")
+c = fight()
+look(log, c)
+log.potion_made(c, NS(name="Dexterity Potion", effects=effects_for("Dexterity Potion", "Gain 2 Dexterity.", "Potion")), None, None, "rules")
+log.played()
+log.fight(fight(), DARK)
+check("a potion that gives only a status was used", [(r["ok"], r["happened"]) for r in got("decision_done")], [(True, "Dexterity Potion was used.")])
+log.fight(fight(hp=40), DARK)
+log.look("rewards", TopBar(30, 80, 50, 5, 0.44, 12), [], H)
+log._end_fight("won", "test")
+check("HP lost and healed at the end of a fight: at least", [(r["amount"], r["at_least"]) for r in got("damage_taken")] + [
+    got("fight_end")[0]["hp_lost_at_least"]], [(20, False), (10, True), True])
+floor = np.zeros((1050, 1867, 3), np.uint8)
+x0, x1, y0 = int(0.74 * 1867), int(0.748 * 1867), int(0.699 * 1050)
+floor[y0 - 5:y0 + 6, x0:x1] = (41, 28, 20)
+bar = floor.copy()
+bar[y0 - 6:y0 - 3, x0 + 20:x0 + 210] = (255, 220, 180)  # the outline; the bar itself is empty at 1 HP
+check("a dark blue floor beside a health bar is no block", (livelog.shield_shown(floor, 0.806, 0.699), livelog.shield_shown(bar, 0.806, 0.699)), (False, True))
+
 # ---------- other decisions
 log, got = recorder("others")
 opts = [NS(title="Drink", text="Lose 5 HP. Gain a Relic."), NS(title="Leave", text="")]

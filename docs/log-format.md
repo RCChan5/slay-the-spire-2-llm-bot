@@ -110,7 +110,8 @@ HP the player lost. `amount`; `during` (`enemy turn`, `own turn`, `card <name>`,
 
 - `sure` true: what the sources were about to do adds up to the HP lost. A source's `damage` is null if block makes the split unclear.
 - `sure` false: the sources are only those that may have done it. An empty list: nothing is known.
-- `at_least` true: the blow that killed; it may have been larger than the HP left.
+- `at_least` true: it may have been more: the blow that killed, or a loss first seen after the fight, when a relic such as Burning Blood
+  may have healed some of it already.
 
 ```json
 {"kind": "damage_taken", "amount": 7, "at_least": false, "during": "enemy turn", "sure": true, "sources": [{"kind": "enemy", "id": "e2", "name": "Jaw Worm", "damage": 7}]}
@@ -129,11 +130,11 @@ most likely still flying to its pile, and the next record has the right numbers.
 ### fight_end
 
 Once per fight. `result`: `won` (the rewards came up, or the run went on), `lost`, `abandoned` (the run was given up), `unknown`.
-`how` (what it is known by), `turns`, `hp_lost` (all losses added up), `hp_start`, `hp_end`, `enemies`, `was_stuck`. If the bot had been
+`how` (what it is known by), `turns`, `hp_lost` (all losses added up), `hp_lost_at_least` (true: it may have been more, see `damage_taken`), `hp_start`, `hp_end`, `enemies`, `was_stuck`. If the bot had been
 stuck in the fight and the rewards were not seen, it is `unknown`, never `won`.
 
 ```json
-{"kind": "fight_end", "result": "won", "how": "the rewards are on screen", "turns": 4, "hp_lost": 11, "hp_start": 72, "hp_end": 61, "enemies": [{"id": "e1", "name": "Louse"}], "was_stuck": false}
+{"kind": "fight_end", "result": "won", "how": "the rewards are on screen", "turns": 4, "hp_lost": 11, "hp_lost_at_least": false, "hp_start": 72, "hp_end": 61, "enemies": [{"id": "e1", "name": "Louse"}], "was_stuck": false}
 ```
 
 ### run_end, run_killer

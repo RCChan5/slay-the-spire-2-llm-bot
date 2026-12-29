@@ -124,9 +124,12 @@ def exact_name(img, name: str, x: float, y: float) -> tuple[str, bool | None]:
 
 
 def shield_shown(img, x: float, y: float) -> bool:
-    """The health bar at (x, y) is blue: there is block, whether its number was read or not."""
-    from .ocr_digits import _bar_runs
-    return any(blue and b > x - 0.06 for a, b, blue in _bar_runs(img, x, y, 0.066))
+    """The health bar at (x, y) has the light blue outline of block, whether its number was read or not. The outline is as long
+    as the bar even at 1 HP, and is looked at right of the numbers. Measured on 31 bars: its darkest channel is 180,
+    without block at most 55."""
+    H, W = img.shape[:2]
+    part = img[max(0, int((y - 0.009) * H)):int((y - 0.002) * H), max(0, int((x + 0.036) * W)):int((x + 0.05) * W)]
+    return bool(part.size) and float(np.median(part.min(axis=2), axis=1).max()) > 110
 
 
 def _badge(crop, purple: bool) -> bool:
@@ -823,11 +826,12 @@ class LiveLog:
         same = now and (now["energy"], now["hand"], now["hp"], now["foes"], now["block"]) == (was["energy"], was["hand"], was["hp"], was["foes"], was["block"])
         d = self.s["open"].get("card_play:")
         id_ = d["id"] if d else p["decision_id"]
-        if same:  # the click looked as if it had worked
+        if same and not p["potion"]:  # a potion has left the belt by now, and may give only a status. Else: the click looked as if it had worked
             self._done("card_play:", False, f"{p['name']} was not played: nothing changed.")
             return
         by = " by other effects it set off" if others else ""
         hits = [f"{x['damage']} damage to {x['name'] or 'the enemy'}{by}" for x in foes if x["damage"]]
+        hits += [f"at least {x['hp_lost']} damage to {x['name'] or 'the enemy'}" for x in foes if x["damage"] is None and x["hp_lost"]]
         hits += [f"{x['name'] or 'an enemy'} died" for x in foes if x["died"]]
         hits += [f"{gained} block gained"] if gained and gained > 0 else []
         hits += [f"{lost} HP lost"] if lost else []
@@ -1071,12 +1075,13 @@ class LiveLog:
             if self.play:
                 self._finish_play(None)
             elif hp is not None and hp < self.before["hp"]:
-                self._hurt(self.before["hp"] - hp)
+                self._hurt(self.before["hp"] - hp, at_least=True)  # Burning Blood may have healed some of it already
+                f["healed"] = True
             if self.s["open"].get("card_play:"):
                 self._done("card_play:", True, "The fight ended.")
         elif self.s["open"].get("card_play:"):
             self._done("card_play:", None, "The fight ended.")
-        self._write("fight_end", result=result, how=how, turns=(f["turns"] or None) if self.turn_read else None, hp_lost=f["hp_lost"], hp_start=f["hp_start"], hp_end=hp,
+        self._write("fight_end", result=result, how=how, turns=(f["turns"] or None) if self.turn_read else None, hp_lost=f["hp_lost"], hp_lost_at_least=bool(f.get("healed")), hp_start=f["hp_start"], hp_end=hp,
                     enemies=[{"id": k["id"], "name": k["name"]} for k in f["enemies"]], was_stuck=bool(f.get("stuck")))
         self.s["last_fight"] = {**f, "t": time.time(), "names": [k["name"] for k in f["enemies"] if k["name"]]}
         self.s["fight"] = None
