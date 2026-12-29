@@ -707,6 +707,13 @@ class Bot:
                 self.text_cache[key] = new
             return
 
+    def name_upgrades(self, c: Combat, img) -> None:
+        """The next card in hand can hide the "+" of a name. The game writes the names of upgraded cards in green, which still
+        shows it (measured on 38 names, see livelog.upgraded). Without it such a card was played, looked up and played on as a normal one."""
+        for card in c.hand:
+            if card.name != "Unknown card" and not re.search(r"\+\d*$", card.name) and livelog.upgraded(img, card.x, card.y):
+                card.name += "+"
+
     def card_text(self, c: Combat, card: Card) -> tuple[str, str]:
         """Hover the card and read its kind and text from the raised card."""
         key = self.text_key(c, card)
@@ -1803,6 +1810,7 @@ class Bot:
                 match = difflib.get_close_matches(card.name, known, n=1, cutoff=0.75)
                 if match:
                     card.name = match[0]
+        self.name_upgrades(c, img)
         self.live.fight(c, img)
         over = self.play and self.turn_is_over(c)
         if over and self.fewer_than_left(c):

@@ -985,5 +985,19 @@ check("the deck view adds what was not tracked", (got[0], got[1], "new: Headbutt
 check("a view that does not settle it is opened twice at most", synced(start, len(start) + 2, 4)[:3], ([False] * 4, len(start), 2))
 check("a name that was not read leaves the deck as it is", synced(start + ["Unknown card"], len(start) + 1)[:2], ([False], len(start)))
 
+# The "+" of a name lies under the next card, but the name is green (measured by the live log, 2026-12-29)
+from stsbot.screen import Card as _Card, Combat as _Combat
+img = np.zeros((1050, 1867, 3), np.uint8)
+for x, colour in ((0.3, (40, 235, 40)), (0.5, (245, 245, 245)), (0.7, (40, 235, 40))):  # thin strokes, about a tenth of the place
+    for k in range(-20, 21, 4):
+        img[int(0.82 * 1050) - 8:int(0.82 * 1050) + 8, int(x * 1867) + 2 * k] = colour
+        img[int(0.82 * 1050) - 8:int(0.82 * 1050) + 8, int(x * 1867) + 2 * k + 1] = colour
+c = _Combat(60, 80, 0, 3, 3, 1, [_Card(n, 1, x, 0.82) for n, x in (("Bash", 0.3), ("Strike", 0.5), ("Inflame+", 0.7))], [])
+b = Bot.__new__(Bot)
+b.name_upgrades(c, img)
+check("an upgraded card whose + is hidden is known by its green name", [x.name for x in c.hand], ["Bash+", "Strike", "Inflame+"])
+b.name_upgrades(c, None)
+check("without a picture nothing changes", [x.name for x in c.hand], ["Bash+", "Strike", "Inflame+"])
+
 print(f"test_speed: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
