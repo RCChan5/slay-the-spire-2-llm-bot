@@ -119,6 +119,18 @@ inj.effects = effects_for("Injury", "Unplayable.", "Curse")
 c = Combat(60, 80, 0, 1, 3, 2, hand(TG, S) + [inj], [Enemy(30, 30, 0.75, 0.7, 0, 1, intent_attack=False)])
 check("exhaust the curse rather than Strike", [c.hand[a.card].name for a in plan_turn(c).actions], ["True Grit"])
 
+# True Grit exhausts at random: what the plan still needs is played before it (2026-12-29)
+opts = []
+c = Combat(30, 80, 0, 2, 3, 12, hand(TG, D, S), [Enemy(81, 222, 0.75, 0.7, 14, 1)])
+check("Defend before True Grit", [c.hand[a.card].name for a in plan_turn(c, opts).actions], ["Defend", "True Grit"])
+check("in the options too, each first play once", ([[c.hand[a.card].name for a in p.actions] for p in opts if len(p.actions) == 2
+      and {c.hand[a.card].name for a in p.actions} == {"Defend", "True Grit"}], len(opts)), ([["Defend", "True Grit"]], len(
+      {(c.hand[p.actions[0].card].name, p.actions[0].target) if p.actions else None for p in opts})))
+RIT = ("Forgotten Ritual", 1, "If you Exhausted a card this turn, gain 3 Energy.", "Skill")
+c = Combat(30, 80, 0, 2, 3, 12, hand(TG, RIT, S, S, S), [Enemy(81, 222, 0.75, 0.7, 14, 1)])
+names = [c.hand[a.card].name for a in plan_turn(c).actions]
+check("but True Grit stays before what needs an exhausted card", names[:2], ["True Grit", "Forgotten Ritual"])
+
 # Slippery: each hit deals 1 while stacks remain.
 from stsbot.planner import describe
 slip = Enemy(30, 30, 0.7, 0.7, 0, 1)
