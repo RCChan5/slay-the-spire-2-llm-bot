@@ -269,7 +269,7 @@ def bath(hp, leave=True, damage=14):
     texts += [("Exit Baths", 0.7, 0.75)] if leave else []
     lines = [Line(t, (int(x * 1867) - 60, int(y * 1050) - 10, 120, 20), 1.0) for t, x, y in texts]
     b.play, b.use_llm, b.win, b.event_seen, b.event_clicks = True, False, None, ("Abyssal Baths", 1), (None, [])
-    b.state = NS(hp=hp, max_hp=80, floor=3, save=lambda: None, notes=NS(choice=lambda *a: None))
+    b.state = NS(hp=hp, max_hp=80, floor=3, deck=Deck.starter(), save=lambda: None, notes=NS(choice=lambda *a: None))
     b.say, b.log, b.move = lambda m: None, lambda **k: out.append(k["pick"]), lambda *a: None
     b.guard = b.remember_pointer = lambda: None
     b.event_story, b.track_event_card = lambda *a: "", lambda *a: None
@@ -293,7 +293,7 @@ def belt(clicks):
     lines = [Line(t, (int(x * 1867) - 60, int(y * 1050) - 10, 120, 20), 1.0) for t, x, y in (
         ("Endless Conveyor", 0.7, 0.23), ("Broke", 0.7, 0.62), ("Upgrade a card. Gain a relic.", 0.7, 0.65), ("Leave", 0.7, 0.75), ("Nothing happens.", 0.7, 0.78))]
     b.play, b.use_llm, b.win, b.event_seen, b.event_clicks = True, False, None, ("Endless Conveyor", 2), (None, [])
-    b.state = NS(hp=60, max_hp=80, floor=3, save=lambda: None, notes=NS(choice=lambda *a: None))
+    b.state = NS(hp=60, max_hp=80, floor=3, deck=Deck.starter(), save=lambda: None, notes=NS(choice=lambda *a: None))
     b.say, b.log, b.move = lambda m: None, lambda **k: out.append(k["pick"]), lambda *a: None
     b.guard = b.remember_pointer = lambda: None
     b.event_story, b.track_event_card = lambda *a: "", lambda *a: None
@@ -577,6 +577,10 @@ check("an event's card is tracked once", [c.name for c in b6.state.deck.cards][-
       ["Ultimate Strike", len(Deck.starter().cards) + 1])
 b6.state = Run()
 b6.state.save = lambda: None
+n6 = len(b6.state.deck.cards)
+for _ in range(2):  # one Bash only, however often it is clicked
+    b6.track_event_card("Slippery Bridge", NS(title="Overcome", text="Bash is removed from your Deck."))
+check("a card an event takes leaves the tracked deck", (len(b6.state.deck.cards) - n6, "Bash" in [c.name for c in b6.state.deck.cards]), (-1, False))
 b6.track_event_card("Neow", NS(title="Large Capsule", text="Obtain 2 random Relics. Add an additional Strike and Defend "
                                "to your Deck. | Obtain 2 random Relics. Add an additional Strike and Defend to your Deck."))
 check("Large Capsule's Strike and Defend are tracked as cards the deck knows",

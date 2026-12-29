@@ -61,6 +61,19 @@ def option_hp_cost(text: str) -> int:
     return int(m.group(1) or m.group(2)) if m else 0
 
 
+def gives_up(text: str, deck_names) -> list[str]:
+    """The cards of the deck, other than Strikes, Defends and curses, that an option names as taken away. In run H
+    (2026-12-29) Inflame+, the only lasting Strength, went that way because a removal counted as a gain."""
+    out = []
+    for n in dict.fromkeys(deck_names):
+        base = n.rstrip("+")
+        if base not in ("Strike", "Defend", *CURSES) and re.search(
+                rf"\b(?:Remove|Lose|Give up|Give|Trade|Sacrifice|Transform)\b[^.]*(?<!\w){re.escape(base)}(?!\w)|"
+                rf"(?<!\w){re.escape(base)}\+?\s+is\s+(?:removed|lost|taken|transformed)\b", text, re.I):
+            out.append(n)
+    return out
+
+
 def option_value(text: str, hp: int, max_hp: int) -> tuple[float, list[str]]:
     v, why = 0.0, []
 
@@ -137,8 +150,12 @@ def read_options(lines: list[Line], W: int, H: int, region=(0.24, 0.8, 0.6, 0.97
     return [o for o in out if o.text or bare and re.search(r"[A-Za-z]{3}", o.title)]
 
 
-def best_option(options: list[Option], hp: int, max_hp: int) -> tuple[int | None, list[tuple[float, list[str]]]]:
+def best_option(options: list[Option], hp: int, max_hp: int,
+                deck_names=()) -> tuple[int | None, list[tuple[float, list[str]]]]:
     vals = [option_value(f"{o.title} {o.text}", hp, max_hp) for o in options]
+    for i, o in enumerate(options):
+        if lost := gives_up(o.text, deck_names):
+            vals[i] = round(vals[i][0] - 9.0 * len(lost), 2), vals[i][1] + ["gives up " + ", ".join(lost)]
     if not vals:
         return None, []
     return max(range(len(vals)), key=lambda i: vals[i][0]), vals

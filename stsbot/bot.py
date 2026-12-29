@@ -304,6 +304,7 @@ def looks_like_relic(tooltip: str) -> bool:
 
 
 class Bot:
+    event_removed: tuple | None = None  # the event option that took a card out of the tracked deck
     live = livelog.OFF  # the records for a program that follows the game (livelog.py)
 
     def __init__(self, play: bool, max_turns: int | None = None, resume: bool = True, still_secs: float = 5.0,
@@ -3064,7 +3065,7 @@ class Bot:
             opts = [o for o in opts if o not in deadly]
             if not opts:
                 raise Stuck(f"the only option read in {title} would kill the player")
-        i, vals = best_option(opts, self.state.hp or 1, self.state.max_hp or 1)
+        i, vals = best_option(opts, self.state.hp or 1, self.state.max_hp or 1, [d.name for d in self.state.deck.cards])
         for o, (v, why) in zip(opts, vals):
             self.say(f"  event {title}: {o.title}: {o.text} => {v} {why}")
         source, reason = "rules", ""
@@ -3109,6 +3110,14 @@ class Bot:
                 self.state.add(n, *((same.kind, same.text, same.cost) if same else ("", "", None)))
             self.state.save()
             self.say(f"  deck: added {m.group(2)}")
+        gone = re.search(r"([A-Z][A-Za-z' !-]+?\+?)\s+is\s+removed\s+from\s+your\s+Deck", option.text)  # Slippery Bridge
+        if gone and self.event_removed != (self.state.floor, title, option.text):
+            self.event_removed = self.state.floor, title, option.text
+            card = next((d for d in self.state.deck.cards if same_card(d.name, gone.group(1))), None)
+            if card is not None:
+                self.state.deck.cards.remove(card)
+                self.state.save()
+                self.say(f"  deck: {card.name} is gone")
 
     def event_story(self, img, title: str) -> str:
         """The event's story text, between its title and the option boxes (right half). It is faint grey on
@@ -3337,7 +3346,8 @@ class Bot:
         st.gold = gold
         slots = belt_slots(img, st.ascension)
         run = sh.ShopRun(gold, st.deck, st.hp or 1, st.max_hp or 1, st.floor, st.build, st.build_floor,
-                         list(self.relics), len(filled_slots(img, st.ascension)), slots)
+                         list(self.relics), len(filled_slots(img, st.ascension)), slots,
+                         st.act >= 3 and bool(st.route) and not any(r["kind"] in ("merchant", "shop") for r in st.route[st.route_pos:]))
         offered = {"card": [], "relic": [], "potion": [], "removal": []}
         for w in wares:
             if w.kind in ("relic", "potion"):

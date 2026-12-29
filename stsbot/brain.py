@@ -22,7 +22,7 @@ from . import context as cx
 from .review import learned_rules
 from . import giant, ideas, llm
 from .cards import parse
-from .events import curses_in, hidden
+from .events import curses_in, gives_up, hidden
 from .lookahead import hand_stays, power_first
 from .planner import BEHIND, WITHER_EVERY, Action, Plan, describe, hp_cost, plan_with
 from .screen import Combat
@@ -1017,7 +1017,8 @@ def event_prompt(title: str, story: str, options: list[tuple[str, str]], deck, f
     at = len(lines)
     lines += ["", "Options:"]
     for k, (t, txt) in enumerate(options, 1):
-        lines.append(f"{k}. {t}: {txt}")
+        lost = gives_up(txt, [d.name for d in deck.cards])
+        lines.append(f"{k}. {t}: {txt}" + (f" (COST: the deck loses {', '.join(lost)}, which is no Strike or Defend)" if lost else ""))
     if note := hidden(title):
         lines += ["", f"Known about this event: {note}"]
     for name in dict.fromkeys(n for t, txt in options for n in curses_in(f"{t}: {txt}")):
@@ -1068,6 +1069,11 @@ def decide_event(title: str, story: str, options: list[tuple[str, str]], deck, f
             if attempt == 0 and hp >= 0.9 * max_hp and heal_only(f"{options[k - 1][0]}: {options[k - 1][1]}"):
                 user += (f"\n\nYou chose '{options[k - 1][0]}', whose only gain is healing, but HP is {hp}/{max_hp}: "
                          "almost nothing to heal. Choose again, weighing what the other options give.")
+                continue
+            lost = gives_up(options[k - 1][1], [d.name for d in deck.cards])
+            if attempt == 0 and lost and len(options) > 1:
+                user += (f"\n\nYou chose '{options[k - 1][0]}'. It takes {', '.join(lost)} out of the deck for good. That is a "
+                         "loss, not a removal of a weak card. Choose it again only if what it gives is worth more to this build.")
                 continue
             return EventChoice(k - 1, str(ans.get("reason", ""))[:200], "llm")
     return EventChoice(fallback, "rules (the LLM gave no usable answer)", "rules")
@@ -1204,6 +1210,9 @@ def shop_prompt(shop: sh.Shop, run: sh.ShopRun, rules: sh.ShopPlan, relic: str |
              "Deck: " + ", ".join(sorted(d.name for d in deck.cards)), "Deck summary: " + deck_stats(deck),
              f"Potions: {run.potions_held} held, {run.potion_slots} slots: "
              + (f"you may buy at most {room}." if room else "buy none.")]
+    if run.last:
+        lines.append("This is the LAST shop before the final boss: gold kept is worth nothing. Go on buying with what is left "
+                     "as long as something helps in the remaining fights, such as cheap Block for the boss.")
     if run.relics:
         lines.append("Relics owned: " + "; ".join(cx.relic_line(r) or r for r in run.relics))
     at = len(lines)

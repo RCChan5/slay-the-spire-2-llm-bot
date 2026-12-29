@@ -76,6 +76,7 @@ class ShopRun:
     relics: list[str] = field(default_factory=list)
     potions_held: int = 0
     potion_slots: int = 3
+    last: bool = False  # no shop is planned any more, and the run ends with this act
 
     @property
     def potion_room(self) -> int:

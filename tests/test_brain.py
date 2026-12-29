@@ -222,6 +222,16 @@ answers[:] = [{"option": 2, "reason": "rest when HP is low"}, {"option": 1, "rea
 check("healing at full HP is asked again", brain.decide_event("Dense Vegetation", "", veg, deck, 3, "flexible", 80, 80, 119, 0).option, 0)
 answers[:] = [{"option": 2}]
 check("healing when HP is low is fine", brain.decide_event("Dense Vegetation", "", veg, deck, 3, "flexible", 20, 80, 119, 0).option, 1)
+from stsbot.events import Option, best_option, gives_up
+bridge = [("Overcome", "Inflame+ is removed from your Deck."), ("Hold On", "Lose 3 HP. A different card is chosen.")]
+have = _Deck.starter()
+have.cards.append(_DC("Inflame+", "Power", "Gain 3 Strength.", 1))
+answers[:] = [{"option": 1, "reason": "free removal"}, {"option": 2, "reason": "keep Inflame"}]
+check("a good card taken away is asked about again (Slippery Bridge, 2026-12-29)",
+      brain.decide_event("Slippery Bridge", "", bridge, have, 40, "Strike", 60, 80, 119, 0).option, 1)
+check("and costs something by the rules too", best_option([Option(t, x, 0, 0) for t, x in bridge], 60, 80, [d.name for d in have.cards])[0], 1)
+check("which cards an option takes", [gives_up(x, ["Strike", "Bash", "Inflame+"]) for x in (
+    "Strike is removed from your Deck.", "Lose Bash. Obtain a Relic.", "Upgrade Bash.", "Lose 3 HP. Upgrade Inflame+.")], [[], ["Bash"], [], []])
 check("the prompt says HP is full", "HP is FULL" in brain.event_prompt("X", "", veg, deck, 3, "flexible", 80, 80, 1), True)
 
 from stsbot import context as cx
