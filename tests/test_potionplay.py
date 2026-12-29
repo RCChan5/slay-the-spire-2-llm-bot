@@ -3,6 +3,7 @@
 
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import numpy as np
@@ -365,6 +366,24 @@ for n in range(1, 9):
     if n == 2:
         early = b.choice_until
 check("a turn that does not end: look for cards to choose, then stuck", (early, b.choice_until > 0, stuck), (0.0, True, botmod.MOST_ENDS + 1))
+
+
+def ended_then_choice(until, label):
+    """The turn the bot thinks it is in, after End Turn, a choice of cards and the next look at the fight."""
+    b = make_bot(Game([]), use_llm=False, room="elite")
+    b.fighting = True
+    first, after = fight(turn=1, energy=0), fight(turn=2, energy=3)
+    b.watch.see(first)
+    b.end_turn(first)
+    b.choice_until = until
+    b.choice_tries = 0
+    b.fight_card_step(None, choice_screen(True)[1:] + [line(0.9, 0.82, label)], W, H)
+    return b.watch.ended is not None and (b.watch.see(after), b.watch.turn)[1]
+
+
+check("a choice right after a real End Turn belongs to the next turn (Frog Knight, 2026-12-29)",
+      (ended_then_choice(0.0, "End Turn"), ended_then_choice(time.time() + 9, "End Turn 2")), (2, 2))
+check("one that the bot's own card opened: End Turn went nowhere", ended_then_choice(time.time() + 9, "End Turn 1"), False)
 
 
 # ---------- a potion reward with a full belt

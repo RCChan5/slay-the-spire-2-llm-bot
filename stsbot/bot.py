@@ -1526,8 +1526,14 @@ class Bot:
             self.say(f"fight choice: {', '.join(names)}; {source}: {names[pick]} ({reason})")
             self.log(kind="fight_choice", cards=names, pick=names[pick], source=source, reason=reason)
             self.watch.chosen = names[pick]
-            if self.end_clicks[1]:  # those clicks went nowhere: the turn goes on
-                self.watch.ended, self.end_clicks = None, (None, 0)
+            if self.end_clicks[1]:
+                # The clicks on End Turn went nowhere if a card of the bot's opened this, or if they had to be repeated. If not,
+                # the turn did end, and this belongs to the next: Hellraiser played a drawn Seeker Strike (2026-12-29).
+                read = [int(m.group(1)) for l in lines if l.center[0] / W > 0.8
+                        and (m := re.match(r"(?:End\s*)?Turn\s*(\d+)", l.text.strip(), re.I))]
+                if time.time() < self.choice_until and (self.watch.turn or 0) + 1 not in read:
+                    self.watch.ended = None
+                self.end_clicks = (None, 0)
             point = offers[pick].x, offers[pick].y + 0.12
         else:
             self.say("fight choice: the cards were not read; taking the middle one")
