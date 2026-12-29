@@ -1,0 +1,219 @@
+"""Learned rules that proved themselves become permanent: the reviews after later runs can no longer reword or drop them.
+
+After every run review.py asks the LLM which stored rules the run's lessons say again and which they contradict. The runs are
+kept for each rule in context/learned_rules/evidence.json. A rule moves under "## Permanent" in its file when
+- the lessons of BACKED different runs said it, and at least RATIO times as many as said the opposite,
+- the runs since it was written did not end clearly earlier than the runs before it (data/runs.jsonl), and
+- it does not tell the bot to commit early: the reviews said that again and again, against the player's guide.
+At most one rule per list and run, and at most MOST of a list, so that there is room to learn. Repetition is no proof: the
+same LLM writes the lessons. So a permanent rule goes back on trial when AGAINST runs contradict it and fewer back it
+meanwhile. The user can move, edit or delete lines by hand: the headings in the file decide.
+
+    python -m stsbot.permanent                 # the rules with their evidence
+    python -m stsbot.permanent --add FILE      # make rules permanent by hand: {"general": {"<rule>": ["<run>", ...]}, "Strength": ...}
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+import time
+from pathlib import Path
+
+from . import ideas, llm, runlog
+
+BACKED = 4
+RATIO = 3
+AGAINST = 3
+MOST_GENERAL, MOST_BUILD = 8, 5  # of review.MAX_RULES and review.BUILD_RULES
+RUNS_SINCE = 4  # so many finished runs with the rule before their floors are compared with the RUNS_BEFORE runs before it
+RUNS_BEFORE = 20
+FLOORS_WORSE = 3
+PERMANENT, TRIAL = "## Permanent", "## On trial"
+OPTIONS = {**llm.OPTIONS, "num_predict": 600}
+EARLY = re.compile(r"\bcommit\w*\b[^.;]*\b(?:early|by (?:floor|act)|floors? \d)", re.I)
+
+SYSTEM = """You compare a bot's rules for Slay the Spire 2 with the lessons from the run that just ended. For each rule decide
+whether a lesson says the same thing, says the opposite, or neither.
+"backed": the numbers of the rules that a lesson clearly says again in other words, about the same situation.
+"against": the numbers of the rules that a lesson contradicts, so that the bot could not follow both.
+A rule that no lesson is about goes in neither list. Most rules usually go in neither.
+
+Reply with JSON only: {"backed": [<number>, ...], "against": [<number>, ...]}"""
+
+
+def _review():
+    from . import review  # it imports this module
+    return review
+
+
+def _key(build: str | None) -> str:
+    return build or "general"
+
+
+def most(build: str | None) -> int:
+    return MOST_BUILD if build else MOST_GENERAL
+
+
+def rules(build: str | None = None) -> list[str]:
+    """The permanent rules in this build's file, or in the general one; none while the switch is off."""
+    return marked(build) if ideas.on("permanent") else []
+
+
+def marked(build: str | None = None) -> list[str]:
+    """The rules under the heading, whatever the switch says."""
+    try:
+        text = _review().rules_file(build).read_text(encoding="utf-8")
+    except OSError:
+        return []
+    out, inside = [], False
+    for line in text.splitlines():
+        if line.startswith("#"):
+            inside = line.strip() == PERMANENT
+        elif inside and line.startswith("- ") and line[2:].strip():
+            out.append(line[2:].strip())
+    return out
+
+
+def keep(new: list[str], build: str | None = None) -> list[str]:
+    """The list with every permanent rule in it, word for word and first."""
+    fixed = rules(build)
+    return fixed + [r for r in new if r not in fixed]
+
+
+def text(kept: list[str], fixed: list[str]) -> str:
+    """The rules as lines for the file; with headings once any is permanent."""
+    def lines(rs):
+        return "\n".join(f"- {r}" for r in rs)
+    first = [r for r in fixed if r in kept]
+    if not first:
+        return lines(kept)
+    return f"{PERMANENT}\n\n{lines(first)}\n\n{TRIAL}\n\n{lines([r for r in kept if r not in first])}".rstrip()
+
+
+# ---------- evidence
+def _file() -> Path:
+    return _review().RULES_DIR / "evidence.json"
+
+
+def evidence() -> dict:
+    try:
+        got = json.loads(_file().read_text(encoding="utf-8"))
+        return got if isinstance(got, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save(ev: dict) -> None:
+    p = _file()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(ev, indent=1, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(p)
+
+
+def judge(asked: list[str], lessons: list[str]) -> tuple[set[str], set[str]]:
+    """(the rules the lessons say again, those they contradict)"""
+    if not asked or not lessons:
+        return set(), set()
+    ans = llm.ask(SYSTEM, "Rules:\n" + "\n".join(f"{n}. {r}" for n, r in enumerate(asked, 1))
+                  + "\n\nLessons from the run:\n" + "\n".join(f"- {x}" for x in lessons), kind="rule evidence", options=OPTIONS)
+
+    def named(key):
+        got = ans.get(key) if isinstance(ans, dict) else None
+        return {asked[n - 1] for n in got if type(n) is int and 0 < n <= len(asked)} if isinstance(got, list) else set()
+    backed, against = named("backed"), named("against")
+    return backed - against, against - backed  # in both lists: the answer says nothing
+
+
+def runs_got_worse(since: str, build: str | None = None) -> bool:
+    """Whether the runs since then ended clearly earlier than those before; for a build only its own runs count."""
+    done = [r for r in runlog.load() if r.get("t") and isinstance(r.get("floor"), int)
+            and (not build or str(r.get("build", "")).lower() == build.lower())]
+    before = [r["floor"] for r in done if r["t"] < since][-RUNS_BEFORE:]
+    after = [r["floor"] for r in done if r["t"] >= since]
+    return bool(before) and len(after) >= RUNS_SINCE and sum(after) / len(after) < sum(before) / len(before) - FLOORS_WORSE
+
+
+def earned(rule: str, e: dict, build: str | None = None) -> bool:
+    return (len(e["backed"]) >= BACKED and len(e["backed"]) >= RATIO * len(e["against"]) and not EARLY.search(rule)
+            and not runs_got_worse(e["since"], build))
+
+
+def refuted(e: dict) -> bool:
+    last = sorted(e["against"])[-AGAINST:]
+    return len(last) == AGAINST and sum(run >= last[0] for run in e["backed"]) < AGAINST
+
+
+def after_run(run: str, lessons: list[str], old: dict, new: dict) -> tuple[dict, list[str]]:
+    """Counts what this run says about the rules it was played with (old), and settles which of the new lists' rules are
+    permanent. run: when it began, so that a second review of one run counts once. Both dicts: build or None -> rules.
+    Returns (build or None -> its permanent rules, what changed)."""
+    fixed = {b: [r for r in marked(b) if r in new[b]] for b in new}
+    if not ideas.on("permanent"):
+        return fixed, []
+    backed, against = judge(list(dict.fromkeys(r for b in new for r in old.get(b, []))), lessons)
+    ev, notes = evidence(), []
+    now = time.strftime("%Y-%m-%dT%H:%M:%S")
+    for b, kept in new.items():
+        had = ev.get(_key(b), {})
+        mine = ev[_key(b)] = {r: had.get(r) or {"since": now, "backed": [], "against": []} for r in kept}
+        for r in kept:
+            e = mine[r]
+            if r not in old.get(b, []) or run in e["backed"] + e["against"]:
+                continue
+            if r in backed:
+                e["backed"].append(run)
+            elif r in against:
+                e["against"].append(run)
+        for r in [r for r in fixed[b] if refuted(mine[r])]:
+            fixed[b].remove(r)
+            mine[r]["backed"] = []  # it has to earn its place anew
+            notes.append(f"On trial again: {r} ({AGAINST} runs spoke against it)")
+        ready = [r for r in kept if r not in fixed[b] and earned(r, mine[r], b)]
+        if ready and len(fixed[b]) < most(b):
+            best = max(ready, key=lambda r: len(mine[r]["backed"]) - len(mine[r]["against"]))
+            fixed[b].append(best)
+            notes.append(f"Permanent now: {best} (said again after {len(mine[best]['backed'])} runs)")
+    _save(ev)
+    return fixed, notes
+
+
+def add(wanted: dict) -> list[str]:
+    """Makes rules permanent by hand, with the runs that back them. A full list loses its last rules on trial."""
+    review, ev, notes = _review(), evidence(), []
+    for name, given in wanted.items():
+        b = None if name == "general" else name
+        have = review.stored_rules(b)
+        fixed = list(dict.fromkeys(rules(b) + list(given)))
+        if len(fixed) > most(b):
+            notes.append(f"{name}: {len(fixed)} permanent rules are more than {most(b)}; nothing changed")
+            continue
+        kept = (fixed + [r for r in have if r not in fixed])[:review.BUILD_RULES if b else review.MAX_RULES]
+        mine = ev.setdefault(_key(b), {})
+        for r, runs in given.items():
+            e = mine.setdefault(r, {"since": min(runs, default=time.strftime("%Y-%m-%dT%H:%M:%S")), "backed": [], "against": []})
+            e["backed"] = sorted({*e["backed"], *runs})
+        review.write_rules(kept, b, fixed)
+        notes.append(f"{name}: {len(fixed)} permanent, {len(kept) - len(fixed)} on trial"
+                     + "".join(f"\n  left out: {r}" for r in have if r not in kept))
+    _save(ev)
+    return notes
+
+
+def main() -> None:
+    if "--add" in sys.argv:
+        print(*add(json.loads(Path(sys.argv[sys.argv.index("--add") + 1]).read_text(encoding="utf-8"))), sep="\n")
+        return
+    from . import context as cx
+    ev = evidence()
+    for b in [None] + cx.build_names():
+        fixed = rules(b)
+        for r in _review().stored_rules(b):
+            e = ev.get(_key(b), {}).get(r, {"backed": [], "against": []})
+            print(f"{_key(b):13} {'PERMANENT' if r in fixed else 'on trial':9} {len(e['backed']):2} for {len(e['against'])} against  {r}")
+
+
+if __name__ == "__main__":
+    main()

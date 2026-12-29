@@ -21,7 +21,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import llm, rulecheck
+from . import llm, permanent, rulecheck
 from .events import option_hp_cost
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -320,7 +320,8 @@ a lesson against that strategy, such as committing early or by a certain floor, 
 RULES_SYSTEM = f"""You keep a bot's lists of the most important rules it has learned from playing Slay the Spire 2 as
 the Ironclad: one general list for any deck, and one list for each build. You get the current lists and the lessons
 from the run that just ended. Write the new lists: keep the rules that still matter, add the new lessons that matter
-most, merge rules that say the same thing, drop vague ones.
+most, merge rules that say the same thing, drop vague ones. Copy a rule you keep word for word: rewording it loses the count
+of the runs that proved it. Rules named as permanent always stay; write no rule that repeats or contradicts one.
 
 Sort each rule into one list only. "build": it is about this build's cards, engine, upgrades, removals or how this
 build wins and dies. "general": it helps any deck (HP, resting, elites, reading intents, one enemy's behaviour). Drop
@@ -455,11 +456,14 @@ def update_rules(lessons: list[str], build: str | None = None) -> dict[str | Non
     from . import context as cx
     guide = cx.bot_rules() if cx.available() else ""
 
+    fixed = [r for b in old for r in permanent.rules(b)]
+
     def bullets(rules):
         return "\n".join(f"- {r}" for r in rules) if rules else "(none yet)"
     user = ((f"The player's play guide rules (the strategy to keep):\n{guide}\n\n" if guide else "")
             + f"Build of the run: {build or 'none (never committed)'}\n\nCurrent general rules:\n{bullets(old[None])}"
             + (f"\n\nCurrent rules for the {build} build:\n{bullets(old[build])}" if build else "")
+            + (f"\n\nPermanent rules (they stay as they are):\n{bullets(fixed)}" if fixed else "")
             + "\n\nLessons from the run that just ended:\n" + bullets(lessons))
     ans = llm.ask(RULES_SYSTEM, user, kind="rules update", options=RULES_OPTIONS)
     new = {}
@@ -471,9 +475,11 @@ def update_rules(lessons: list[str], build: str | None = None) -> dict[str | Non
         new[build] += [l for l in lessons if l not in new[build]]
     for b, rules in new.items():
         if rules and rules_file(b).exists():  # not when the old single list is sorted
-            new[b] = slowly(old[b], rules, BUILD_RULES if b else MAX_RULES)
+            always = permanent.rules(b)
+            new[b] = always + slowly([r for r in old[b] if r not in always], [r for r in rules if r not in always],
+                                     (BUILD_RULES if b else MAX_RULES) - len(always))
     # an empty list in a usable answer never wipes the rules already there
-    return {b: (r or old[b])[:BUILD_RULES if b else MAX_RULES] for b, r in new.items()}
+    return {b: permanent.keep(r or old[b], b)[:BUILD_RULES if b else MAX_RULES] for b, r in new.items()}
 
 
 FIX_SYSTEM = """You correct statements about a finished Slay the Spire 2 run. Each statement below is wrong, and the fact
@@ -534,8 +540,10 @@ def write_lessons(r: dict, won: bool, floor: int | None, build: str, asc) -> Non
         f.write("\n".join(parts) + "\n")
 
 
-def write_rules(rules: list[str], build: str | None = None) -> None:
+def write_rules(rules: list[str], build: str | None = None, fixed: list[str] | None = None) -> None:
+    """fixed: the permanent ones among them; without it those that were permanent before."""
     p = rules_file(build)
+    fixed = permanent.marked(build) if fixed is None else fixed
     p.parent.mkdir(parents=True, exist_ok=True)
     if p.exists():  # so that it can be seen when a rule came or went
         before = p.parent / "before"
@@ -544,7 +552,7 @@ def write_rules(rules: list[str], build: str | None = None) -> None:
     head = (f"# Rules learned for the {build} build\n\nUsed once the deck commits to this build, before the general rules."
             if build else "# Rules learned for any deck\n\nUsed in every decision; a committed build's own rules come first.")
     p.write_text(f"{head} Rewritten by the bot after a run, from what_i_learned.md, the most important first. Edit or "
-                 "delete freely.\n\n" + "\n".join(f"- {r}" for r in rules) + "\n", encoding="utf-8")
+                 "delete freely.\n\n" + permanent.text(rules, fixed) + "\n", encoding="utf-8")
 
 
 def run_build(run: list[dict], build: str = "") -> str | None:
@@ -605,10 +613,14 @@ def review_last_run(deck: list[str] | None = None, build: str = "", won: bool | 
         r["checked"] += notes
         rules[b] = rules[b] or old[b]
     if how and how.lesson and not rulecheck.mentions([x for rs in rules.values() for x in rs], how.enemies):
-        rules[None] = rules[None][:2] + [how.lesson] + rules[None][2:MAX_RULES - 1]
+        at = max(2, len(permanent.rules()))
+        rules[None] = rules[None][:at] + [how.lesson] + rules[None][at:MAX_RULES - 1]
+    began = next((x.get("t") for x in run if x.get("t")), None) or time.strftime("%Y-%m-%dT%H:%M:%S")
+    fixed, notes = permanent.after_run(began, r["lessons"], old, rules)
+    r["checked"] += notes
     write_lessons(r, won, floor, committed or "", asc)
     for b, kept in rules.items():
-        write_rules(kept, b)
+        write_rules(kept, b, fixed[b])
     say("review: lessons added to context/what_i_learned.md, rules kept: "
         + ", ".join(f"{len(kept)} {b or 'general'}" for b, kept in rules.items()) + f" [{time.time() - t:.0f}s]")
     for n in r["checked"]:

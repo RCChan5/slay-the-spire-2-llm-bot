@@ -21,13 +21,15 @@ the simulator's best turn, in 14 elite fights without thinking 0.19, but act 1 e
 32 HP each with quick answers (17 fights) and 20 before (41), so elites are thought about again as well.
 "fill" (no card reward is skipped in act 1 while the deck has fewer than 17 cards, draft.too_thin) is on since 2026-12-29.
 "livelog" (the records for a program that follows the game live, livelog.py) is on; it changes nothing the bot does.
+"permanent" (learned rules that many runs' reviews repeat can no longer be reworded or dropped, permanent.py) is on since
+2026-12-29, at the user's wish.
 The environment variables STSBOT_OFF and STSBOT_ON switch by name, for example STSBOT_OFF=lookahead STSBOT_ON=boss."""
 
 from __future__ import annotations
 
 import os
 
-NAMES = ("patterns", "lookahead", "boss", "rules", "campfire", "relics", "winrates", "ahead", "digits", "readers", "trust", "intents", "order", "quick", "quickeasy", "fill", "livelog")
+NAMES = ("patterns", "lookahead", "boss", "rules", "campfire", "relics", "winrates", "ahead", "digits", "readers", "trust", "intents", "order", "quick", "quickeasy", "fill", "livelog", "permanent")
 DEFAULT_OFF = {"boss", "campfire", "winrates", "ahead", "digits", "readers", "trust", "order", "quick"}
 
 

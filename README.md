@@ -271,6 +271,10 @@ The bot writes `what_i_learned.md` and the `learned_rules/` folder there itself 
     own first and general ones after them (more general ones if the build has fewer). `MAX_RULES` in
     `stsbot/review.py` is the 15; `python -m tools.rulestime` times other numbers (stop the bot first). An
     older single `learned_rules.md` is used as the general list until `general.md` exists.
+    Rules that prove themselves become permanent (`stsbot/permanent.py`): when the lessons of 4 different runs repeat a
+    rule, few contradict it and the runs since it was written did not end earlier, it moves under `## Permanent` in its
+    file, and later reviews can't reword or drop it. At most one per list and run, 8 general ones and 5 per build. If 3
+    runs contradict it, it goes back on trial. `python -m stsbot.permanent` shows every rule with its evidence.
     Before anything is kept, `stsbot/rulecheck.py` compares it with the logs, the card data and the build guides:
     an event option blamed for HP it does not cost, a card called an attack, skill, Power, block or AoE card that it
     is not, a build told to skip its own key card. A wrong statement goes back to the LLM with the fact and is
@@ -362,6 +366,7 @@ The environment variables `STSBOT_OFF=lookahead` and `STSBOT_ON=boss,campfire` s
 | `lookahead` | Plays different turns on for three turns before the LLM chooses |
 | `boss` (off) | Reads the act's boss from the top bar once per act and tells the LLM on picks, shops, events, routes and upgrades |
 | `rules` | Sends only the learned rules that fit the decision (fight, card pick, shop, event, campfire) |
+| `permanent` | Learned rules that many runs repeat can no longer be reworded or dropped |
 | `campfire` (off) | The LLM picks which card to upgrade. Resting below 75% HP stays a fixed rule |
 
 `python -m tools.ideasbench` asks the LLM the same questions with and without them, while the bot is stopped.
