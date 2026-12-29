@@ -111,7 +111,7 @@ asked, answers = [], []
 llm.CAREFUL_FOR = ("fight", "pick", "route")  # whatever the bot plays with
 
 
-def fake_ask(system, user, model=None, kind="", options=None, careful=False):
+def fake_ask(system, user, model=None, kind="", options=None, careful=False, quick=False):
     asked.append((kind, careful))
     return answers.pop(0) if answers else None
 

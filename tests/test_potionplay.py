@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from stsbot import bot as botmod
+from stsbot import ideas, bot as botmod
 from stsbot import brain, llm, potions
 from stsbot import run as runmod
 from stsbot.bot import Bot
@@ -55,13 +55,14 @@ POWER = ("Power Potion", "Choose 1 of 3 random Power cards to add into your Hand
 answers, prompts = [], []
 
 
-def fake_ask(system, user, model=None, kind="", careful=False):
+def fake_ask(system, user, model=None, kind="", careful=False, quick=False):
     llm.last.update(seconds=0.0, error="", raw="")
     prompts.append((system, user))
     return answers.pop(0) if answers else None
 
 
 llm.ask = fake_ask
+ideas.off |= {"quickeasy"}  # the questions here are thought about
 
 
 def ask(*replies, held=(FIRE, BLOCK), reason="elite", nudge=False, c=None):

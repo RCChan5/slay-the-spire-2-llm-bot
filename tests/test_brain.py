@@ -45,13 +45,14 @@ def cx_overview():
     return _cx.overview_text()
 
 
-def fake_ask(system, user, model=None, kind="", careful=False):
+def fake_ask(system, user, model=None, kind="", careful=False, quick=False):
     llm.last.update(seconds=0.0, error="", raw="")
     return answers.pop(0) if answers else None
 
 
 real_ask = llm.ask
 llm.ask = fake_ask
+ideas.off |= {"quickeasy"}  # the questions here are thought about; without: further down
 
 c, opts, best = fight()
 answers[:] = [{"plan": [{"card": "Defend", "target": 0}], "reason": "block"}]
