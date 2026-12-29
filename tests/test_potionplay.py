@@ -137,7 +137,7 @@ class Game:
     def slot_at(self, fx, fy):
         return next((i for i in self.belt if abs(fx - slot_x(i)) < 0.012), None) if fy < 0.07 else None
 
-    def click(self, win, fx, fy):
+    def click(self, win, fx, fy, right=False):
         i = self.slot_at(fx, fy)
         if i is not None:
             self.menu = i

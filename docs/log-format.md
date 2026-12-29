@@ -219,6 +219,7 @@ bot was playing (false: only advising).
 | `intent_other` | `turn`, `number`, `red`, `tooltip` | `{"kind": "intent_other", "turn": 2, "number": 3, "red": false, "tooltip": "..."}` |
 | `look_again` | `turn`, `tooltip`, `attack`, `two` | `{"kind": "look_again", "turn": 2, "tooltip": "...", "attack": true, "two": false}` |
 | `doubt` | `turn`, `enemy`, `move`, `source`, `expected`, `found`, `read` | `{"kind": "doubt", "turn": 2, "enemy": "Louse", "move": "Bite", "source": "moves", "expected": 6, "found": null, "read": 0}` |
+| `wrong_text` | `card`, `read` (another card's text lay over it; its own text is used) | `{"kind": "wrong_text", "card": "Anger", "read": "0 Anger Whenever a Exhaust draw 1 c"}` |
 | `lost_digit` | `where`, `turn`, `read`, `counted`, `text`; `enemy` | `{"kind": "lost_digit", "where": "moves", "turn": 3, "enemy": "Louse", "read": 1, "counted": 11, "text": ""}` |
 | `block_counted` | `turn`, `read`, `block` | `{"kind": "block_counted", "turn": 2, "read": 0, "block": 5}` |
 | `digits` | `turn`, `seconds`; `twice`, `plain`, `checked`, or `nothing`, or `error` (only with the switch `digits`) | `{"kind": "digits", "turn": 2, "seconds": 0.1, "nothing": true}` |

@@ -1014,7 +1014,7 @@ real = botmod.cx.available, botmod.cx.card, botmod.cx.proper_name
 botmod.cx.available, botmod.cx.proper_name = lambda: True, lambda n: n
 botmod.cx.card = lambda n: {"type": "attack", "text": "Deal 6 damage. Add a copy of this card into your Discard Pile."}
 check("another card's text is not taken for its own", [botmod.other_cards_text("Anger", *read) is not None for read in (
-    ("Skill", "Gain 8 Block. Draw 1 card."), ("Attack", "Deal 9 damage. Add a copy of this card into your Discard Pile."),
+    ("Power", "0 Anger Whenever a Exhaust draw 1 c"), ("Attack", "Deal 9 damage. Add a copy of this card into your Discard Pile."),
     ("Attack", "Deal 9 dam age. Add a copy of this card into your Discard Pile."), ("", ""))], [True, False, False, False])
 botmod.cx.available, botmod.cx.card, botmod.cx.proper_name = real
 

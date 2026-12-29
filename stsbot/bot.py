@@ -314,7 +314,8 @@ def other_cards_text(name: str, kind: str, text: str) -> tuple[str, str] | None:
         return None
     own_kind = str(known.get("type", "")).title()
     plain = [re.sub(r"[^a-z ]", "", t.lower()) for t in (own, text)]
-    if parse(own, own_kind).needs_target == parse(text, kind).needs_target or difflib.SequenceMatcher(None, *plain).ratio() >= 0.7:
+    fits = kind in ("", own_kind) and parse(own, own_kind).needs_target == parse(text, kind).needs_target
+    if fits or difflib.SequenceMatcher(None, *plain).ratio() >= 0.7:
         return None
     return own_kind, own
 
@@ -2157,6 +2158,10 @@ class Bot:
         if self.end_clicks[1] >= 3:  # something lies over the fight, most likely cards to choose from
             self.choice_until = time.time() + 15
         self.guard()
+        if self.end_clicks[1] == 2:  # the first click did nothing: a card may hang on the pointer, and its text be a wrong one
+            inputs.click(self.win, *shopread.PARK, right=True)
+            self.forget_texts()
+            pause(0.4)
         inputs.click(self.win, *END_TURN)
         self.live.turn_ended(c)
         self.state.notes.turn_ended(c.turn)
