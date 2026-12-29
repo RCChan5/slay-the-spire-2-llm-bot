@@ -92,7 +92,7 @@ asked, before = [], ideas.off
 llm.ask = lambda system, user, kind="", careful=False, quick=False: asked.append(quick) or fake_ask(system, user)
 hurt = lambda n: Plan([Action(0, None)], why=f"take {n} of 30")
 strike = {"plan": [{"card": "Strike", "target": 1}]}
-for name, room, loss, want in ((None, "normal", 0, False), ("quick", "boss", 0, True), ("quickeasy", "normal", 0, True), ("quickeasy", "boss", 0, False),
+for name, room, loss, want in ((None, "normal", 0, False), ("quick", "boss", 0, True), ("quickeasy", "normal", 0, True), ("quickeasy", "boss", 0, False), ("quickeasy", "elite", 0, False),
                                ("quickeasy", "normal", c.hp - 10, False)):
     ideas.off = before - {name}
     answers[:] = [strike]

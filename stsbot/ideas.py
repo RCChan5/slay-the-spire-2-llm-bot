@@ -14,10 +14,11 @@ is off: it saved 0.04 s and the answers were no better (python -m tools.ideasben
 (python -m tools.speedcheck --readers).
 "trust" (no question to Qwen4 where the simulator's first plan is clearly the best, brain.simulator_sure) is off until
 tools/ideasbench.py and the logs (python -m tools.thinkreport --agree) show that nothing is lost.
-"quickeasy" (fight questions without thinking, except bosses and dangerous turns; brain.quick_fight) is on: on 30 hard fights the
+"quickeasy" (fight questions without thinking, except elites, bosses and dangerous turns; brain.quick_fight) is on: on 30 hard fights the
 answers took 0.9 s instead of 6.4 and were 0.68 worse than the best instead of 1.91 (tools/ideasbench.py --hard). "quick" (bosses
 and dangerous turns too) is off: in five boss fights lost with thinking (2026-12-29) its answers were 0.70 HP a question worse than
-the simulator's best turn, in 14 elite fights without thinking 0.19, but the runs since "quickeasy" got past act 1 less often.
+the simulator's best turn, in 14 elite fights without thinking 0.19, but act 1 elites cost
+32 HP each with quick answers (17 fights) and 20 before (41), so elites are thought about again as well.
 "fill" (no card reward is skipped in act 1 while the deck has fewer than 17 cards, draft.too_thin) is on since 2026-12-29.
 The environment variables STSBOT_OFF and STSBOT_ON switch by name, for example STSBOT_OFF=lookahead STSBOT_ON=boss."""
 

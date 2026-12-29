@@ -79,6 +79,7 @@ from .window import GameWindow, bring_to_front, find_game, find_settled, grab, i
 ROOT = Path(__file__).resolve().parent.parent
 LOGS = ROOT / "logs"
 END_TURN = (0.892, 0.825)
+IN_HAND = re.compile(r"(choose|select)\s*a\s*card\s*to\s*(put|add)\s*in(to)?\s*your\s*hand", re.I)  # Seeker Strike, at the bottom
 MOST_ENDS = 6  # clicks on it in one turn, then the bot is stuck
 LOOT_PROCEED = (0.89, 0.76)
 CHOICE_SKIP = (0.5, 0.85)
@@ -1464,7 +1465,8 @@ class Bot:
         if a potion just opened it and only the cards were read."""
         if any(re.fullmatch(r"choose\s*a\s*card\W*", l.text.strip(), re.I) for l in lines):
             return lines
-        if time.time() < self.choice_until:
+        titled = any(IN_HAND.search(l.text) and l.center[1] / H > 0.9 for l in lines)
+        if titled or time.time() < self.choice_until:
             rows = [l.center[1] / H for l in lines if l.text.strip().lower() in KIND_WORDS and 0.3 < l.center[1] / H < 0.75]
             if len(rows) >= 2 and max(rows) - min(rows) < 0.05:
                 return lines + [Line("Choose a Card", (int(0.45 * W), int(0.2 * H), int(0.1 * W), 20), 1.0)]
@@ -1500,6 +1502,8 @@ class Bot:
             self.say(f"fight choice: {', '.join(names)}; {source}: {names[pick]} ({reason})")
             self.log(kind="fight_choice", cards=names, pick=names[pick], source=source, reason=reason)
             self.watch.chosen = names[pick]
+            if self.end_clicks[1]:  # those clicks went nowhere: the turn goes on
+                self.watch.ended, self.end_clicks = None, (None, 0)
             point = offers[pick].x, offers[pick].y + 0.12
         else:
             self.say("fight choice: the cards were not read; taking the middle one")

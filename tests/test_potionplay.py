@@ -345,6 +345,9 @@ shown = [b.fight_choice_lines(choice_screen(None), W, H) is not None]
 b.expect_choice(seeker)
 shown.append(b.fight_choice_lines(choice_screen(None), W, H) is not None)
 check("a card that lets choose: its cards are looked for", shown, [False, True])
+b.choice_until = 0.0
+check("its title at the bottom is enough",
+      b.fight_choice_lines(choice_screen(None) + [line(0.5, 0.963, "Select a card to put in your Hand.")], W, H) is not None, True)
 b.choice_until, b.end_clicks, stuck = 0.0, (None, 0), None
 here = fight()
 for n in range(1, 9):

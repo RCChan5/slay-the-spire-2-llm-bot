@@ -674,9 +674,9 @@ DANGER = 15  # HP left after this turn
 
 
 def quick_fight(c: Combat, plan: Plan, room: str) -> bool:
-    """Whether this fight question is asked without thinking: always with the switch "quick"; with "quickeasy" not in boss
-    fights, and not when the simulator's best turn leaves few HP. Only "quickeasy" is on."""
-    return ideas.on("quick") or (ideas.on("quickeasy") and room != "boss" and c.hp - hp_cost(plan) > DANGER)
+    """Whether this fight question is asked without thinking: always with the switch "quick"; with "quickeasy" not in elite
+    and boss fights, and not when the simulator's best turn leaves few HP. Only "quickeasy" is on."""
+    return ideas.on("quick") or (ideas.on("quickeasy") and room not in CAREFUL_FIGHTS and c.hp - hp_cost(plan) > DANGER)
 
 
 LONG = 15.0  # seconds: after an answer that took longer, the question is not thought about again
