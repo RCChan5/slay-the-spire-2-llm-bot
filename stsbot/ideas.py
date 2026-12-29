@@ -23,13 +23,14 @@ the simulator's best turn, in 14 elite fights without thinking 0.19, but act 1 e
 "livelog" (the records for a program that follows the game live, livelog.py) is on; it changes nothing the bot does.
 "permanent" (learned rules that many runs' reviews repeat can no longer be reworded or dropped, permanent.py) is on since
 2026-12-29, at the user's wish.
+"elitehp" (routes are judged by the HP to expect at the first elite, pathplan.expect) is on since 2026-12-29.
 The environment variables STSBOT_OFF and STSBOT_ON switch by name, for example STSBOT_OFF=lookahead STSBOT_ON=boss."""
 
 from __future__ import annotations
 
 import os
 
-NAMES = ("patterns", "lookahead", "boss", "rules", "campfire", "relics", "winrates", "ahead", "digits", "readers", "trust", "intents", "order", "quick", "quickeasy", "fill", "livelog", "permanent")
+NAMES = ("patterns", "lookahead", "boss", "rules", "campfire", "relics", "winrates", "ahead", "digits", "readers", "trust", "intents", "order", "quick", "quickeasy", "fill", "livelog", "permanent", "elitehp")
 DEFAULT_OFF = {"boss", "campfire", "winrates", "ahead", "digits", "readers", "trust", "order", "quick"}
 
 

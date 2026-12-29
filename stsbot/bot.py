@@ -2486,7 +2486,7 @@ class Bot:
             why = "the last plan ended well before the boss"
         self.force_replan = False
         if not why and here is not None and s.route_pos < len(s.route) and self.mapping != "random":
-            why = pp.should_replan(st, last, here["kind"])  # a random route is kept for the whole act
+            why = pp.should_replan(st, last, here["kind"], [r["kind"] for r in s.route[s.route_pos:]])  # a random route is kept for the whole act
         fm = None
         if why:
             fm = self.plan_route(st, here, why)

@@ -17,13 +17,19 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from . import context as cx
-from . import llm
+from . import ideas, llm
 
 HEAL_BELOW = 0.75  # the user's rule (2026-11-13): below 75% HP, head for a campfire and heal there
 EASY_POOL = {1: 3, 2: 2, 3: 2}  # normal fights per act that come from the easy pool
 ELITE_TARGET = {1: (3, 2), 2: (3, 2), 3: (2, 2)}  # (strong deck, weak deck)
 RICH = 280  # gold from which a shop is worth a detour
 MUST_SPEND = 500  # gold from which only routes with a shop are asked about, if the rules put one first
+# HP lost per fight as a share of max HP: averages of 325 won fights in 34 runs up to 2026-12-29.
+FIGHT_COST = {1: 0.08, 2: 0.17, 3: 0.18}
+ELITE_COST = {1: 0.27, 2: 0.35, 3: 0.41}
+ELITE_BAD = {1: 0.57, 2: 0.69, 3: 0.66}  # the worst quarter of the elites
+ELITE_MIN = 0.45  # both elites reached with less were lost, the five reached with 45 to 60% were won
+REST_HEAL = 0.3
 MAX_ROUTES = 20000  # a safety cap on enumeration (real maps have a few hundred routes)
 
 
@@ -63,6 +69,8 @@ class Route:
     first_rest: int | None = None  # rooms until the first campfire (1 = the next room)
     fights_before_rest: int = 0  # normal fights before the first campfire
     elites_before_rest: int = 0
+    elite_hp: float | None = None  # expected share of HP on arrival at the first elite
+    deadly: bool = False  # the fights before the first campfire or elite cost more HP than there is
     score: float = 0.0
     notes: list[str] = field(default_factory=list)
 
@@ -83,6 +91,9 @@ class Route:
                          f"and {self.elites_before_rest} elite(s)")
         else:
             facts.append("no campfire")
+        if self.elite_hp is not None and ideas.on("elitehp"):
+            facts.append(f"about {self.elite_hp:.0%} HP on arrival at the first elite" + (
+                f" (TOO LITTLE: no elite was won with less than {ELITE_MIN:.0%})" if self.elite_hp < ELITE_MIN else ""))
         return f"{seq}\n   {'; '.join(facts)}"
 
 
@@ -111,6 +122,24 @@ def routes_from(nodes: list[Node], starts: list[int]) -> list[list[int]]:
     for s in starts:
         walk(s, [])
     return out
+
+
+def expect(r: Route, st: State) -> None:
+    """The HP to expect at the first elite, from what fights have cost on average and the user's 75% campfire rule."""
+    hp = st.hp / max(1, st.max_hp)
+    healed = False
+    for k in r.kinds:
+        if k == "elite":
+            r.elite_hp = round(hp, 2)
+            return
+        if k == "enemy":
+            hp -= FIGHT_COST.get(st.act, 0.18)
+            r.deadly |= hp <= 0 and not healed
+            hp = max(hp, 0.05)
+        elif k == "rest":
+            healed = True
+            hp += REST_HEAL if hp < HEAL_BELOW else 0.0
+            hp = min(hp, 1.0)
 
 
 def facts(nodes: list[Node], path: list[int], st: State) -> Route:
@@ -155,6 +184,7 @@ def facts(nodes: list[Node], path: list[int], st: State) -> Route:
                 r.fights_before_rest += 1
             elif k == "elite":
                 r.elites_before_rest += 1
+    expect(r, st)
     return r
 
 
@@ -215,6 +245,13 @@ def score(r: Route, st: State) -> Route:
         s -= need * (3.0 * r.fights_before_rest + 9.0 * r.elites_before_rest)
         if r.elites_before_rest:
             notes.append("an elite before healing")
+    # An elite that is reached too weak ends the run, whatever it would have given (floor 42, 2026-12-29: 35/86 HP).
+    if ideas.on("elitehp") and r.elite_hp is not None:
+        short = ELITE_BAD.get(st.act, 0.66) - r.elite_hp
+        if short > 0:
+            s -= 60.0 * short
+        if r.elite_hp < ELITE_MIN:
+            notes.append(f"about {r.elite_hp:.0%} HP at the first elite")
     # Pivots: an out after the first elite (hard constraint 3).
     s += 1.5 * min(r.pivots, 3)
     if r.pivots == 0 and r.elites >= 2 and not (st.strong and hp_ratio > 0.6):
@@ -237,8 +274,11 @@ def shop_first(nodes: list[Node], starts: list[int], st: State) -> Route | None:
 
 
 def top_routes(nodes: list[Node], starts: list[int], st: State, n: int = 5) -> list[Route]:
-    """The n best routes by score, each with a different sequence of room kinds."""
+    """The n best routes by score, each with a different sequence of room kinds. Routes that reach an elite with too little HP,
+    or that the fights before a campfire would end, are left out while there are others."""
     scored = [score(facts(nodes, p, st), st) for p in routes_from(nodes, starts)]
+    if ideas.on("elitehp"):
+        scored = [r for r in scored if not r.deadly and (r.elite_hp is None or r.elite_hp >= ELITE_MIN)] or scored
     scored.sort(key=lambda r: -r.score)
     out, seen = [], set()
     for r in scored:
@@ -318,8 +358,8 @@ def pick_route(routes: list[Route], st: State, deck_note: str, notes: list[str] 
     return RoutePick(routes[0], "highest score by the guide's rules (the LLM gave no usable answer)", "rules")
 
 
-def should_replan(st: State, last: State | None, came_from: str) -> str | None:
-    """Why the route should be planned again at this fork, or None to keep following it."""
+def should_replan(st: State, last: State | None, came_from: str, ahead: list[str] = ()) -> str | None:
+    """Why the route should be planned again at this fork, or None to keep following it. ahead: the kinds of its rooms to come."""
     if last is None:
         return "no plan yet"
     if came_from == "elite":
@@ -332,4 +372,9 @@ def should_replan(st: State, last: State | None, came_from: str) -> str | None:
         return "gold changed the shop plan"
     if st.gold >= max(RICH, last.gold + 200):  # a treasure or an event paid out
         return "much more gold"
+    if ideas.on("elitehp") and st.hp < last.hp and "elite" in ahead:
+        r = Route([], list(ahead))
+        expect(r, st)
+        if r.elite_hp < ELITE_MIN:
+            return "too little HP for the elite ahead"
     return None
