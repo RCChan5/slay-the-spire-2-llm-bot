@@ -1022,7 +1022,8 @@ def event_prompt(title: str, story: str, options: list[tuple[str, str]], deck, f
     if note := hidden(title):
         lines += ["", f"Known about this event: {note}"]
     for name in dict.fromkeys(n for t, txt in options for n in curses_in(f"{t}: {txt}")):
-        lines.append(f"The curse {name}: " + (((cx.card(name) or {}).get("text") or "").replace("\n", " ")
+        cost = (cx.card(name) or {}).get("cost")
+        lines.append(f"The curse {name}" + (f" (costs {cost} energy to play)" if isinstance(cost, int) and cost >= 0 else "") + ": " + (((cx.card(name) or {}).get("text") or "").replace("\n", " ")
                                              or "does nothing, but takes the place of a good card when drawn."))
     return "\n".join(with_notes(lines, at, notes))
 

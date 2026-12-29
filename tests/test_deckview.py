@@ -57,6 +57,19 @@ check("real deck view: names", sorted(set(got)),
 check("one card read two ways counts once",
       len(merge_pages([row(["Eastent", "Strike"], 0.3), row(["Fastent", "Strike"], 0.3)])), 2)
 
+# 23 cards, 2026-12-29: the second Shrug It Off stands two rows below the first, and one name was covered on one page
+deck = ["Strike"] * 3 + ["Defend+", "Defend"] + ["Defend"] * 2 + ["Bash+", "Whirlwind+", "Shrug It Off"] + [
+    "Tremble", "Stomp+", "Pillage", "Caltrops", "Inferno"] + ["Pommel Strike", "Demon Form", "Pommel Strike+", "Thrash", "Shrug It Off"] + [
+    "Iron Wave", "Exterminate", "Enthralled"]
+lines = [deck[i:i + 5] for i in range(0, 23, 5)]
+views = [row(lines[i], 0.3) + row(lines[i + 1], 0.65) for i in range(4)]
+views[1][2].name = "Until next turn, prevents"
+check("the same card in two rows far apart is two cards", [c.name for c in merge_pages(views, 23)], deck)
+check("nothing fits the count: as before", len(merge_pages(views, 30)), 23)
+check("an upgraded card on a later page keeps its +",
+      [c.name for c in merge_pages([row(["Pommel Strike", "Thrash"], 0.3), row(["Pommel Strike+"], 0.3)], 3)],
+      ["Pommel Strike", "Thrash", "Pommel Strike+"])
+
 # Run 16: three misread names were tracked as cards of their own.
 from stsbot.deckview import KNOWN_NAMES, misread, settle_name  # noqa: E402
 

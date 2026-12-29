@@ -999,5 +999,15 @@ check("an upgraded card whose + is hidden is known by its green name", [x.name f
 b.name_upgrades(c, None)
 check("without a picture nothing changes", [x.name for x in c.hand], ["Bash+", "Strike", "Inflame+"])
 
+# Enthralled has to be played before any other card (2026-12-29, floor 35: four turns of clicking on cards the game did not take)
+from stsbot.cards import Effects as _Effects
+def enthralled(energy, cost, *names):
+    c = _Combat(60, 80, 0, energy, 4, 1, [_Card(n, cost if n == "Enthralled" else 1, 0.3, 0.82, _Effects(known=True)) for n in names], [])
+    return botmod.must_first(c), [h.effects.unplayable for h in c.hand]
+check("Enthralled goes first", enthralled(4, 2, "Strike", "Enthralled", "Defend"), (1, [False] * 3))
+check("also where its cost was not read", enthralled(2, None, "Strike", "Enthralled")[0], 1)
+check("too little energy for it: nothing can be played", enthralled(1, 2, "Strike", "Enthralled"), (None, [True] * 2))
+check("without it nothing changes", enthralled(1, 2, "Strike", "Defend"), (None, [False] * 2))
+
 print(f"test_speed: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

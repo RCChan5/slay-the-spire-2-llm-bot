@@ -323,6 +323,13 @@ class Fight:
         for n in self.late:
             self.hand.append(n) if len(self.hand) < 10 else self.discard.append(n)
         self.bound_used, self.late = False, []
+        while "Enthralled" in self.hand:  # costs 2 and has to go before any other card
+            if self.energy < 2:
+                self.energy = 0
+                break
+            self.energy -= 2
+            self.hand.remove("Enthralled")
+            self.discard.append("Enthralled")
 
     def bind(self, i: int) -> None:
         name = self.hand[i]

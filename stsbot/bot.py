@@ -305,6 +305,21 @@ def looks_like_relic(tooltip: str) -> bool:
     return len(re.findall(r"[A-Za-z]{2,}", tooltip)) >= 4 and "legend" not in tooltip.lower()
 
 
+def must_first(c: Combat) -> int | None:
+    """The curse Enthralled (Blood-Soaked Rose): "If this is in your Hand, it must be played before other cards." The game takes no
+    other card until it is gone. Its place in hand if there is energy for it, else None and nothing else counts as playable.
+    With Runic Pyramid it stayed in hand, and the bot lost four turns clicking cards that could not be played (2026-12-29)."""
+    at = next((i for i, h in enumerate(c.hand) if h.name.rstrip("+") == "Enthralled"), None)
+    if at is None:
+        return None
+    if (2 if c.hand[at].cost is None else c.hand[at].cost) <= c.energy:
+        return at
+    for h in c.hand:
+        if h.effects is not None:
+            h.effects.unplayable = True
+    return None
+
+
 class Bot:
     counted = (-1, 0)  # (floor, tries) of the enlarged look at the deck count on the map
     unsynced: dict = {}  # (cards on screen, cards tracked) -> how often the deck view did not settle it
@@ -1892,6 +1907,7 @@ class Bot:
         if ideas.on("digits") and self.play:
             self.shadow = self.shadow or Shadow(self.log, self.save_shot)
             self.shadow.look(img, self.last_two[0] if self.last_two and self.last_two[1] is img else None, c)
+        must = must_first(c) if (c.turn, "Enthralled") not in self.blocked else None  # blocked: it did not go, so as before
         options: list = []
         plan = plan_turn(c, options)
         self.say(c.summary())
@@ -1926,7 +1942,7 @@ class Bot:
                 self.use_potion(c, rule.potion, rule.target, rule.why, "rules")
                 return True
         self.pending_play = {c.hand[a.card].name for a in plan.actions[1:]}
-        first = plan.actions[0] if plan.actions else None
+        first = Action(must, None) if must is not None else plan.actions[0] if plan.actions else None
         t0 = time.time()
         if self.use_llm:
             # The LLM plans the whole turn once. While the hand is just the last hand minus the card played,
@@ -1951,7 +1967,16 @@ class Bot:
                     if (e is not None and e.block and not (e.damage or e.draw or e.energy or e.strength)
                             and c.block >= c.coming):
                         queued = None  # block already covers it: ask again rather than waste the card
-            if isinstance(queued, PotionStep):
+            if must is not None:
+                queued, beside = None, {}
+                ch = FightChoice(Action(must, None), "Enthralled has to be played before any other card", "rules")
+                llm.last.update(seconds=0.0, error="", tokens=0, wrote=0, first=0.0, load=0.0, asked=0, thought=0)
+            elif not potions and any(h.name.rstrip("+") == "Enthralled" and h.effects and h.effects.unplayable for h in c.hand) \
+                    and (c.turn, "Enthralled") not in self.blocked:
+                queued, beside = None, {}
+                ch = FightChoice(None, "Enthralled has to go first and there is not enough energy for it", "rules")
+                llm.last.update(seconds=0.0, error="", tokens=0, wrote=0, first=0.0, load=0.0, asked=0, thought=0)
+            elif isinstance(queued, PotionStep):
                 ch = FightChoice(None, "following the plan: " + q["reason"], "llm plan", q["rest"][1:], queued)
             elif queued is not None:
                 ch = FightChoice(queued, "following the plan: " + q["reason"], "llm plan", q["rest"][1:])
@@ -3196,7 +3221,7 @@ class Bot:
         inputs.click(self.win, *DECK_ICON)
         self.remember_pointer()
         pause(1.2)
-        pages = self.read_grid_pages(min_name_y=0.21)  # names below the sort bar
+        pages = self.read_grid_pages(max_pages=12, min_name_y=0.21)  # names below the sort bar
         known = {c.name for c in self.state.deck.cards}
         for c in [c for page in pages for c in page]:
             c.name = settle_name(c.name, known)
@@ -3208,7 +3233,7 @@ class Bot:
         if not cards:
             self.say("  deck view: no cards read (it may not have opened); will try once more")
             return None
-        self.log(kind="deck_sync", read=names, screen_count=screen_count, tracked=len(self.state.deck.cards))
+        self.log(kind="deck_sync", read=names, pages=[[c.name for c in page] for page in pages], screen_count=screen_count, tracked=len(self.state.deck.cards))
         if len(cards) != screen_count:
             self.say(f"  deck view read {len(cards)} cards, not {screen_count}; tracked deck left as it was")
             return False
