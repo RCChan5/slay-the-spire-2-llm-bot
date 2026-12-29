@@ -341,6 +341,11 @@ for x in looks:
     w.keep_icons(x)
 check("a Power just played counts before its icon is there", [x.statuses.get("Cruelty") for x in looks[:2]], [25, 50])
 
+looks = [fight(3, statuses={"Demon Form": n}) for n in (3, 93, 6, 90)]
+for x in looks:
+    w.keep_icons(x)
+check("Demon Form 93 is 3 (Mecha Knight, 2026-12-29)", [x.statuses["Demon Form"] for x in looks], [3, 3, 6, 6])
+
 KEY = " Strength Increases attack damage by 3."  # the word is explained beside it
 check("Strength for a turn is not Strength", [name_from_tooltip(t) for t in (
     "Reptile Trinket Gain 3 Strength until the end of this turn." + KEY, "Lose Strength until the end of this turn." + KEY,

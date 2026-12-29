@@ -15,7 +15,7 @@ import re
 
 from .foresee import comes_back
 from .newer import life
-from .lasting import POWERS, powers_of
+from .lasting import MOST, POWERS, powers_of
 from .planner import CRAB_RAGE, WITHER_EVERY, WITHER_STEP
 from .screen import SLOTH, Combat
 
@@ -163,6 +163,9 @@ class TurnWatch:
     def keep_icons(self, c: Combat) -> None:
         """Not every icon of a long row is read (run 20: 8 or so, 3 read). Powers in play stay as last read, Strength and
         Dexterity for the rest of the turn, and debuffs that last the whole fight are counted down."""
+        for p, most in MOST.items():
+            if c.statuses.get(p, 0) > most:
+                c.statuses[p] = c.statuses[p] % 10 or self.shown.get(p, (0, 1))[1]
         for p, (turn, n) in self.shown.items():
             if p not in c.statuses and (p in LASTING or turn == c.turn and p in ("Strength", "Dexterity")):
                 c.statuses[p] = n
