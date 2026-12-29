@@ -416,6 +416,13 @@ for text, want in (("following the plan: Bash first, so Strike hits harder. Then
                    ("the LLM gave no legal play", None), ("", None), (None, None), ("block the 12 damage", "Block the 12 damage.")):
     check(f"the sentence in {text!r}", livelog.one_sentence(text), want)
 
+log, got = recorder("acts", floor=33, act=2, act_floor=18)
+log.room([], "ancient")
+log.relic([("Pael's Eye", "")], "gift from an Ancient", ("unknown",), whole=True)
+log.run.act, log.run.act_floor = 3, 34  # the bot has read the new map
+log._write("piles")
+check("the Ancient belongs to the act that begins", {r["act"] for r in got()}, {3})
+
 # ---------- lessons
 real = (review.load_records, llm.ask, review.LESSONS_FILE, review.RULES_DIR, review.OLD_RULES_FILE, review.CONTEXT)
 review.load_records = lambda days=2: [r for r in both]

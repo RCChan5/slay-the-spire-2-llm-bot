@@ -242,8 +242,17 @@ class LiveLog:
     def _frame(self) -> dict:
         at, run, fight = self.s["at"], self.s["run"], self.s["fight"]
         return {"run_id": run["id"] if run else None, "fight_id": fight["id"] if fight else None,
-                "act": getattr(self.run, "act", None) or None, "floor": getattr(self.run, "floor", None) or None,
+                "act": self._act(), "floor": getattr(self.run, "floor", None) or None,
                 "turn": (self.turn or None) if fight else None, "hp": at.get("hp"), "max_hp": at.get("max_hp"), "gold": at.get("gold")}
+
+    def _act(self) -> int | None:
+        """The bot counts the next act only once it has read its map, but the Ancient on the way there belongs to it already."""
+        act = getattr(self.run, "act", None) or None
+        return act + 1 if act and (self.s["run"] or {}).get("left_act") == act else act
+
+    def _at_ancient(self) -> None:
+        if self.run and self.run.floor - self.run.act_floor >= 10:  # as in Bot.route_step
+            self._need_run()["left_act"] = self.run.act
 
     def _write(self, kind: str, frame: dict | None = None, save: bool = True, **fields) -> None:
         with LOCK:
@@ -549,6 +558,8 @@ class LiveLog:
     def relic(self, relics, place: str, where, whole: bool = False) -> None:
         """relics: (name, text). whole: all that is offered, also what the bot leaves out before it chooses."""
         written, self.offer_written = self.offer_written, whole
+        if "Ancient" in place:
+            self._at_ancient()
         if written and not whole:
             return
         options = [{"name": n or None, "text": max(t.split(" | "), key=len).strip() or None} for n, t in relics]
@@ -645,6 +656,8 @@ class LiveLog:
         open_ = sorted((r for r in rooms if r.reachable), key=lambda r: r.x)
         kinds = [r.kind for r in open_]
         name = pick if isinstance(pick, str) else pick.kind
+        if name == "ancient":
+            self._at_ancient()
         n = next((i for i, r in enumerate(open_, 1) if r is pick), None)
         if n is None:
             kinds.append(name)
