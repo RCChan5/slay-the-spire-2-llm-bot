@@ -628,6 +628,8 @@ def _too_dear(c: Combat, plan: list, fallback: Plan) -> str:
     2026-12-29 (floor 21) Dark Embrace and Pillage took all 3 energy, and the Defend that was to block 15 was never paid for."""
     at = [_match_card(str(s["card"]), c, 99) for s in plan if isinstance(s, dict) and s.get("card")]
     cards = [c.hand[i] for i in at if i is not None]
+    if c.relics.kill_energy or any(isinstance(s, dict) and s.get("potion") for s in plan):
+        return ""  # Gremlin Horn, or a potion that may give energy
     if any(h.x_cost or h.cost is None or not h.effects or h.effects.energy or h.effects.attack_energy or h.effects.next_free
            or re.search(r"\bfree\b|\bcosts? (0|less)\b|\benergy\b", h.effects.text, re.I) for h in cards):
         return ""
