@@ -965,9 +965,9 @@ check("they do not: one more look, then the next floor", deck_counts(("24", "4")
 
 from types import SimpleNamespace as _NS
 from stsbot.campfire import GridCard
-def synced(names, count, times=1):
+def synced(names, count, times=1, stale=False):
     b, says, keys = Bot.__new__(Bot), [], []
-    b.state = Run(floor=9)
+    b.state = Run(floor=9, deck_stale=stale)
     b.state.save = lambda: None
     b.win, b.say, b.log = None, says.append, lambda **k: None
     b.guard = b.remember_pointer = lambda: None
@@ -986,6 +986,10 @@ start = [c.name for c in Deck.starter().cards]
 got = synced(start + ["Headbutt"], len(start) + 1)
 check("the deck view adds what was not tracked", (got[0], got[1], "new: Headbutt; gone: none" in got[3][-1]), ([True], len(start) + 1, True))
 check("a view that does not settle it is opened twice at most", synced(start, len(start) + 2, 4)[:3], ([False] * 4, len(start), 2))
+other = ["Offering"] * len(start)  # Pandora's Box: as many cards, but other ones
+check("transformed cards are read though the count fits", [
+    "gone: " + ", ".join(start[:1]) in synced(other, len(start), 1, stale)[3][-1] if stale else synced(other, len(start))[2]
+    for stale in (True, False)], [True, 0])
 check("a name that was not read leaves the deck as it is", synced(start + ["Unknown card"], len(start) + 1)[:2], ([False], len(start)))
 
 # The "+" of a name lies under the next card, but the name is green (measured by the live log, 2026-12-29)

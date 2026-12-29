@@ -95,5 +95,11 @@ from stsbot.bot import offered_name  # noqa: E402
 check("a reward's name with the + read as t", [offered_name(n) for n in ("Pommel Striket", "Tremble+", "Headbutt")],
       ["Pommel Strike+", "Tremble+", "Headbutt"])
 
+from stsbot.bot import transformed_cards  # noqa: E402
+
+BOX = "Cards transformed by Pandora's Box."
+check("the new cards of Pandora's Box, only by the line at the bottom",
+      [transformed_cards([Line(t, (400, y, 200, 20), 1.0)], 1000) for t, y in ((BOX, 955), ("Proceed", 955), (BOX, 290))], [True, False, False])
+
 print(f"test_deckview: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

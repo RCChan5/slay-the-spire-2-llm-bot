@@ -348,6 +348,12 @@ def must_first(c: Combat) -> int | None:
     return None
 
 
+def transformed_cards(lines: list[Line], H: int) -> bool:
+    """"Cards transformed by Pandora's Box." below the new cards: only the check mark goes on. The dimmed Proceed of the
+    Ancient behind it was clicked again and again (2026-12-29)."""
+    return any(l.center[1] > 0.9 * H and re.search(r"\btransformed\s*by\b", l.text, re.I) for l in lines)
+
+
 class Bot:
     counted = (-1, 0)  # (floor, tries) of the enlarged look at the deck count on the map
     unsynced: dict = {}  # cards on screen more than tracked -> how often the deck view did not settle it
@@ -3267,7 +3273,7 @@ class Bot:
             self.state.deck.cards.remove(next(c for c in self.state.deck.cards if c.name == name))
             self.say(f"  deck: {name} was a misread name of a card already there; taken out")
         self.state.save()
-        if len(self.state.deck.cards) == screen_count:
+        if len(self.state.deck.cards) == screen_count and not self.state.deck_stale:
             return True
         self.guard()
         inputs.click(self.win, *DECK_ICON)
@@ -3297,6 +3303,7 @@ class Bot:
         old_names = [c.name for c in self.state.deck.cards]
         self.state.deck.cards = [DeckCard(c.name, c.kind, c.text or (old[c.name].text if c.name in old else ""),
                                           old[c.name].cost if c.name in old else None) for c in cards]
+        self.state.deck_stale = False
         self.state.save()
         self.unsynced = {}
         was = Counter(old_names)
@@ -3999,7 +4006,7 @@ class Bot:
             bar.deck_count = self.count_deck(img)
             self.live.deck(bar.deck_count)
         if (kind == "map" and self.play and bar.deck_count is not None
-                and bar.deck_count != len(self.state.deck.cards) and self.synced_floor != self.state.floor):
+                and (bar.deck_count != len(self.state.deck.cards) or self.state.deck_stale) and self.synced_floor != self.state.floor):
             ok = self.sync_deck(bar.deck_count)  # a pause mid-sync raises before the floor is marked: it retries
             self.sync_tries = getattr(self, "sync_tries", 0) + 1
             if ok is not None or self.sync_tries >= 2:  # nothing read (the view did not open): one more try
@@ -4050,6 +4057,17 @@ class Bot:
                                              and (in_shop or shopread.merchant_here(img)))):
             self.shop_step(kind, img, lines, W, H)
             self.idle_since = time.time()
+            return False
+        if self.play and transformed_cards(lines, H):
+            self.say("the transformed cards are shown; the check mark goes on")
+            self.live.did("saw the transformed cards")
+            self.state.deck_stale = True  # as many cards as before, but other ones: the count alone would not tell
+            self.state.save()
+            self.guard()
+            inputs.click(self.win, *CONFIRM)
+            self.remember_pointer()
+            self.move(*REST)
+            pause(1.0)
             return False
         if self.play and (kind == "proceed" or kind == "reward" and low_proceed(lines, W, H)):
             btn = next((l for l in lines if l.text.strip().lower() == "proceed"), None)
