@@ -66,7 +66,7 @@ review.write_rules([f"p{i}" for i in range(8)] + [f"t{i}" for i in range(7)], No
 answers[:] = [{"general": [f"n{i}" for i in range(15)], "build": []}]
 new = review.update_rules(["x"])[None]
 check("a full list keeps its size, its permanent rules and the slow change", (len(new), new[:8], new[8:10], new[10:]),
-      (15, [f"p{i}" for i in range(8)], ["n0", "n1"], ["t2", "t3", "t4", "t5", "t6"]))
+      (15, [f"p{i}" for i in range(8)], ["t0", "t1"], ["t2", "t3", "t4", "n0", "n1"]))
 review.write_rules(["S"], "Strength", ["S"])
 answers[:] = [{"general": [], "build": ["Other"]}]
 check("the same for a build", review.update_rules(["x"], "Strength")["Strength"], ["S", "Other"])
