@@ -958,7 +958,7 @@ def deck_counts(*looks):
 
 
 check("the deck count: two sizes agree", deck_counts(("24", "24"), ("24", "24")), [24, None, 2])
-check("they do not: one more look, then the next floor", deck_counts(("24", "4"), ("24", "24"), ("24", "24")), [None, 24, 2])
+check("they do not: one more look, then the next floor", deck_counts(("24", "4"), ("24", "24"), ("24", "24")), [None, 24, None, 2])
 
 from types import SimpleNamespace as _NS
 from stsbot.campfire import GridCard
