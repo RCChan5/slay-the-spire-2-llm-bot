@@ -305,6 +305,20 @@ def looks_like_relic(tooltip: str) -> bool:
     return len(re.findall(r"[A-Za-z]{2,}", tooltip)) >= 4 and "legend" not in tooltip.lower()
 
 
+def other_cards_text(name: str, kind: str, text: str) -> tuple[str, str] | None:
+    """The card's (kind, text) from the card file if what was read cannot be its own: another card's text lay over Anger, which
+    then seemed to need no target and was dropped where nothing takes it, again and again (2026-12-29)."""
+    known = cx.card(name) if text and cx.available() and cx.proper_name(name) == name else None
+    own = (known or {}).get("text_upgraded" if name.endswith("+") else "text") or ""
+    if not own:
+        return None
+    own_kind = str(known.get("type", "")).title()
+    plain = [re.sub(r"[^a-z ]", "", t.lower()) for t in (own, text)]
+    if parse(own, own_kind).needs_target == parse(text, kind).needs_target or difflib.SequenceMatcher(None, *plain).ratio() >= 0.7:
+        return None
+    return own_kind, own
+
+
 def must_first(c: Combat) -> int | None:
     """The curse Enthralled (Blood-Soaked Rose): "If this is in your Hand, it must be played before other cards." The game takes no
     other card until it is gone. Its place in hand if there is energy for it, else None and nothing else counts as playable.
@@ -759,6 +773,10 @@ class Bot:
         # Reading order: rows top to bottom, words left to right (in OCR order the words of a row came out
         # scrambled: "end your the of At turn, ... take 3 inyour damage").
         out = (kind, join_text(parts, img.shape[0]))
+        if own := other_cards_text(card.name, *out):
+            self.say(f"  {card.name}: another card's text was read ({out[1][:60]!r}); taking its own")
+            self.log(kind="wrong_text", card=card.name, read=out[1][:200])
+            return own  # not kept: it is read again at the next look
         self.text_cache[key] = out
         if out[1]:
             self.text_last[card.name] = key, *out

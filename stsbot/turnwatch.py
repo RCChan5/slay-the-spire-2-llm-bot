@@ -43,6 +43,7 @@ class TurnWatch:
         self.turn: int | None = None  # the turn it is
         self.gap = 0  # how far the number read was from it
         self.ended: tuple | None = None  # (hand, energy) when the turn was ended, until the next one is seen
+        self.now = self.at_end = None  # turn number as read, HP, block, energy, enemies' HP: at the last look and when the turn was ended
         self.cards = 0  # cards played this turn
         self.kinds = {"Attack": 0, "Skill": 0}  # and how many of each kind
         self.exhausted = False  # a card was exhausted this turn
@@ -91,7 +92,13 @@ class TurnWatch:
 
     def see(self, c: Combat) -> int | None:
         """Put the turn number right. Returns the number that was read if it was wrong."""
-        read = c.turn
+        read, same = c.turn, (c.turn, c.hp, c.block, c.energy, [e.hp for e in c.enemies])
+        if self.ended is not None and same == self.at_end and c.energy < c.max_energy:
+            # Nothing has changed, the energy did not come back either: the turn has not ended. A card held by the pointer
+            # had taken the click, and the hand without it looked like that of a new turn, twelve times over (2026-12-29).
+            c.turn = self.turn
+            return None
+        self.now = same
         if self.turn is None:
             self.turn = max(1, read)
         elif self.ended is not None:
@@ -177,7 +184,7 @@ class TurnWatch:
             c.statuses[p] = max(1, t - c.turn)
 
     def end_turn(self, c: Combat) -> None:
-        self.ended = _hand(c), c.energy
+        self.ended, self.at_end = (_hand(c), c.energy), self.now
 
     def doubles_in(self, relics: list[str]) -> tuple[int | None, int]:
         """(turns until a block card is doubled: 0 is now, None never; turns it then sleeps)"""

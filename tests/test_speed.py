@@ -1009,5 +1009,14 @@ check("also where its cost was not read", enthralled(2, None, "Strike", "Enthral
 check("too little energy for it: nothing can be played", enthralled(1, 2, "Strike", "Enthralled"), (None, [True] * 2))
 check("without it nothing changes", enthralled(1, 2, "Strike", "Defend"), (None, [False] * 2))
 
+# Another card's text lay over Anger, which then seemed to need no target (floor 31, 2026-12-29)
+real = botmod.cx.available, botmod.cx.card, botmod.cx.proper_name
+botmod.cx.available, botmod.cx.proper_name = lambda: True, lambda n: n
+botmod.cx.card = lambda n: {"type": "attack", "text": "Deal 6 damage. Add a copy of this card into your Discard Pile."}
+check("another card's text is not taken for its own", [botmod.other_cards_text("Anger", *read) is not None for read in (
+    ("Skill", "Gain 8 Block. Draw 1 card."), ("Attack", "Deal 9 damage. Add a copy of this card into your Discard Pile."),
+    ("Attack", "Deal 9 dam age. Add a copy of this card into your Discard Pile."), ("", ""))], [True, False, False, False])
+botmod.cx.available, botmod.cx.card, botmod.cx.proper_name = real
+
 print(f"test_speed: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

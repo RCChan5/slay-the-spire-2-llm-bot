@@ -578,5 +578,20 @@ first = f.strength
 g.end_turn()
 check("in the look ahead Ritual gives its Strength every turn, not once", (first, g.foes[0].strength, g.foes[0].grow), (0, 9, 9))
 
+# A card stuck to the pointer took the click on End Turn: the hand without it looked like a new turn (floor 31, 2026-12-29)
+def ends(*looks):
+    w, turns = TurnWatch(), []
+    for read, energy, hand in looks:
+        c = Combat(10, 87, 10, energy, 4, read, [Card(n, 0, 0.4, 0.82) for n in hand], [Enemy(12, 22, 0.7, 0.7)])
+        w.see(c)
+        w.end_turn(c)
+        turns.append(c.turn)
+    return turns
+
+
+check("the turn has not ended while nothing has changed", ends((4, 0, ["Anger", "Strike"]), (4, 0, ["Strike"]), (4, 0, ["Anger", "Strike"]),
+      (5, 4, ["Defend"])), [4, 4, 4, 5])
+check("with fresh energy it has, whatever number was read", ends((4, 0, ["Anger"]), (4, 4, ["Strike"])), [4, 5])
+
 print(f"{passed} passed, {failed} failed")
 raise SystemExit(1 if failed else 0)
