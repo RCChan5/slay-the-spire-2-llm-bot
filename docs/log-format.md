@@ -79,7 +79,8 @@ tried). Shops add `bought`: `[{"name", "paid"}]`. A try that is repeated is not 
 The enemies, whenever something about them or the player changed, before each decision. `id` stays the same for the whole fight.
 
 - `enemies`: `id`, `name`, `hp`, `max_hp`, `block`, `statuses` (`[{"name", "amount"}]`; name null: an icon that
-  is not known; amount null: it was there a turn ago and is not seen now, most likely not read), `intent`
+  is not known; amount null: it is there by the
+  bot's count or was a turn ago, but its number was not read), `intent`
 - `intent`: `type` (`attack`, `buff`, `debuff`, `defend`, `status`, `summon`, `heal`, `sleep`, `stun`, `other`: no attack; null: not
   known), `all` (every part, if it does several things), `damage` for each hit, `hits`, `move` (its name, if certain). `damage` is
   null for an attack whose number was not read
@@ -285,6 +286,7 @@ The question the model is answering now, for the dashboard. It is unchanged: rep
 | Value | Why | In the log |
 |---|---|---|
 | Block and status numbers | small digits; block is sometimes shown but not read | null when the bar shows block without a readable number. A wrong digit cannot be told apart from a right one |
+| Numbers the bot puts right by counting: turn, block, statuses | it counts on where a number was missed, or seems wrong | null when the count differs from what was read, so `turn` can be null in a fight |
 | Status names | icons only; the name needs a tooltip | `name` null |
 | An enemy's intent | damage numbers, other enemies or effects can cover it | null; never the number the bot itself assumes |
 | Who hurt the player, and how much each | the game shows only the HP that is left | `sure` false or a `damage` of null |

@@ -1769,6 +1769,7 @@ class Bot:
             return False
         if self.play and self.nobody_there(c):
             return False
+        self.live.as_read(c)
         wrong = self.watch.see(c)
         if wrong is not None:
             self.say(f"  the turn number was read as {wrong}; it is turn {c.turn}")
@@ -1825,6 +1826,7 @@ class Bot:
         self.reread_intents(c)
         names = self.watch_giant(c, names)
         monsters = [cx.monster(n) if n and cx.available() else None for n in names]
+        self.live.as_read(c, icons=True)
         self.watch.traits(c, monsters, self.state.ascension or 0, [
             self.foresight.walled(c.turn, n, e.max_hp, e.x) for n, e in zip(names, c.enemies)])
         self.watch.look(c)
