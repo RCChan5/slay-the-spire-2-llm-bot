@@ -209,6 +209,8 @@ class LiveLog:
         self.started = False  # the first look: what a bot before this one left open is closed
         self.shown: str | None = None  # the enemies as last written
         self.turn: int | None = None
+        self.turn_read = True  # False: the bot goes by counting, and the screen says something else
+        self.raw: dict = {}  # the numbers of this look as they were read, before the bot puts them right by counting
         self.upgrades: set[int] = set()
         try:
             s = json.loads(self.file.read_text(encoding="utf-8"))
@@ -246,7 +248,7 @@ class LiveLog:
         at, run, fight = self.s["at"], self.s["run"], self.s["fight"]
         return {"run_id": run["id"] if run else None, "fight_id": fight["id"] if fight else None,
                 "act": self._act(), "floor": getattr(self.run, "floor", None) or None,
-                "turn": (self.turn or None) if fight else None, "hp": at.get("hp"), "max_hp": at.get("max_hp"), "gold": at.get("gold")}
+                "turn": (self.turn or None) if fight and self.turn_read else None, "hp": at.get("hp"), "max_hp": at.get("max_hp"), "gold": at.get("gold")}
 
     def _act(self) -> int | None:
         """The bot counts the next act only once it has read its map, but the Ancient on the way there belongs to it already."""
@@ -446,7 +448,7 @@ class LiveLog:
             self._done(key, *self._left(d))
         run["decisions"] += 1
         self.s["open"][key] = {"id": f"{run['id']}-d{run['decisions']:04d}", "type": type_, "step": step, "sig": sig, "pick": None,
-                               "where": list(where), "tries": 1, "floor": self._frame()["floor"], "at": dict(self.s["at"]), "turn": self.turn}
+                               "where": list(where), "tries": 1, "floor": self._frame()["floor"], "at": dict(self.s["at"]), "turn": self._frame()["turn"]}
         options = [{"n": i, **o} for i, o in enumerate(options, 1)]
         self._write("decision_start", decision_id=self.s["open"][key]["id"], type=type_, step=step, options=options, **more)
 
@@ -718,12 +720,26 @@ class LiveLog:
         return out
 
     @safe
+    def as_read(self, c, icons: bool = False) -> None:
+        """The numbers as the screen shows them. The bot then puts some right by counting (turnwatch.py), which is good to play
+        by but is no reading: where the two differ, the log says null. icons: the statuses have been read by now too."""
+        if not icons:
+            self.raw = {"of": c, "turn": c.turn, "block": c.block}
+        elif self.raw.get("of") is c:
+            self.raw.update(player=dict(c.statuses), foes=[(e, e.block, dict(e.statuses)) for e in c.enemies])
+
+    def _raw(self, c) -> dict:
+        return self.raw if self.raw.get("of") is c else {}
+
+    @safe
     def fight(self, c, img) -> None:
         """The first thing at each look at a fight: what the last card or the enemies' turn did."""
         f = self._need_fight(c)
         if f is None:
             return
         self.turn = c.turn or None
+        raw = self._raw(c)
+        self.turn_read = raw.get("turn", c.turn) == c.turn
         self.s["at"].update(hp=c.hp, max_hp=c.max_hp)
         who = self._match(f, c.enemies)
         for k, e in zip(who, c.enemies):
@@ -735,6 +751,7 @@ class LiveLog:
                 k["missed"] += 1
                 k["alive"] = False if k["missed"] > 1 else None  # one look can miss an enemy
         block = c.block if c.block or not shield_shown(img, c.player_x, c.player_y) else None
+        block = block if raw.get("block", c.block) == c.block else None
         now = {"hp": c.hp, "block": block, "energy": c.energy, "turn": c.turn, "hand": sorted(h.name for h in c.hand),
                "foes": {k["id"]: {"hp": k["hp"], "block": k["block"]} for k in who if k and k["alive"]}}
         was, self.before = self.before, now
@@ -865,40 +882,44 @@ class LiveLog:
         if not f:
             return
         out = []
+        raw = self._raw(c)
+        foes = {id(e): (block, on) for e, block, on in raw.get("foes", [])}
         self.ids = self._match(f, c.enemies)
         for i, (k, e) in enumerate(zip(self.ids, c.enemies)):
             if not k:
                 continue
-            k["name"] = names[i] if i < len(names) and names[i] else k["name"]
+            name = re.sub(r"^[\W\d]+", "", names[i]) if i < len(names) and names[i] else ""  # "15Frog Knight": the number of an icon beside it
+            k["name"] = name or k["name"]
             k["returns"] = any(p in e.statuses for p in ("Reattach", "Adaptable", "Illusion"))
             m = cx.monster(k["name"]) if k["name"] and cx.available() else None
             moves = [x for x in (m or {}).get("moves") or [] if x.get("id") in foresight.states(i)] if m and e.hp > 0 else []
             k["intent"] = intent(e, moves)
-            k["block"] = e.block or k.get("block")  # a lost digit is put right by now; null stays null
+            block, on = foes.get(id(e), (e.block, e.statuses))
+            k["block"] = None if block != e.block else e.block or k.get("block")  # null stays null
             k["vulnerable"] = bool(e.statuses.get("Vulnerable"))
             if e.hp > 0:
                 out.append({"id": k["id"], "name": k["name"], "hp": e.hp, "max_hp": e.max_hp, "block": k["block"],
-                            "statuses": self._statuses(e.statuses) + self._unseen(k, e.statuses, c.turn), "intent": k["intent"]})
+                            "statuses": self._statuses(e.statuses, on) + self._unseen(k, on, e.statuses, c.turn), "intent": k["intent"]})
         f["names"] = [k["name"] for k in f["enemies"] if k["name"]]
         self.hurts = {h.name: (h.effects.end_hurt, h.effects.end_loss + h.effects.loss_per_card * len(c.hand)) for h in c.hand if h.effects}
         gone = [{"id": k["id"], "name": k["name"], "died": True if k["alive"] is False else None} for k in f["enemies"] if not k["alive"]]
-        player = {"block": c.block or (self.before or {}).get("block"), "energy": c.energy, "statuses": self._statuses(c.statuses)}
+        player = {"block": (self.before or {}).get("block"), "energy": c.energy, "statuses": self._statuses(c.statuses, raw.get("player", c.statuses))}
         shown = json.dumps([c.turn, out, gone, player])
         if shown != self.shown:
             self.shown = shown
             self._write("enemies", fight_type=room, enemies=out, gone=gone, player=player)
 
     @staticmethod
-    def _unseen(k: dict, statuses: dict, turn: int) -> list[dict]:
+    def _unseen(k: dict, statuses: dict, listed: dict, turn: int) -> list[dict]:
         """Statuses that this enemy had a moment ago and that no longer show: they count down by one, so one of 2 or more
         that is gone at once was most likely not read. Null for this turn and the next, then it is taken for gone."""
         had = k.setdefault("had", {})
         had.update({n: [v, turn] for n, v in statuses.items() if n != "?" and v})
-        return [{"name": n, "amount": None} for n, (v, t) in had.items() if not statuses.get(n) and v > 1 and 0 <= turn - t <= 1]
+        return [{"name": n, "amount": None} for n, (v, t) in had.items() if not statuses.get(n) and not listed.get(n) and v > 1 and 0 <= turn - t <= 1]
 
     @staticmethod
-    def _statuses(statuses: dict) -> list[dict]:
-        return [{"name": None if n == "?" else n, "amount": v} for n, v in statuses.items() if v]
+    def _statuses(statuses: dict, read: dict) -> list[dict]:
+        return [{"name": None if n == "?" else n, "amount": v if read.get(n) == v else None} for n, v in statuses.items() if v]
 
     @safe
     def piles(self, img, hand: int) -> None:
@@ -1038,7 +1059,7 @@ class LiveLog:
                 hits.append({"kind": "effect", "id": None, "name": name, "damage": n})
         if c.gas:
             hits.append({"kind": "effect", "id": None, "name": "Gas Bomb", "damage": c.gas})
-        block = c.block or self.before["block"]
+        block = c.block or self.before["block"] if self._raw(c).get("block", c.block) == c.block else None
         self.ended = {"blockable": hits, "loss": loss, "block": block, "whole": whole}
 
     def _end_fight(self, result: str, how: str) -> None:
@@ -1055,7 +1076,7 @@ class LiveLog:
                 self._done("card_play:", True, "The fight ended.")
         elif self.s["open"].get("card_play:"):
             self._done("card_play:", None, "The fight ended.")
-        self._write("fight_end", result=result, how=how, turns=f["turns"] or None, hp_lost=f["hp_lost"], hp_start=f["hp_start"], hp_end=hp,
+        self._write("fight_end", result=result, how=how, turns=(f["turns"] or None) if self.turn_read else None, hp_lost=f["hp_lost"], hp_start=f["hp_start"], hp_end=hp,
                     enemies=[{"id": k["id"], "name": k["name"]} for k in f["enemies"]], was_stuck=bool(f.get("stuck")))
         self.s["last_fight"] = {**f, "t": time.time(), "names": [k["name"] for k in f["enemies"] if k["name"]]}
         self.s["fight"] = None

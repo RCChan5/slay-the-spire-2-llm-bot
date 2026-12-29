@@ -394,6 +394,26 @@ for turn, on in ((1, {"Ritual": 9, "Weak": 1}), (2, {"Vulnerable": 4}), (3, {"Vu
 check("a status that vanishes at once is null for a turn, one that ran out is gone", [[(s["name"], s["amount"]) for s in r["enemies"][0]["statuses"]]
       for r in got("enemies")], [[("Ritual", 9), ("Weak", 1)], [("Vulnerable", 4), ("Ritual", None)], [("Vulnerable", 3)]])
 
+log, got = recorder("counted")
+c = fight(turn=2, block=3)
+c.enemies[0].statuses = {"Vulnerable": 3}
+log.look("combat", BAR, [], H)
+log.as_read(c)
+c.turn, c.block = 1, 7  # turnwatch.py goes by counting (floor 38, 2026-12-29)
+log.fight(c, DARK)
+log.as_read(c, icons=True)
+c.enemies[0].statuses["Ritual"], c.enemies[0].block = 9, 25
+log.details(c, DARK, ["15Frog Knight"], "normal", Foresight(lambda n: None))
+r = got("enemies")[0]
+check("what the bot counted and did not read is null", [r["turn"], r["player"]["block"], r["enemies"][0]["block"], r["enemies"][0]["statuses"]],
+      [None, None, None, [{"name": "Vulnerable", "amount": 3}, {"name": "Ritual", "amount": None}]])
+check("the number of an icon is no part of a name", r["enemies"][0]["name"], "Frog Knight")
+log._end_fight("won", "test")
+check("nor are the turns of a fight a guess", got("fight_end")[0]["turns"], None)
+log, got = recorder("read")
+look(log, fight(turn=2, block=3))
+check("a number that was read stands", [got("enemies")[-1][k] for k in ("turn", "player")], [2, {"block": 3, "energy": 3, "statuses": []}])
+
 # ---------- other decisions
 log, got = recorder("others")
 opts = [NS(title="Drink", text="Lose 5 HP. Gain a Relic."), NS(title="Leave", text="")]
