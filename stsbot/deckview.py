@@ -71,7 +71,7 @@ def same_card(a: str, b: str) -> bool:
 
 def preview_names(lines, W: int, H: int) -> list[str]:
     """The big cards shown once a card is chosen on a "Choose a card to ..." grid: [before, after] for an upgrade
-    or an enchantment, [card] for a removal, [] while there is only the grid (which stays readable, dimmed,
+    or an enchantment, [card] for a removal (and where the second is not read), [] while there is only the grid (which stays readable, dimmed,
     behind the cards; its columns are at other places). Positions from pictures of all three."""
     def big(x):
         kind = [l for l in lines if l.text.strip().lower() in ("attack", "skill", "power", "curse", "status")
@@ -84,8 +84,8 @@ def preview_names(lines, W: int, H: int) -> list[str]:
         return " ".join(l.text.strip() for l in row) if abs(middle - x) < 0.01 else ""
 
     before, after = big(0.355), big(0.647)
-    if before and after:
-        return [before, after]
+    if before:  # for a transformation the card on the right changes all the time and is often not read
+        return [before, after] if after else [before]
     one = big(0.5)
     return [one] if one else []
 

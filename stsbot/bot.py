@@ -1084,6 +1084,7 @@ class Bot:
                 if right:
                     self.grid_pick = None
                     self.track_copy(prompt, clean_name(shown[0]))
+                    self.track_transform(prompt, clean_name(shown[0]))
                 self.remember_pointer()
                 self.move(*shopread.PARK)
                 pause(1.2)
@@ -1134,6 +1135,14 @@ class Bot:
             same = next((d for d in self.state.deck.cards if same_card(d.name, name)), None)
             self.state.add(name, *((same.kind, same.text, same.cost) if same else ("", "", None)))
             self.say(f"  deck: added a copy of {name}")
+
+    def track_transform(self, prompt: str, name: str) -> None:
+        """The card is gone; the count on screen then makes sync_deck read what it became."""
+        card = next((d for d in self.state.deck.cards if same_card(d.name, name)), None)
+        if re.search(r"transform", prompt, re.I) and card is not None:
+            self.state.deck.cards.remove(card)
+            self.state.save()
+            self.say(f"  deck: {card.name} was transformed")
 
     def many_select_step(self, lines, W, H, prompt: str, n: int, action: str) -> bool:
         """'Choose 2 cards to Remove.' (an event): click that many different cards, then the check mark until the
