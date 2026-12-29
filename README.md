@@ -390,7 +390,8 @@ To let it play on while nobody is there, start `python -m tools.keepgoing` as we
 has stopped or nothing new happens, and leaves it alone after the dashboard's Stop button or while someone uses the
 mouse. A run that is stuck for 15 minutes is written down in `stuck_runs/` and given up, and a fresh one starts. Only a solo run that the bot began itself is given up, never a co-op run or one it is not sure about. `python -m tools.keepgoing --end` ends it.
 
-Every decision is logged to `logs/YYYYMMDD.jsonl` (state, plan, score, card texts read).
+Every decision is logged to `logs/YYYYMMDD.jsonl` (state, plan, score, card texts read), also in records made for
+programs that follow the game live: see [docs/log-format.md](docs/log-format.md).
 
 ## Tests
 
