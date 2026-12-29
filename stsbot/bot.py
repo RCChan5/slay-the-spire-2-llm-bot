@@ -31,7 +31,7 @@ from .shadow import Shadow
 from .cards import Effects, doubled_digit, effects_for, fill_from_known
 from .cardtext import derive
 from .ocr import Ocr
-from .draft import choose
+from .draft import choose, too_thin
 from .mapdraw import IMAGES, draw_on_map, pick_picture
 from .mapread import ancient_point, find_rooms, boss_point, read_map
 from . import pause as waits
@@ -2125,6 +2125,9 @@ class Bot:
             if body:
                 o.text = join_text(body, H)
         can_skip = any(l.text.strip().lower() == "skip" for l in lines)
+        if can_skip and too_thin(self.state.deck, self.state.floor):
+            can_skip = False
+            self.say(f"  only {len(self.state.deck.cards)} cards in act 1: one of these is taken")
         ch = choose(offers, self.state.deck, self.state.floor, can_skip)
         if self.use_llm:
             st = self.state

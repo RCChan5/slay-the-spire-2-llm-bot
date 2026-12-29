@@ -391,8 +391,8 @@ def parse_intent_tooltip(text: str) -> tuple[bool | None, int, int]:
         return None, 0, 1
     says = text[m.start():]
     # "for N" first: beside it may stand a power's text ("Steam Eruption ... deals 51 damage", Waterfall Giant)
-    dmg = re.search(r"\bfor\s*(\d+)()", says) or re.search(r"(?<!deals )()\b(\d+)\s*damage", says, re.I)
-    attack = bool(dmg or re.search(r"\battack|\bintends?\s*to\s*At{0,2}\b", says, re.I)
+    dmg = re.search(r"\bfor\s*(\d+)\b(?!\s*turns?)()", says) or re.search(r"(?<!deals )()\b(\d+)\s*damage", says, re.I)
+    attack = bool(dmg or re.search(r"\battack(?!s for \d+ turns?)|\bintends?\s*to\s*At{0,2}\b", says, re.I)
                   or re.search(r"\bAggressive\s*This\s*enemy", text, re.I))  # cut off: "Aggressive This enemy intends to At"
     hits = re.search(r"(\d+)\s*times", says)
     return attack, int(dmg.group(1) or dmg.group(2)) if dmg else 0, int(hits.group(1)) if hits else 1

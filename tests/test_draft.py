@@ -75,5 +75,14 @@ check("losing HP to block costs value", wall < wall_free, True)
 misread = value("Armaments", 1, "Skill", "Gain 51 Block. Upgrade a card in your Hand.", starter, 8)[0]
 check("block misread (51) capped", misread < 15, True)
 
+# a thin deck takes a card from every reward of act 1 (2026-12-29)
+from stsbot import ideas
+from stsbot.draft import too_thin
+thin, full = Deck([starter.cards[0]] * 14), Deck([starter.cards[0]] * 17)
+seen = [too_thin(thin, 5), too_thin(full, 5), too_thin(thin, 17), too_thin(thin, 20)]
+ideas.off.add("fill")
+check("no skipping in act 1 below 17 cards", seen + [too_thin(thin, 5)], [True, False, False, False, False])
+ideas.off.discard("fill")
+
 print(f"test_draft: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

@@ -400,7 +400,10 @@ check("but not beside an enemy that does nothing",
 check("no tooltip, not red, but the number stays: an attack", incoming_of(False, "", "30X", "", "30X", later=[("30", 0.484, 0.528)])[0], 30)
 check("a power's damage beside the intent is not the intent's", [parse_intent_tooltip(t) for t in (
     "Aggressive This enemy intends to Steam Eruption deals 51 damage. Attack for 30 damage.",
-    "This enemy intends to Buff. Steam Eruption When it dies, deals 51 damage")], [(True, 30, 1), (False, 0, 1)])
+    "This enemy intends to Buff. Steam Eruption When it dies, deals 51 damage",
+    "intends to use a am Eruption en killed, deals 39 damage he end of your next turn. n Attacks for 2 turns. 91/240 Waterfall Giant",
+    "intends to use a uff. team Eruption deals 51 damage om Attacks for 1 turn. 39/240")],
+      [(True, 30, 1), (False, 0, 1), (False, 0, 1), (False, 0, 1)])
 b = Bot.__new__(Bot)
 b.shop_floor, b.shop_tries, b.shop_opens, b.boss_looks, b.loot_clicks = 4, (4, 2), 1, {1: 2}, {"Gold": 1}
 b.forget_rooms()

@@ -18,13 +18,14 @@ tools/ideasbench.py and the logs (python -m tools.thinkreport --agree) show that
 answers took 0.9 s instead of 6.4 and were 0.68 worse than the best instead of 1.91 (tools/ideasbench.py --hard). "quick" (bosses
 and dangerous turns too) is on since 2026-12-29: in five boss fights lost with thinking its answers were 0.70 HP a question
 worse than the simulator's best turn, in 14 elite fights without thinking 0.19.
+"fill" (no card reward is skipped in act 1 while the deck has fewer than 17 cards, draft.too_thin) is on since 2026-12-29.
 The environment variables STSBOT_OFF and STSBOT_ON switch by name, for example STSBOT_OFF=lookahead STSBOT_ON=boss."""
 
 from __future__ import annotations
 
 import os
 
-NAMES = ("patterns", "lookahead", "boss", "rules", "campfire", "relics", "winrates", "ahead", "digits", "readers", "trust", "intents", "order", "quick", "quickeasy")
+NAMES = ("patterns", "lookahead", "boss", "rules", "campfire", "relics", "winrates", "ahead", "digits", "readers", "trust", "intents", "order", "quick", "quickeasy", "fill")
 DEFAULT_OFF = {"boss", "campfire", "winrates", "ahead", "digits", "readers", "trust", "order"}
 
 
