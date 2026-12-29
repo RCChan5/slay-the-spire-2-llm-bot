@@ -1,0 +1,140 @@
+"""Learned rules that become permanent, with a stand-in for the model: python -m tests.test_permanent"""
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+from stsbot import ideas, llm, permanent, review, runlog
+
+passed = failed = 0
+
+
+def check(name, got, want):
+    global passed, failed
+    if got == want:
+        passed += 1
+    else:
+        failed += 1
+        print(f"FAIL {name}\n  got  {got}\n  want {want}")
+
+
+tmp = Path(tempfile.mkdtemp())
+review.LESSONS_FILE, review.RULES_DIR, review.OLD_RULES_FILE = tmp / "l.md", tmp / "learned_rules", tmp / "none.md"
+runlog.RUNS_FILE = tmp / "runs.jsonl"
+answers, asked = [], []
+
+
+def fake_ask(system, user, *a, kind="", **k):
+    asked.append((kind, user))
+    llm.last.update(seconds=0.0, error="", raw="")
+    return answers.pop(0) if answers else None
+
+
+real_ask, llm.ask = llm.ask, fake_ask
+
+
+def floors(*pairs):
+    runlog.RUNS_FILE.write_text("".join(json.dumps({"t": t, "floor": f, "build": b}) + "\n" for t, f, b in pairs), encoding="utf-8")
+
+
+def one_run(n, answer, old=None, new=None):
+    """A finished run with one lesson: counted, then written."""
+    old = old or {None: review.stored_rules()}
+    answers[:] = [answer]
+    fixed, notes = permanent.after_run(f"2027-01-{n:02}", ["a lesson"], old, new or old)
+    for b, kept in (new or old).items():
+        review.write_rules(kept, b, fixed[b])
+    return [x.split(":")[0] for x in notes]
+
+
+review.write_rules(["A", "B", "C"])
+check("no headings while nothing is permanent", "##" in review.rules_file().read_text(encoding="utf-8"), False)
+got = [one_run(n, {"backed": [2, 3], "against": []}) for n in (1, 2, 3)]
+check("three runs are not enough", (got, permanent.rules()), ([[], [], []], []))
+check("a second review of one run does not count again", (one_run(3, {"backed": [2, 3], "against": []}), permanent.rules()), ([], []))
+check("the fourth run: one rule at a time", (one_run(4, {"backed": [2, 3], "against": []}), permanent.rules()), (["Permanent now"], ["B"]))
+check("the next one a run later", (one_run(5, None), permanent.rules()), (["Permanent now"], ["B", "C"]))
+check("permanent ones come first and all are still read", review.stored_rules(), ["B", "C", "A"])
+check("the files say which", "## Permanent\n\n- B\n- C\n\n## On trial\n\n- A\n" in review.rules_file().read_text(encoding="utf-8"), True)
+
+answers[:] = [{"general": ["B in other words", "D"], "build": []}]
+asked.clear()
+new = review.update_rules(["x"])
+check("a rewrite can't drop or reword them", new[None][:2], ["B", "C"])
+check("the LLM is told which stay", "Permanent rules (they stay as they are):\n- B\n- C" in asked[0][1], True)
+review.write_rules([f"p{i}" for i in range(8)] + [f"t{i}" for i in range(7)], None, [f"p{i}" for i in range(8)])
+answers[:] = [{"general": [f"n{i}" for i in range(15)], "build": []}]
+new = review.update_rules(["x"])[None]
+check("a full list keeps its size, its permanent rules and the slow change", (len(new), new[:8], new[8:10], new[10:]),
+      (15, [f"p{i}" for i in range(8)], ["n0", "n1"], ["t2", "t3", "t4", "t5", "t6"]))
+review.write_rules(["S"], "Strength", ["S"])
+answers[:] = [{"general": [], "build": ["Other"]}]
+check("the same for a build", review.update_rules(["x"], "Strength")["Strength"], ["S", "Other"])
+
+# against
+review.write_rules(["B", "C", "A"], None, ["B", "C"])
+permanent._save({"general": {"B": {"since": "2027-01-01", "backed": ["2027-01-01"] * 4, "against": []}}})
+check("two runs against it are not enough", ([one_run(n, {"backed": [], "against": [1]}) for n in (6, 7)], "B" in permanent.rules()), ([[], []], True))
+check("three are", (one_run(8, {"backed": [], "against": [1]}), permanent.rules(), "B" in review.stored_rules()), (["On trial again"], ["C"], True))
+check("backed as often meanwhile, it stays", permanent.refuted({"backed": ["2", "4", "6"], "against": ["1", "3", "5"]}), False)
+check("a mixed record is not enough", permanent.earned("X", {"since": "2027", "backed": list("12345"), "against": list("67")}), False)
+
+# what repetition alone would get wrong
+e = {"since": "2027-01-10", "backed": list("123456"), "against": []}
+check("never one that commits early: the player's guide says otherwise",
+      [permanent.earned(r, e) for r in ("Commit to one build by floor 3-4 and skip the rest.", "Commit to a build early.",
+                                        "Commit to a build only once its \"Commit when\" line is met.")], [False, False, True])
+floors(*[(f"2027-01-0{i}", 33, "Strength") for i in range(1, 6)], *[(f"2027-01-1{i}", 17, "Strength") for i in range(1, 4)])
+check("three runs since it say nothing yet", permanent.earned("Never spread picks.", e), True)
+floors(*[(f"2027-01-0{i}", 33, "Strength") for i in range(1, 6)], *[(f"2027-01-1{i}", 17, "Strength") for i in range(1, 5)])
+check("runs end earlier since it was written: not permanent", permanent.earned("Never spread picks.", e), False)
+check("another build's runs do not count for a build", permanent.earned("X", e, "Exhaust"), True)
+runlog.RUNS_FILE.unlink()
+
+# an odd answer
+answers[:] = [{"backed": [0, 9, "1", True, 2], "against": [2, 1]}]
+check("numbers out of range, and one in both lists", permanent.judge(["a", "b"], ["x"]), (set(), {"a"}))
+check("no lessons: no question", (permanent.judge(["a"], []), answers), ((set(), set()), []))
+
+# by hand
+review.write_rules([f"g{i}" for i in range(15)], None, [])
+permanent._save({})
+permanent.add({"general": {"g3": ["2026-12-22"], "new one": ["2026-12-23", "2026-12-22"]}})
+check("added by hand", (permanent.rules(), len(review.stored_rules()), permanent.evidence()["general"]["new one"]["since"]),
+      (["g3", "new one"], 15, "2026-12-22"))
+p = review.rules_file()
+p.write_text(p.read_text(encoding="utf-8").replace("- g3\n", ""), encoding="utf-8")
+answers[:] = [{"general": ["g0"], "build": []}]
+check("a rule the user deletes stays away", "g3" in review.update_rules(["x"])[None], False)
+ideas.off.add("permanent")
+review.write_rules(review.stored_rules())
+check("switched off: none, but the file still says which", (permanent.rules(), permanent.marked()), ([], ["new one"]))
+ideas.off.discard("permanent")
+
+# the whole step after a run
+RUN = [{"kind": "new_run", "ascension": 0, "t": "2027-02-01T10:00:00"},
+       {"kind": "game_over", "floor": 5, "hp": 0, "won": False, "t": "2027-02-01T10:30:00"}]
+review.load_records = lambda days=2: RUN
+review.write_rules(["Block more.", "Rest."], None, [])
+permanent._save({"general": {"Block more.": {"since": "2027-01-01", "backed": ["1", "2", "3"], "against": []}}})
+answers[:] = [{"summary": "Died.", "lessons": ["Block earlier."]}, {"general": ["Block more.", "Rest."]}, {"backed": [1], "against": []}]
+review.review_last_run([], "", False, say=lambda m: None)
+check("a review makes the rule permanent", permanent.rules(), ["Block more."])
+check("and says so", "- Permanent now: Block more. (said again after 4 runs)" in review.LESSONS_FILE.read_text(encoding="utf-8"), True)
+check("with the run's start as its name", permanent.evidence()["general"]["Block more."]["backed"][-1], "2027-02-01T10:00:00")
+
+if "--live" in sys.argv:  # does the real model see what a lesson repeats and what it turns around?
+    llm.ask = real_ask
+    RULES = ["In shops spend gold in Act 1 on the way to the boss; save only if another shop is still ahead in this act.",
+             "Smith by default at campfires; rest only when HP is under about 40% before an elite or boss.",
+             "Never end a turn with unspent energy when incoming damage exceeds your block.",
+             "Lagavulin Matriarch: leave her Asleep while you play Powers and draw.",
+             "While flexible, take cards that fill a gap (damage, AoE, Block)."]
+    got = permanent.judge(RULES, ["Keep some gold for the Act 2 shop instead of spending it all in Act 1.",
+                                  "Upgrade at the campfire before the boss unless HP is under about 40%.",
+                                  "Spend leftover energy on Block cards before passing when a big hit is coming.",
+                                  "Never spread picks across Strength, AoE, draw and block, even before a build is chosen."])
+    check("live: backed and contradicted", got, ({RULES[1], RULES[2]}, {RULES[0], RULES[4]}))
+
+print(f"test_permanent: {passed} passed, {failed} failed")
+sys.exit(1 if failed else 0)

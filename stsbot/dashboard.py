@@ -252,6 +252,7 @@ def api_lessons():
     """The learned rules in the prompts now, every list of them, and the latest run's lessons."""
     from . import context as cx
     from .brain import committed_build
+    from . import permanent
     from .review import LESSONS_FILE, learned_rules, stored_rules
     from .run import Run
     r = Run.load()
@@ -262,8 +263,8 @@ def api_lessons():
         latest = "## " + text.split("\n## ")[-1] if "\n## " in text else ""
     except OSError:
         pass
-    lists = [{"name": "Any deck", "rules": stored_rules()}]
-    lists += [{"name": b, "rules": stored_rules(b)} for b in cx.build_names()]
+    lists = [{"name": "Any deck", "rules": stored_rules(), "permanent": permanent.rules()}]
+    lists += [{"name": b, "rules": stored_rules(b), "permanent": permanent.rules(b)} for b in cx.build_names()]
     return {"rules": learned_rules(build), "build": build, "lists": lists, "latest": latest.strip()}
 
 
