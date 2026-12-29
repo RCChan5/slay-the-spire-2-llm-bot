@@ -62,7 +62,7 @@ def fake_ask(system, user, model=None, kind="", careful=False, quick=False):
 
 
 llm.ask = fake_ask
-ideas.off |= {"quickeasy"}  # the questions here are thought about
+ideas.off |= {"quickeasy", "quick"}  # the questions here are thought about
 
 
 def ask(*replies, held=(FIRE, BLOCK), reason="elite", nudge=False, c=None):

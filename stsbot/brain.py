@@ -347,7 +347,7 @@ def _enemy_lines(c: Combat, names: list[str]) -> list[str]:
         out.append(f"{i}. {name}: {e.hp}/{e.max_hp} HP" + (f", {e.block} block" if e.block else "")
                    + f", {intent}" + (f", statuses: {st}" if st else ""))
         if slip:
-            out.append(f"   SLIPPERY {slip}: its next {slip} hits deal only 1 damage each. Use cheap or multi-hit "
+            out.append(f"   SLIPPERY {slip}: YOUR next {slip} hits on it deal only 1 damage each; its own attacks hit you in full. Use cheap or multi-hit "
                        "attacks first (Whirlwind, Twin Strike, Thunderclap, Pommel Strike) to use the stacks up; save "
                        "big single hits (Bash, Heavy Blade) for after. Block is still worth playing.")
         if "Intangible" in e.statuses:
@@ -675,7 +675,7 @@ DANGER = 15  # HP left after this turn
 
 def quick_fight(c: Combat, plan: Plan, room: str) -> bool:
     """Whether this fight question is asked without thinking: always with the switch "quick"; with "quickeasy" not in boss
-    fights, and not when the simulator's best turn leaves few HP. Both are off."""
+    fights, and not when the simulator's best turn leaves few HP. Both are on."""
     return ideas.on("quick") or (ideas.on("quickeasy") and room != "boss" and c.hp - hp_cost(plan) > DANGER)
 
 

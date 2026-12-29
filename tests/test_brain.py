@@ -52,7 +52,7 @@ def fake_ask(system, user, model=None, kind="", careful=False, quick=False):
 
 real_ask = llm.ask
 llm.ask = fake_ask
-ideas.off |= {"quickeasy"}  # the questions here are thought about; without: further down
+ideas.off |= {"quickeasy", "quick"}  # the questions here are thought about; without: further down
 
 c, opts, best = fight()
 answers[:] = [{"plan": [{"card": "Defend", "target": 0}], "reason": "block"}]

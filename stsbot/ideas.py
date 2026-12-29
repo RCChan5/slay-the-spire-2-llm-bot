@@ -16,7 +16,8 @@ is off: it saved 0.04 s and the answers were no better (python -m tools.ideasben
 tools/ideasbench.py and the logs (python -m tools.thinkreport --agree) show that nothing is lost.
 "quickeasy" (fight questions without thinking, except bosses and dangerous turns; brain.quick_fight) is on: on 30 hard fights the
 answers took 0.9 s instead of 6.4 and were 0.68 worse than the best instead of 1.91 (tools/ideasbench.py --hard). "quick" (bosses
-too) is off.
+and dangerous turns too) is on since 2026-12-29: in five boss fights lost with thinking its answers were 0.70 HP a question
+worse than the simulator's best turn, in 14 elite fights without thinking 0.19.
 The environment variables STSBOT_OFF and STSBOT_ON switch by name, for example STSBOT_OFF=lookahead STSBOT_ON=boss."""
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from __future__ import annotations
 import os
 
 NAMES = ("patterns", "lookahead", "boss", "rules", "campfire", "relics", "winrates", "ahead", "digits", "readers", "trust", "intents", "order", "quick", "quickeasy")
-DEFAULT_OFF = {"boss", "campfire", "winrates", "ahead", "digits", "readers", "trust", "order", "quick"}
+DEFAULT_OFF = {"boss", "campfire", "winrates", "ahead", "digits", "readers", "trust", "order"}
 
 
 def _named(var: str) -> set[str]:

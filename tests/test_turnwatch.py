@@ -550,5 +550,14 @@ for hp in (70, 78, 80, 88, 90, 92):
     left.append(c.enemies[0].statuses.get("Stock"))
 check("which Axebot it is, by its HP (run 21: the last had 92)", left, [2, 2, 1, 1, None, None])
 
+# Vantom's Slippery was "?" after the first hit: the HP it has lost tells how much is left (2026-12-29)
+VANTOM = {"starting_powers": [{"power": "Slippery", "amount": 8}]}
+left = []
+for hp, st in ((173, {"Slippery": 8}), (170, {"?": 5}), (167, {}), (170, {"?": 6}), (165, {}), (142, {"?": 2})):
+    c = Combat(77, 77, 0, 3, 3, 3, [], [Enemy(hp, 173, 0.7, 0.7, statuses=dict(st))])
+    TurnWatch().slippery(c, [VANTOM])
+    left.append(c.enemies[0].statuses)
+check("Slippery by the HP lost", left, [{"Slippery": 8}, {"Slippery": 5}, {"Slippery": 2}, {"Slippery": 6}, {}, {"?": 2}])
+
 print(f"{passed} passed, {failed} failed")
 raise SystemExit(1 if failed else 0)

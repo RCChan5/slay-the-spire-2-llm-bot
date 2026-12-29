@@ -303,6 +303,18 @@ class TurnWatch:
             _, hp, block = self.first[k]
             e.statuses["Skittish"] = 0 if e.hp < hp or e.block > block else n
 
+    def slippery(self, c: Combat, monsters: list[dict | None]) -> None:
+        """Slippery that was not recognized: after Vantom's first hit its icon was "?" for the whole fight, and the plans
+        counted 27 damage where 3 came (2026-12-29). Each hit takes 1 HP and one stack, so the HP lost tells what is left."""
+        for e, m in zip(c.enemies, monsters):
+            n = starts_with(m, "Slippery")
+            left = n - (e.max_hp - e.hp) if n and e.hp > 0 else 0
+            if left <= 0 or "Slippery" in e.statuses:
+                continue
+            if abs(e.statuses.get("?", -9) - left) <= 1:  # the number read is right: it is one more from Ascension 9 on
+                left = e.statuses.pop("?")
+            e.statuses["Slippery"] = left
+
     def remember_smoggy(self, c: Combat, monsters: list[dict | None]) -> None:
         """Smoggy (Living Fog): one Skill a turn. It has no number, so it is known from the monster's first move."""
         self.smoggy |= SMOGGY in c.statuses or c.turn > 1 and any(_gives(m, SMOGGY) for m in monsters if m)

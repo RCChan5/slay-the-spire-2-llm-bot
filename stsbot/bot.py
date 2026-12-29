@@ -1797,6 +1797,7 @@ class Bot:
             self.say(f"  enemy {i + 1} is still asleep, by counting: {c.enemies[i].statuses['Asleep']} turn(s)")
         self.watch.reattach(c, monsters)
         self.watch.skittish(c, monsters)
+        self.watch.slippery(c, monsters)
         self.watch.remember_smoggy(c, monsters)
         saved = {d.name: (d.kind, d.text) for d in self.state.deck.cards}
         costs = {d.name: d.cost for d in self.state.deck.cards if d.cost is not None}
