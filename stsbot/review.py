@@ -566,8 +566,9 @@ def run_build(run: list[dict], build: str = "") -> str | None:
 
 
 def review_last_run(deck: list[str] | None = None, build: str = "", won: bool | None = None,
-                    say=print, previous: bool = False) -> bool:
+                    say=print, previous: bool = False, tell=None) -> bool:
     """The whole step: story, review, lessons file, rules file. True if lessons were written.
+    tell: gets what was learned, as a dict, once it is written (livelog.LiveLog.lessons).
     previous=True reviews the run before the newest start (a new run already began)."""
     records = load_records()
     if previous:
@@ -626,6 +627,12 @@ def review_last_run(deck: list[str] | None = None, build: str = "", won: bool | 
         say(f"  check: {n}")
     for l in r["lessons"]:
         say(f"  lesson: {l}")
+    if tell:
+        tell({"won": won, "build": committed, "summary": r.get("summary") or None, "mistakes": r["mistakes"],
+              "what_worked": r["what_worked"], "lessons": r["lessons"], "corrections": r["checked"],
+              "rules": [{"build": b, "rules": kept, "permanent": [x for x in kept if x in fixed[b]],
+                         "added": [x for x in kept if x not in old[b]],
+                         "dropped": [x for x in old[b] if x not in kept]} for b, kept in rules.items()]})
     return True
 
 

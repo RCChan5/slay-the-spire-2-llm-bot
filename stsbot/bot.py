@@ -46,7 +46,7 @@ from .review import review_last_run
 from .mapfull import team_mark
 from .ding import ding
 from .devshots import ShopCapture
-from . import giant, ideas, lookahead, solo, unstick
+from . import giant, ideas, livelog, lookahead, solo, unstick
 from . import runlog
 from .foresee import Foresight, Seen
 from .relicrules import rules as relic_rules
@@ -304,6 +304,8 @@ def looks_like_relic(tooltip: str) -> bool:
 
 
 class Bot:
+    live = livelog.OFF  # the records for a program that follows the game (livelog.py)
+
     def __init__(self, play: bool, max_turns: int | None = None, resume: bool = True, still_secs: float = 5.0,
                  max_runs: int | None = None, draw: bool = True, use_llm: bool = True, stop_at_map: bool = False,
                  mapping: str = "plan", route_line: bool = True, use_ding: bool = True, capture_shop: bool = False,
@@ -417,11 +419,13 @@ class Bot:
         self.said: list[str] = []  # its latest messages, for the dashboard
         LOGS.mkdir(exist_ok=True)
         self.log_path = LOGS / time.strftime("%Y%m%d.jsonl")
+        if play and ideas.on("livelog"):
+            self.live = livelog.LiveLog(lambda: self.log_path, self.state, ocr=self.ocr)
 
     # ---------- helpers
     def log(self, **rec):
         rec["t"] = time.strftime("%Y-%m-%dT%H:%M:%S")
-        with self.log_path.open("a", encoding="utf-8") as f:
+        with livelog.LOCK, self.log_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(rec) + "\n")
 
     def say(self, msg: str):
@@ -468,6 +472,7 @@ class Bot:
                 inputs.key(self.win, "esc")
             else:
                 inputs.click(self.win, *what)
+            self.live.pressed(desc)
             self.remember_pointer()
             self.move(*REST)
         except (UserTookOver, inputs.NotInFront):
@@ -498,6 +503,7 @@ class Bot:
             unstick.log({"why": outcome, "tried": self.unstick_tried, "worked": False})
 
     def stuck_ding(self, why: str) -> None:
+        self.live.stuck(why)
         if self.use_ding and self.play and not self.dinged:
             self.dinged = True
             ding()
@@ -549,6 +555,7 @@ class Bot:
         self.say(f"paused: {why}. Resumes when the game is in front and the mouse is still for "
                  f"{self.still_secs:.0f} s (Ctrl+C to quit)")
         self.log(kind="pause", reason=why)
+        self.live.interrupted(why)
         set_state("paused", why)
         last, still_since = self.pointer(), time.time()
         while True:
@@ -1441,6 +1448,7 @@ class Bot:
             used = True  # its cards are up and cover the belt
         self.intent_read = None  # Weak, Strength or damage: read the numbers again
         if used:
+            self.live.played()
             self.watch.aimed(c, target, p.effects)
             self.watch.drunk(p.name)
         self.slot_cache.clear()
@@ -1450,6 +1458,7 @@ class Bot:
             self.save_shot(self.frame(), "potion_failed")
             self.say(f"  {p.name} was not used; left alone for this fight")
             self.log(kind="potion_failed", potion=p.name)
+            self.live.refused()
             p.failed = True
             return False
         self.state.notes.played(c.turn, p.name + aim)
@@ -1767,6 +1776,7 @@ class Bot:
                 match = difflib.get_close_matches(card.name, known, n=1, cutoff=0.75)
                 if match:
                     card.name = match[0]
+        self.live.fight(c, img)
         over = self.play and self.turn_is_over(c)
         if over and self.fewer_than_left(c):
             over = False
@@ -1781,6 +1791,9 @@ class Bot:
             self.say(c.summary())
             self.say("  nothing left to play: end turn")
             self.log(kind="turn_over", turn=c.turn, state=c.summary())
+            self.live.turn_options(c, img, left=True)
+            self.live.piles(img, len(c.hand))
+            self.live.card_made(c, None)
             self.end_turn(c)
             return True
         t0 = time.time()
@@ -1860,16 +1873,20 @@ class Bot:
                 self.say(f"  LLM would play: {what} ({ch.reason}) [{llm.last['seconds']:.1f}s]")
             return False
         self.fighting, self.last_fight = True, c
+        self.live.details(c, img, names, self.fight_kind(c), self.foresight)
         self.state.notes.see_fight(c, names, self.state.floor, self.fight_kind(c))
         self.state.save()
         belt = self.fight_belt(img)
         spend = spend_reason(self.fight_kind(c), len(belt), belt_slots(img, self.state.ascension), hp_cost(plan), c.hp)
         potions = [p for p in belt if p.usable] if spend else []  # an empty belt, or nothing to spend them on: no question
+        self.live.turn_options(c, img, [p for p in belt if p.usable])
+        self.live.piles(img, len(c.hand))
         if potions:
             incoming = sum(e.incoming for e in c.enemies if e.hp > 0) + c.gas
             rule = choose_potion(potions, spend, incoming, plan.block_after, c.hp, c.max_hp, [e.hp for e in c.enemies],
                                  sum(h.effects.end_hurt + h.effects.end_loss for h in c.hand if h.effects))
             if not self.use_llm and rule.potion is not None:
+                self.live.potion_made(c, rule.potion, rule.target, rule.why, "rules")
                 self.use_potion(c, rule.potion, rule.target, rule.why, "rules")
                 return True
         self.pending_play = {c.hand[a.card].name for a in plan.actions[1:]}
@@ -1947,6 +1964,7 @@ class Bot:
                              first=round(llm.last["first"], 2), enemies=list(self.name_cache.values()), **beside)
                 self.fight_queue = {"turn": c.turn, "expect": +hand_now, "rest": ch.rest, "potions": True, "foes": foes,
                                     "reason": ch.reason if queued is None else q["reason"]}
+                self.live.potion_made(c, p, ch.potion.target, ch.reason, ch.source)
                 if not self.use_potion(c, p, ch.potion.target, ch.reason, ch.source):
                     self.fight_queue = None
                 return True
@@ -1969,6 +1987,7 @@ class Bot:
                          gave_up=llm.last["gave_up"], prompt_tokens=llm.last["tokens"], wrote=llm.last["wrote"],
                          first=round(llm.last["first"], 2), load=round(llm.last["load"], 2),
                          asked=llm.last["asked"], thought=llm.last["thought"], **beside)))
+        self.live.card_made(c, first, *((ch.reason, ch.source) if self.use_llm else ()))
         self.lap("think", time.time() - t0)
         t0 = time.time()
         if first is not None:
@@ -1988,6 +2007,7 @@ class Bot:
                 self.move(*REST)
                 if self.card_was_played(c, self.intent_read is None or bool(e.damage)):
                     aim = "" if a.target is None else f" -> enemy {a.target + 1}"
+                    self.live.played()
                     self.state.notes.played(c.turn, card.name + aim)
                     self.watch.played(c, a.card)
                     cost = c.energy if card.x_cost else card.cost
@@ -2001,6 +2021,7 @@ class Bot:
                 self.blocked.add((c.turn, card.name))
                 self.say(f"  {card.name} would not play; leaving it out this turn")
                 self.log(kind="play_failed", card=card.name, turn=c.turn)
+                self.live.refused()
             self.lap("play", time.time() - t0)
             self.say("  time: " + ", ".join(f"{k} {v:.1f}s" for k, v in self.times.items()))
             self.log(kind="timing", **{k: round(v, 2) for k, v in self.times.items()}, split=self.split)
@@ -2057,6 +2078,7 @@ class Bot:
             self.choice_until = time.time() + 15
         self.guard()
         inputs.click(self.win, *END_TURN)
+        self.live.turn_ended(c)
         self.state.notes.turn_ended(c.turn)
         self.watch.end_turn(c)
         self.state.save()
@@ -2098,6 +2120,7 @@ class Bot:
                 pause(0.4)
                 return True
             self.loot_clicks[r.text] = self.loot_clicks.get(r.text, 0) + 1
+            self.live.did(f"clicked the reward {r.text}")
             inputs.click(self.win, r.center[0] / W, r.center[1] / H)
         else:
             if rows:
@@ -2151,6 +2174,7 @@ class Bot:
         if can_skip and too_thin(self.state.deck, self.state.floor):
             can_skip = False
             self.say(f"  only {len(self.state.deck.cards)} cards in act 1: one of these is taken")
+        self.live.reward(img, offers, can_skip)
         ch = choose(offers, self.state.deck, self.state.floor, can_skip)
         if self.use_llm:
             st = self.state
@@ -2175,6 +2199,7 @@ class Bot:
                  deck=len(self.state.deck.cards), floor=self.state.floor, play=self.play)
         if not self.play:
             return False
+        self.live.reward_made(ch.pick, *((lc.reason, lc.source) if self.use_llm else ("", "rules")))
         self.guard()
         self.state.notes.pick(self.state.floor, None if ch.pick is None else offers[ch.pick].name,
                               [o.name for o in offers], lc.reason if self.use_llm and lc.source == "llm" else "")
@@ -2240,6 +2265,7 @@ class Bot:
                 if boss is not None:  # before the run is given up for it: the boss may be next after all (run 23)
                     self.say("map: the room lets nobody out; trying the boss once")
                     self.log(kind="map", choice="boss, as a last try", play=self.play)
+                    self.live.room(m.rooms, "boss", None, "No room can be entered, so the boss may be next.")
                     self.guard()
                     inputs.click(self.win, *boss)
                     self.remember_pointer()
@@ -2278,6 +2304,7 @@ class Bot:
                     raise Stuck("clicking the Ancient at the start of the act had no effect")
                 self.say("map: a new act; visiting the Ancient at the bottom first")
                 self.log(kind="map", choice="ancient", play=self.play)
+                self.live.room(m.rooms, "ancient", None, "A new act begins with a visit to the Ancient.")
                 self.last_room = "ancient"
                 self.guard()
                 inputs.click(self.win, *ancient)
@@ -2344,6 +2371,7 @@ class Bot:
             if boss is not None:
                 self.say("  no normal room ahead: going to the boss")
                 self.log(kind="map", choice="boss", play=self.play)
+                self.live.room(m.rooms, "boss", None, "No room is left before the boss.")
                 self.guard()
                 inputs.click(self.win, *boss)
                 self.remember_pointer()
@@ -2358,6 +2386,7 @@ class Bot:
             raise Stuck("map click had no effect")
         r = m.rooms[ch.room]
         self.last_room = r.kind
+        self.live.room(m.rooms, r, ch.why, f"The {r.kind} fits the deck and the HP best of the rooms ahead.")
         self.guard()
         inputs.click(self.win, r.x, r.y)
         self.remember_pointer()
@@ -2427,6 +2456,7 @@ class Bot:
                 self.save_shot(img, "teammates_vote")
                 self.say(f"  a teammate voted for the {r.kind} (mark {scores[k]}); following")
                 self.log(kind="map", choice=r.kind, why="teammate's vote", mark=scores[k], play=self.play)
+                self.live.room(m.rooms, r, None, "A teammate voted for this room.")
                 self.last_room = r.kind
                 self.guard()
                 inputs.click(self.win, r.x, r.y)
@@ -2542,6 +2572,7 @@ class Bot:
     def pick_relic(self, relics: list[tuple[str, str]], place: str, **log) -> int:
         """Which of the relics (name, text) to take; a relic can decide the build."""
         st = self.state
+        self.live.relic(relics, place, ("treasure_open", "unknown", "reward"))
         pick, reason, source = 0, "the only relic" if len(relics) == 1 else "the first relic", "rules"
         if self.use_llm:
             ch = decide_relic(relics, st.deck, st.floor, st.build, st.build_floor, st.hp or 1, st.max_hp or 1,
@@ -2556,6 +2587,7 @@ class Bot:
         self.say(f"  {source}: take {relics[pick][0]} ({reason}) [{llm.last['seconds']:.1f}s]")
         self.log(**log, relics=[n for n, _ in relics], pick=relics[pick][0], reason=reason, source=source,
                  build=st.build)
+        self.live.relic_made(relics[pick][0], reason if self.use_llm and len(relics) > 1 else None, source)
         if self.play:
             st.notes.choice(st.floor, f"took the relic {relics[pick][0]}")
             st.save()
@@ -2569,6 +2601,7 @@ class Bot:
         for o in offers:
             if o not in easy:
                 self.say(f"  {o.title}: left out, the bot cannot choose several cards at once yet")
+        self.live.relic([(o.title, o.text) for o in offers], "gift from an Ancient", ("unknown", "reward"), whole=True)
         pick = self.pick_relic([(o.title, o.text) for o in easy], "gift from an Ancient", kind="ancient")
         if not self.play:
             return
@@ -2690,6 +2723,7 @@ class Bot:
                 return None
         for k, r in enumerate(routes, 1):
             self.say(f"  {k}. [{r.score}] {r.summary()}".replace("\n", " "))
+        self.live.route(routes, why)
         if self.mapping == "random":
             pick = pp.RoutePick(routes[0], "a random route (Mapping: random)", "random")
         elif self.to_shop and shop is not None:
@@ -2702,6 +2736,7 @@ class Bot:
         self.say(f"  {pick.source}: route {routes.index(r) + 1} ({pick.reason}) [{llm.last['seconds']:.1f}s]")
         self.log(kind="route", act=st.act, why=why, routes=[x.summary() for x in routes], pick=routes.index(r) + 1,
                  reason=pick.reason, source=pick.source)
+        self.live.route_made(routes.index(r) + 1, pick.reason, pick.source)
         planned = [{"kind": fm.rooms[i].kind, "x": fm.rooms[i].x, "y": fm.rooms[i].y} for i in r.nodes]
         done = s.route[:s.route_pos] if here is not None else []
         s.route, s.route_pos = done + planned, len(done)
@@ -2800,6 +2835,7 @@ class Bot:
             self.draw_line(off)
             pause(0.2)  # the pen is up before the click
         self.last_room = r.kind
+        self.live.room(here.rooms, r)
         self.guard()
         inputs.click(self.win, r.x, r.y)
         self.remember_pointer()
@@ -2864,7 +2900,9 @@ class Bot:
             self.runs_started += 1
             if str(asc).isdigit():
                 self.state.ascension = int(asc)
+            self.live.unseen_end()
             self.review_unreviewed()
+            self.live.new_run()
             self.state.new_run()  # a new deck from the start, not only when the floor number drops
             self.relic_slots, self.relic_end = -1, 0
             self.event_added = None
@@ -2892,9 +2930,11 @@ class Bot:
                 self.state.reviewed = True
                 self.state.save()
                 try:
-                    review_last_run([d.name for d in self.state.deck.cards], self.state.build, won, say=self.say)
+                    review_last_run([d.name for d in self.state.deck.cards], self.state.build, won, say=self.say,
+                                    tell=self.live.lessons)
                 except Exception as e:  # a failed review never stops the bot
                     self.say(f"review failed: {e}")
+                self.live.lessons(None)  # does nothing if they have been written
             if self.click_line(lines, W, H, list(GAME_OVER_BUTTONS)) is None:
                 self.guard()
                 inputs.click(self.win, 0.5, 0.9)  # most game-over screens go on with a click
@@ -2913,9 +2953,10 @@ class Bot:
         self.say(f"review: the run that ended on floor {self.state.floor} was not reviewed yet; reviewing it now")
         try:
             review_last_run([d.name for d in self.state.deck.cards], self.state.build, None, say=self.say,
-                            previous=previous)
+                            previous=previous, tell=self.live.lessons)
         except Exception as e:  # a failed review never stops the bot
             self.say(f"review failed: {e}")
+        self.live.lessons(None)  # does nothing if they have been written
 
     def neow_step(self, img, W, H) -> bool:
         """Neow's starting choice. Its text is white on bright blue: read once as it is (keeps the coloured
@@ -2947,6 +2988,9 @@ class Bot:
                  pick=opts[i].title, play=self.play)
         if not self.play:
             return False
+        self.live.relic([(o.title, o.text) for o in opts], "Neow", ("neow",), whole=True)
+        self.live.relic_made(opts[i].title, None, "rules")
+        self.live.offer_written = False
         self.track_event_card("Neow", opts[i])
         self.guard()
         inputs.click(self.win, opts[i].x, opts[i].y)
@@ -2982,6 +3026,7 @@ class Bot:
         if all(option_hp_cost(o.text) for o in opts):
             # Every option hurts: the way out has only a title (Abyssal Baths; run 12 bathed until it died).
             opts = read_options(lines, W, H, region, bare=True) or opts
+        self.live.event(title, story, opts)
         page = title, tuple((o.title, o.text) for o in opts)
         if self.event_clicks[0] != page:
             self.event_clicks = page, []
@@ -3013,6 +3058,7 @@ class Bot:
                  values=[v for v, _ in vals], pick=opts[i].title, source=source, reason=reason, play=self.play)
         if not self.play:
             return False
+        self.live.event_made(opts[i].title, reason, source, len(opts) == 1)
         self.event_clicks[1].append(opts[i].title)
         self.track_event_card(title, opts[i])
         self.state.notes.choice(self.state.floor, f"at {title} chose {opts[i].title}")
@@ -3115,6 +3161,7 @@ class Bot:
     def campfire_step(self, lines, W, H) -> bool:
         opts = campfire_options(lines, W, H)
         s = self.state
+        self.live.campfire(opts, lines, W, H)
         rest = should_rest(s.hp, s.max_hp) or "smith" not in opts
         why = "under 75%: heal" if rest else "upgrade: HP is fine"
         self.smith_card = None
@@ -3131,6 +3178,7 @@ class Bot:
                  card=self.smith_card, why=why)
         if not self.play or pick is None:
             return False
+        self.live.campfire_made(pick, s.hp, s.max_hp)
         self.guard()
         inputs.click(self.win, *opts[pick])
         self.remember_pointer()
@@ -3168,6 +3216,7 @@ class Bot:
             if name not in known and name.rstrip("+") not in known:
                 self.state.add(name, c.kind, c.text, None)  # a card the bot had not tracked (event, Neow, you)
                 self.say(f"  deck: added {name}, seen on the grid but not tracked")
+        self.live.upgrade(img, pages)
         best = None
         for cards, _ in pages:
             cards = [c for c in cards if c.name != "Unknown card"]
@@ -3187,6 +3236,7 @@ class Bot:
         self.log(kind="upgrade", card=card.name, score=round(score, 2), why=why, play=self.play)
         if not self.play:
             return False
+        self.live.upgrade_made(card.name, "llm" if why == "chosen by Qwen4" else "rules")
         if not self.choose_on_grid(card.name, "upgrade"):
             return False
         self.guard()
@@ -3231,7 +3281,9 @@ class Bot:
             self.say("shop: opening the wares")
             self.press(shopread.MERCHANT, 1.2)
             return
-        if self.buy_wares():
+        gone_through = self.buy_wares()
+        self.live.shop_done()
+        if gone_through:
             self.shop_floor = floor
             self.press(shopread.BACK, 1.0)
 
@@ -3284,6 +3336,7 @@ class Bot:
         for c in shop.cards:
             c.cost = c.cost if isinstance(c.cost, int) else None  # X or unplayable
         self.say(f"shop: {gold} gold; " + ", ".join(f"{w.name or 'removal'} {w.price}" for ws in offered.values() for w in ws))
+        self.live.shop(wares, gold, img)
         if wares[0].fake:
             self.say("  this is the Fake Merchant: at most two of his relics, if they are worth it")
             p = sh.plan_fakes(shop, run)
@@ -3297,6 +3350,7 @@ class Bot:
         self.say("  buy " + (", ".join(b.name + (f" ({b.target})" if b.target else "") for b in buys) or "nothing") + f" ({why})")
         self.log(kind="shop", floor=st.floor, gold=gold, offered=[w.__dict__ for ws in offered.values() for w in ws],
                  buys=[b.__dict__ for b in buys], why=why)
+        self.live.shop_made(buys, why)
         for b in buys:
             want = offered[b.kind][b.index]
             for look in range(3):  # one look can misread a name, a price or the gold (Inflame, run 11)
@@ -3383,6 +3437,7 @@ class Bot:
             st.gold = left
             self.say(f"  bought {w.name or 'the removal of ' + target} for {gold - left}; {left} gold left")
             self.log(kind="bought", ware=w.kind, name=w.name or target, paid=gold - left, gold=left)
+            self.live.bought(w.name or f"the removal of {target}", gold - left, left)
             st.notes.choice(st.floor, "bought " + (w.name or f"the removal of {target}"))
         st.save()
         return left is not None
@@ -3548,10 +3603,12 @@ class Bot:
                     if self.step():
                         if self.finished:
                             return
+                        self.live.stuck(self.last_stop or "a screen the bot cannot handle")
                         if self.try_unstick("the bot was about to stop: " + (self.last_stop or "a screen it cannot handle")):
                             continue
                         return
                 except Stuck as e:
+                    self.live.stuck(str(e))
                     if self.try_unstick(f"the bot was about to stop: {e}"):
                         continue
                     raise
@@ -3594,6 +3651,7 @@ class Bot:
             if kind != self.last_summary:
                 self.say("the game is paused; press Resume and the bot carries on")
                 self.last_summary = kind
+            self.live.look(kind, None, lines, H)
             self.idle_since = time.time()
             pause(1.0)
             return False
@@ -3608,6 +3666,8 @@ class Bot:
         note = self.state.see(bar)  # it also takes misread floors out of the bar
         if note and note.startswith("new run"):
             self.forget_rooms()
+            self.live.new_run()
+        self.live.look(kind, bar, lines, H)
         if self.play and kind not in ("main_menu", "mode_select", "char_select", "game_over"):
             if why := self.solo.look(bar, time.time()):
                 self.say("  " + why)
@@ -3615,10 +3675,12 @@ class Bot:
         pile = next((l.text for l in lines if l.center[1] / H > 0.9
                      and re.search(r"choose\s*(a|\d+)\s*cards?\s*to\s*(put|add|return|place)", l.text, re.I)), None)
         if pile and kind in ("combat", "unknown", "enemy_turn"):
+            self.live.choice_open()
             if self.pile_pick_step(img, lines, W, H, pile):
                 self.idle_since = time.time()
             return False
         if self.play and kind in ("combat", "unknown", "enemy_turn") and any(ANY_NUMBER.search(l.text) for l in lines):
+            self.live.choice_open()
             self.any_number_step(img, lines, W, H)
             self.idle_since = time.time()
             return False
@@ -3626,12 +3688,14 @@ class Bot:
         choice = (self.fight_choice_lines(lines, W, H) if self.play and self.fighting
                   and kind in ("combat", "enemy_turn", "unknown", "card_choice") else None)
         if choice is not None:
+            self.live.choice_open()
             self.fight_card_step(img, choice, W, H)
             self.idle_since = time.time()
             return False
         self.choice_tries = 0
         prompt = read_prompt(" ".join(l.text for l in lines if 0.08 < l.center[1] / H < 0.8))
         if prompt is not None and kind in ("combat", "unknown", "enemy_turn"):
+            self.live.choice_open()
             if self.hand_prompt_step(img, lines, W, H, prompt):
                 self.idle_since = time.time()
             return False
@@ -3839,6 +3903,7 @@ class Bot:
             btn = next((l for l in lines if l.text.strip().lower() == "proceed"), None)
             if btn is not None:
                 self.say("proceed")
+                self.live.did("clicked Proceed")
                 self.guard()
                 inputs.click(self.win, btn.center[0] / W, btn.center[1] / H)
                 self.remember_pointer()
