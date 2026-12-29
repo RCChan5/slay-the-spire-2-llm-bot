@@ -430,16 +430,18 @@ def _no_potions(texts: list[str], keep=()) -> list[str]:
     return [t for t in texts if t in keep or not re.search(r"\bpotions?\b", t, re.I)]
 
 
-GENERAL_CHANGES = 2  # so many general rules one run may add, and so many it may drop
+CHANGES = 2  # so many rules of a list one run may add
 
 
-def slowly(old: list[str], new: list[str]) -> list[str]:
-    """The new general list with at most GENERAL_CHANGES new rules and as many dropped ones; other rules it left out stay.
-    In a few days the reviews of lost runs had turned "take cards that fill a gap" and "spend the gold in act 1" into their
-    opposites (2026-12-29)."""
-    added = [r for r in new if r not in old][:GENERAL_CHANGES]
-    stay = [r for r in old if r not in new][GENERAL_CHANGES:]
-    return [r for r in new if r in old or r in added][:MAX_RULES - len(stay)] + stay
+def slowly(old: list[str], new: list[str], most: int) -> list[str]:
+    """The list with at most CHANGES new rules added at its end. The old ones stay; only in a full list the least important of
+    those that the review left out make room. In a few days the reviews of lost runs had turned "take cards that fill a gap" and
+    "spend the gold in act 1" into their opposites (2026-12-29)."""
+    added = [r for r in new if r not in old][:CHANGES]
+    left_out = [r for r in old if r not in new]
+    n = min(len(left_out), max(0, len(old) + len(added) - most))
+    out = set(left_out[len(left_out) - n:])
+    return ([r for r in old if r not in out] + added)[:most]
 
 
 def update_rules(lessons: list[str], build: str | None = None) -> dict[str | None, list[str]]:
@@ -467,8 +469,9 @@ def update_rules(lessons: list[str], build: str | None = None) -> dict[str | Non
     if not any(new.values()):  # no usable answer: keep the old rules and add the new lessons until the list is full
         new = {b: list(r) for b, r in old.items()}
         new[build] += [l for l in lessons if l not in new[build]]
-    if new[None] and old[None]:
-        new[None] = slowly(old[None], new[None])
+    for b, rules in new.items():
+        if rules and rules_file(b).exists():  # not when the old single list is sorted
+            new[b] = slowly(old[b], rules, BUILD_RULES if b else MAX_RULES)
     # an empty list in a usable answer never wipes the rules already there
     return {b: (r or old[b])[:BUILD_RULES if b else MAX_RULES] for b, r in new.items()}
 
