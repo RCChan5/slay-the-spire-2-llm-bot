@@ -305,12 +305,15 @@ def looks_like_relic(tooltip: str) -> bool:
     return len(re.findall(r"[A-Za-z]{2,}", tooltip)) >= 4 and "legend" not in tooltip.lower()
 
 
+MANY_FORMS = {"Mad Science"}  # an event makes it an Attack, a Skill or a Power; the card file has one of them
+
+
 def other_cards_text(name: str, kind: str, text: str) -> tuple[str, str] | None:
     """The card's (kind, text) from the card file if what was read cannot be its own: another card's text lay over Anger, which
     then seemed to need no target and was dropped where nothing takes it, again and again (2026-12-29)."""
     known = cx.card(name) if text and cx.available() and cx.proper_name(name) == name else None
     own = (known or {}).get("text_upgraded" if name.endswith("+") else "text") or ""
-    if not own:
+    if not own or name.rstrip("+") in MANY_FORMS:
         return None
     own_kind = str(known.get("type", "")).title()
     plain = [re.sub(r"[^a-z ]", "", t.lower()) for t in (own, text)]

@@ -1016,6 +1016,7 @@ botmod.cx.card = lambda n: {"type": "attack", "text": "Deal 6 damage. Add a copy
 check("another card's text is not taken for its own", [botmod.other_cards_text("Anger", *read) is not None for read in (
     ("Power", "0 Anger Whenever a Exhaust draw 1 c"), ("Attack", "Deal 9 damage. Add a copy of this card into your Discard Pile."),
     ("Attack", "Deal 9 dam age. Add a copy of this card into your Discard Pile."), ("", ""))], [True, False, False, False])
+check("but Mad Science comes in several forms", botmod.other_cards_text("Mad Science", "Skill", "Gain 6 Block. Gain"), None)
 botmod.cx.available, botmod.cx.card, botmod.cx.proper_name = real
 
 print(f"test_speed: {passed} passed, {failed} failed")
