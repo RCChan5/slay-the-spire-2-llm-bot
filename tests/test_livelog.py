@@ -432,7 +432,7 @@ log.lessons(None)
 rs = got("run_lessons")
 check("the lessons of a run, once", [(r["ok"], r["won"], r["build"], r["lessons"]) for r in rs], [(True, False, "Strength", ["Take Inflame early."])])
 check("and the rules of its deck type, with what is new", rs and [x for x in rs[0]["rules"] if x["build"] == "Strength"],
-      [{"build": "Strength", "rules": ["Take Inflame early."], "added": ["Take Inflame early."], "dropped": ["Block first."]}])
+      [{"build": "Strength", "rules": ["Block first.", "Take Inflame early."], "added": ["Take Inflame early."], "dropped": []}])
 review.load_records, llm.ask, review.LESSONS_FILE, review.RULES_DIR, review.OLD_RULES_FILE, review.CONTEXT = real
 log.new_run()
 log.lessons(None)
