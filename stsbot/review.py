@@ -457,6 +457,7 @@ def update_rules(lessons: list[str], build: str | None = None) -> dict[str | Non
     guide = cx.bot_rules() if cx.available() else ""
 
     fixed = [r for b in old for r in permanent.rules(b)]
+    never = [r for r in permanent.refused(build) if not any(r in rules for rules in old.values())]
 
     def bullets(rules):
         return "\n".join(f"- {r}" for r in rules) if rules else "(none yet)"
@@ -464,6 +465,7 @@ def update_rules(lessons: list[str], build: str | None = None) -> dict[str | Non
             + f"Build of the run: {build or 'none (never committed)'}\n\nCurrent general rules:\n{bullets(old[None])}"
             + (f"\n\nCurrent rules for the {build} build:\n{bullets(old[build])}" if build else "")
             + (f"\n\nPermanent rules (they stay as they are):\n{bullets(fixed)}" if fixed else "")
+            + (f"\n\nAgainst the player's strategy (never write these, in any words):\n{bullets(never)}" if never else "")
             + "\n\nLessons from the run that just ended:\n" + bullets(lessons))
     ans = llm.ask(RULES_SYSTEM, user, kind="rules update", options=RULES_OPTIONS)
     new = {}
@@ -473,6 +475,7 @@ def update_rules(lessons: list[str], build: str | None = None) -> dict[str | Non
     if not any(new.values()):  # no usable answer: keep the old rules and add the new lessons until the list is full
         new = {b: list(r) for b, r in old.items()}
         new[build] += [l for l in lessons if l not in new[build]]
+    new = {b: [r for r in rules if r in old[b] or not (r in never or permanent.known_problem(r))] for b, rules in new.items()}
     for b, rules in new.items():
         if rules and rules_file(b).exists():  # not when the old single list is sorted
             always = permanent.rules(b)
