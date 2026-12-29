@@ -1475,8 +1475,14 @@ class Bot:
         if any(re.fullmatch(r"choose\s*a\s*card\W*", l.text.strip(), re.I) for l in lines):
             return lines
         titled = any(IN_HAND.search(l.text) and l.center[1] / H > 0.9 for l in lines)
-        if titled or time.time() < self.choice_until:
-            rows = [l.center[1] / H for l in lines if l.text.strip().lower() in KIND_WORDS and 0.3 < l.center[1] / H < 0.75]
+        kinds = sorted((l.center[0] / W, l.center[1] / H) for l in lines
+                       if l.text.strip().lower() in KIND_WORDS and 0.3 < l.center[1] / H < 0.75)
+        # Hellraiser plays a drawn Seeker Strike by itself, so nothing announces its cards, and once they were taken for an
+        # event (2026-12-29). Three cards side by side around the middle are enough while a fight is on.
+        three = (self.fighting and len(kinds) == 3 and abs(kinds[1][0] - 0.5) < 0.03
+                 and abs(kinds[0][0] + kinds[2][0] - 1) < 0.04 and 0.1 < kinds[1][0] - kinds[0][0] < 0.25)
+        if titled or three or time.time() < self.choice_until:
+            rows = [y for _, y in kinds]
             if len(rows) >= 2 and max(rows) - min(rows) < 0.05:
                 return lines + [Line("Choose a Card", (int(0.45 * W), int(0.2 * H), int(0.1 * W), 20), 1.0)]
         return None

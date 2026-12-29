@@ -341,13 +341,19 @@ check("outside a fight nothing is taken for that screen", b.fight_choice_lines([
 b.fighting = True
 seeker = Card("Seeker Strike", 1, 0.5, 0.8)
 seeker.effects = effects_for("Seeker Strike", "Deal 9 damage. Choose 1 of 3 cards in your Draw Pile to add into your Hand.", "Attack")
-shown = [b.fight_choice_lines(choice_screen(None), W, H) is not None]
+two = [l for l in choice_screen(None) if l.center[0] / W < 0.6]  # three are recognized without being announced
+shown = [b.fight_choice_lines(two, W, H) is not None]
 b.expect_choice(seeker)
-shown.append(b.fight_choice_lines(choice_screen(None), W, H) is not None)
+shown.append(b.fight_choice_lines(two, W, H) is not None)
 check("a card that lets choose: its cards are looked for", shown, [False, True])
 b.choice_until = 0.0
+check("three cards side by side in a fight need no title (Hellraiser played Seeker Strike)",
+      b.fight_choice_lines(choice_screen(None), W, H) is not None, True)
+b.fighting = False
+check("outside a fight they do", b.fight_choice_lines(choice_screen(None), W, H), None)
+b.fighting = True
 check("its title at the bottom is enough",
-      b.fight_choice_lines(choice_screen(None) + [line(0.5, 0.963, "Select a card to put in your Hand.")], W, H) is not None, True)
+      b.fight_choice_lines(two + [line(0.5, 0.963, "Select a card to put in your Hand.")], W, H) is not None, True)
 b.choice_until, b.end_clicks, stuck = 0.0, (None, 0), None
 here = fight()
 for n in range(1, 9):
