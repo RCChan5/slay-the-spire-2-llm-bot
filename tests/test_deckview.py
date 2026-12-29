@@ -57,7 +57,7 @@ check("real deck view: names", sorted(set(got)),
 check("one card read two ways counts once",
       len(merge_pages([row(["Eastent", "Strike"], 0.3), row(["Fastent", "Strike"], 0.3)])), 2)
 
-# 23 cards, 2026-12-29: the second Shrug It Off stands two rows below the first, and one name was covered on one page
+# 23 cards (after the deck of 2026-12-29): the second Shrug It Off stands two rows below the first, and one name was covered on one page
 deck = ["Strike"] * 3 + ["Defend+", "Defend"] + ["Defend"] * 2 + ["Bash+", "Whirlwind+", "Shrug It Off"] + [
     "Tremble", "Stomp+", "Pillage", "Caltrops", "Inferno"] + ["Pommel Strike", "Demon Form", "Pommel Strike+", "Thrash", "Shrug It Off"] + [
     "Iron Wave", "Exterminate", "Enthralled"]

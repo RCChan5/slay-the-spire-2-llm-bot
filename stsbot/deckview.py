@@ -139,8 +139,8 @@ def merge_rows(pages: list[list[GridCard]]) -> list[GridCard]:
 
 
 def merge_pages(pages: list[list[GridCard]], target: int | None = None) -> list[GridCard]:
-    """merge_best; if that misses the target or has an unread name (which can hide a missing card), by rows: two Shrug It Off
-    in rows that are never on screen together were counted once (2026-12-29)."""
+    """merge_best; if that misses the target or has an unread name (which can hide a missing card), by rows: two copies
+    of a card in rows that are never on screen together are counted once by name."""
     cards = merge_best(pages, target)
     if target is not None and (len(cards) != target or any(c.name == "Unknown card" for c in cards)):
         by_row = merge_rows(pages)
@@ -162,7 +162,7 @@ def merge_best(pages: list[list[GridCard]], target: int | None = None) -> list[G
             # One card read two ways on different pages ("Eastent" and "Fastent"): use the first spelling.
             same = difflib.get_close_matches(c.name, order, n=1, cutoff=0.8)
             if same and c.name not in order and same[0] != "Unknown card" \
-                    and same[0].rstrip("+") != c.name.rstrip("+"):  # Pommel Strike+ is not a misread Pommel Strike
+                    and same[0].rstrip("+") != c.name.rstrip("+"):  # Shrug It Off+ is not a misread Shrug It Off (2026-12-29)
                 c.name = same[0]
             by_name.setdefault(c.name, []).append(c)
         for name, cards in by_name.items():
