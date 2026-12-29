@@ -434,7 +434,7 @@ bar = floor.copy()
 bar[y0 - 6:y0 - 3, x0 + 20:x0 + 210] = (255, 220, 180)  # the outline; the bar itself is empty at 1 HP
 check("a dark blue floor beside a health bar is no block", (livelog.shield_shown(floor, 0.806, 0.699), livelog.shield_shown(bar, 0.806, 0.699)), (False, True))
 
-def taken(name, counts):
+def taken(name, counts, on_map=None):
     """What decision_done says when the deck shows these numbers after a card was taken."""
     log, got = recorder(name)
     log.look("card_choice", BAR, [], H)
@@ -442,12 +442,13 @@ def taken(name, counts):
     log.reward_made(0, None, "rules")
     for n in counts:
         log.look("map", TopBar(60, 80, 50, 5, 0.44, n), [], H)
+        log.deck(on_map)
     return [(r["ok"], r["changes"].get("deck")) for r in got("decision_done")]
 
 
 check("a card taken: seen in the deck, seen to be missing, or the number was not read again", [
-    taken("deck_up", [None, 12, 13]), taken("deck_same", [12] * 4), taken("deck_unread", [None] * 11), taken("deck_wait", [None] * 5)],
-    [[(True, [12, 13])], [(False, None)], [(None, None)], []])
+    taken("deck_up", [None, 12, 13]), taken("deck_same", [12] * 4), taken("deck_unread", [None] * 11), taken("deck_wait", [None] * 5), taken("deck_map", [None, None], 13)],
+    [[(True, [12, 13])], [(False, None)], [(None, None)], [], [(True, [12, 13])]])
 
 # ---------- other decisions
 log, got = recorder("others")

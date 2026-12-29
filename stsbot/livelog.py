@@ -527,6 +527,12 @@ class LiveLog:
         words += [f"the deck now has {now['deck']} cards"] if gained.get("deck") else []
         return True, f"{'Took' if t == 'relic' else 'Chose'} {name}" + (f": {', '.join(words)}." if words else ".")
 
+    @safe
+    def deck(self, count: int | None) -> None:
+        """The number of cards, read enlarged on the map after look(): the next look tells whether a card came."""
+        if count is not None:
+            self.s["at"]["deck"] = count
+
     def _settle(self, kind: str) -> None:
         """Decisions whose screen is gone are done."""
         floor = self._frame()["floor"]

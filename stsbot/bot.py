@@ -3911,6 +3911,7 @@ class Bot:
             return False
         if kind == "map" and self.play and bar.deck_count is None:
             bar.deck_count = self.count_deck(img)
+            self.live.deck(bar.deck_count)
         if (kind == "map" and self.play and bar.deck_count is not None
                 and bar.deck_count != len(self.state.deck.cards) and self.synced_floor != self.state.floor):
             ok = self.sync_deck(bar.deck_count)  # a pause mid-sync raises before the floor is marked: it retries
