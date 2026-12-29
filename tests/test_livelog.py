@@ -300,6 +300,7 @@ log, got = recorder("bluebar")
 picture = DARK.copy()
 picture[int(0.68 * H):int(0.72 * H), int(0.64 * W):int(0.76 * W)] = 0
 picture[int(0.692 * H):int(0.708 * H), int(0.64 * W):int(0.76 * W)] = (200, 110, 30)
+picture[int(0.692 * H):int(0.696 * H), int(0.64 * W):int(0.76 * W)] = (255, 220, 180)  # its light outline
 log.look("combat", BAR, [], H)
 log.fight(fight(), picture)
 log.details(fight(), picture, ["Louse"], "normal", Foresight(lambda n: None))
