@@ -155,10 +155,11 @@ gave no usable answer, and the other fields are null. No lessons are drawn from 
 
 `won`, `build` (the deck type the run had settled on; null: none), `summary`, `mistakes`, `what_worked`, `lessons`, `corrections`
 (statements that did not fit the log and were changed or dropped), and `rules`: the lists the bot follows from now on, the general one
-(`build` null) and that of the run's deck type, each with `rules`, `added` and `dropped`.
+(`build` null) and that of the run's deck type, each with `rules`, `permanent` (those of them that later reviews can no longer change),
+`added` and `dropped`.
 
 ```json
-{"kind": "run_lessons", "ok": true, "won": false, "build": "Strength", "summary": "The deck hit hard but could not block.", "mistakes": ["Skipped every block card in act 1."], "what_worked": ["Killing the smallest enemy first."], "lessons": ["Take one good block card before the first elite."], "corrections": [], "rules": [{"build": null, "rules": ["Rest below half HP."], "added": [], "dropped": []}, {"build": "Strength", "rules": ["Take one good block card before the first elite."], "added": ["Take one good block card before the first elite."], "dropped": []}]}
+{"kind": "run_lessons", "ok": true, "won": false, "build": "Strength", "summary": "The deck hit hard but could not block.", "mistakes": ["Skipped every block card in act 1."], "what_worked": ["Killing the smallest enemy first."], "lessons": ["Take one good block card before the first elite."], "corrections": [], "rules": [{"build": null, "rules": ["Rest below half HP."], "permanent": ["Rest below half HP."], "added": [], "dropped": []}, {"build": "Strength", "rules": ["Take one good block card before the first elite."], "permanent": [], "added": ["Take one good block card before the first elite."], "dropped": []}]}
 ```
 
 ### stuck_start, stuck_end

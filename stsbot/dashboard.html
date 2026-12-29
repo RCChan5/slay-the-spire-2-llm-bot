@@ -330,7 +330,7 @@ async function loadLessons() {
                                           : "<li class='muted'>Nothing learned yet: the first review comes after a run ends.</li>";
     $("rulesfor").textContent = d.build ? `In use now: ${d.build} deck` : "In use now: no build chosen yet, so rules for any deck";
     $("rulelists").innerHTML = d.lists.map(l => `<h3>${esc(l.name)} (${l.rules.length})</h3>` + (l.rules.length
-      ? `<ol>${l.rules.map(r => `<li>${esc(r)}</li>`).join("")}</ol>` : "<p class='muted'>Nothing learned yet.</p>")).join("");
+      ? `<ol>${l.rules.map(r => `<li>${(l.permanent || []).includes(r) ? "<b>Permanent:</b> " : ""}${esc(r)}</li>`).join("")}</ol>` : "<p class='muted'>Nothing learned yet.</p>")).join("");
     $("latest").textContent = d.latest || "No review yet.";
   } catch (e) {}
 }

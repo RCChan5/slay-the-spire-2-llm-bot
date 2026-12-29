@@ -420,7 +420,7 @@ for text, want in (("following the plan: Bash first, so Strike hits harder. Then
 real = (review.load_records, llm.ask, review.LESSONS_FILE, review.RULES_DIR, review.OLD_RULES_FILE, review.CONTEXT)
 review.load_records = lambda days=2: [r for r in both]
 review.CONTEXT, review.LESSONS_FILE, review.RULES_DIR, review.OLD_RULES_FILE = tmp, tmp / "l.md", tmp / "rules", tmp / "none.md"
-review.write_rules(["Block first."], "Strength")
+review.write_rules(["Block first."], "Strength", ["Block first."])
 answers = [{"summary": "It died.", "mistakes": ["Too few blocks."], "what_worked": ["Bash."], "lessons": ["Take Inflame early."]},
            {"general": ["Rest before a boss."], "build": ["Take Inflame early."]}]
 llm.ask = lambda *a, **k: answers.pop(0) if answers else None
@@ -432,7 +432,7 @@ log.lessons(None)
 rs = got("run_lessons")
 check("the lessons of a run, once", [(r["ok"], r["won"], r["build"], r["lessons"]) for r in rs], [(True, False, "Strength", ["Take Inflame early."])])
 check("and the rules of its deck type, with what is new", rs and [x for x in rs[0]["rules"] if x["build"] == "Strength"],
-      [{"build": "Strength", "rules": ["Block first.", "Take Inflame early."], "added": ["Take Inflame early."], "dropped": []}])
+      [{"build": "Strength", "rules": ["Block first.", "Take Inflame early."], "permanent": ["Block first."], "added": ["Take Inflame early."], "dropped": []}])
 review.load_records, llm.ask, review.LESSONS_FILE, review.RULES_DIR, review.OLD_RULES_FILE, review.CONTEXT = real
 log.new_run()
 log.lessons(None)
