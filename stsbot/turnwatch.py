@@ -86,6 +86,7 @@ class TurnWatch:
         self.icons = 0  # the most status icons of the player read at one look
         self.shown: dict[str, tuple] = {}  # status of the player -> (turn, number) as last read
         self.given: dict[tuple, dict] = {}  # (x, max HP) of an enemy -> {debuff the bot gave it: the turn it is gone}
+        self.ritual: dict[tuple, tuple] = {}  # (x, max HP) of an enemy -> (turn, its Ritual, its Strength) as last read
         self.until: dict[str, int] = {}  # debuffs that last the whole fight -> the turn they would end on
 
     def see(self, c: Combat) -> int | None:
@@ -396,6 +397,21 @@ class TurnWatch:
                 elif (n := given.get(p, 0) - c.turn) > 0:
                     e.statuses[p] = n
 
+    def rituals(self, c: Combat) -> None:
+        """Ritual never goes away and gives its Strength at the end of each turn. The enemy's name can lie over its icons and
+        hide both (Devoted Sculptor, 2026-12-29): then they are carried on by counting."""
+        for e in c.enemies:
+            if e.hp <= 0:
+                continue
+            k = self._who(self.ritual, e)
+            if n := e.statuses.get("Ritual", 0):
+                self.ritual[k] = c.turn, n, e.statuses.get("Strength", 0)
+            elif k in self.ritual:
+                turn, n, strength = self.ritual[k]
+                e.statuses["Ritual"] = n
+                if more := strength + n * (c.turn - turn):
+                    e.statuses.setdefault("Strength", more)
+
     @staticmethod
     def _who(known, e) -> tuple:
         """The key of this enemy: it can have moved a little."""
@@ -406,6 +422,7 @@ class TurnWatch:
         be believed (Plow 150). An enemy that has just fallen to its Plow or Shriek is marked as stunned."""
         self.count_walls(c, monsters, gained)
         self.debuffs(c)
+        self.rituals(c)
         for e, m in zip(c.enemies, monsters):
             if m and (lives := life(m, e.max_hp)[0]):
                 e.statuses["Adaptable"] = lives  # also of one that is down: it stands up again

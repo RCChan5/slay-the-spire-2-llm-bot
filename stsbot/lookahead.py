@@ -845,7 +845,9 @@ class Fight:
             elif on == "minion" and power == "Strength":
                 for o in self.foes:
                     o.strength += n * (o.minion and o.hp > 0)
-            elif on == "self" and power in ("Strength", "Ritual"):
+            elif on == "self" and power == "Ritual":
+                f.grow += n  # from the end of its next turn on, every turn (Devoted Sculptor: 9, 9 Strength on turn 3)
+            elif on == "self" and power == "Strength":
                 f.strength += n + (f.used if q.get("grows") else 0)
                 if q.get("grows") and self.wither:  # Increasing Intensity: every Wither hurts more from now on
                     self.wither += WITHER_STEP
@@ -1039,6 +1041,7 @@ def from_screen(c: Combat, deck, states: list[set], names: list[str], rng: rando
         f.block, f.strength = e.block, e.statuses.get("Strength", 0)
         f.vuln, f.weak = e.statuses.get("Vulnerable", 0), e.statuses.get("Weak", 0)
         f.ghost = e.statuses.get("Intangible", 0)
+        f.grow += e.statuses.get("Ritual", 0)
         f.thorns, f.spark = e.statuses.get("Thorns", 0), e.statuses.get("Vital Spark", 0)
         f.hive = e.statuses.get("Personal Hive", 0)
         f.calm = e.statuses.get("Skittish", 0)

@@ -559,5 +559,19 @@ for hp, st in ((173, {"Slippery": 8}), (170, {"?": 5}), (167, {}), (170, {"?": 6
     left.append(c.enemies[0].statuses)
 check("Slippery by the HP lost", left, [{"Slippery": 8}, {"Slippery": 5}, {"Slippery": 2}, {"Slippery": 6}, {}, {"?": 2}])
 
+# The name of the Devoted Sculptor lay over its icons: Ritual 9 and Strength 9 were missing on turn 3 (2026-12-29)
+w, seen = TurnWatch(), []
+for turn, st in ((2, {"Ritual": 9}), (3, {"Vulnerable": 4}), (4, {"Ritual": 9, "Strength": 18}), (4, {})):
+    c = Combat(85, 85, 0, 3, 3, turn, [], [Enemy(100, 162, 0.7, 0.7, statuses=dict(st))])
+    w.rituals(c)
+    seen.append((c.enemies[0].statuses.get("Ritual"), c.enemies[0].statuses.get("Strength")))
+check("Ritual and its Strength are carried on", seen, [(9, None), (9, 9), (9, 18), (9, 18)])
+f = la.Foe(None, 100, 162)
+g = la.Fight({}, [f], random.Random(1), 85, 85, [])
+g._effects(f, [{"type": "apply_power", "power": "Ritual", "amount": 9, "target": "self"}])
+first = f.strength
+g.end_turn()
+check("in the look ahead Ritual gives its Strength every turn, not once", (first, g.foes[0].strength, g.foes[0].grow), (0, 9, 9))
+
 print(f"{passed} passed, {failed} failed")
 raise SystemExit(1 if failed else 0)
