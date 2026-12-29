@@ -79,6 +79,7 @@ from .window import GameWindow, bring_to_front, find_game, find_settled, grab, i
 ROOT = Path(__file__).resolve().parent.parent
 LOGS = ROOT / "logs"
 END_TURN = (0.892, 0.825)
+MOST_ENDS = 6  # clicks on it in one turn, then the bot is stuck
 LOOT_PROCEED = (0.89, 0.76)
 CHOICE_SKIP = (0.5, 0.85)
 CHAR_CONFIRM = (0.955, 0.72)  # the check mark on the character screen
@@ -408,6 +409,7 @@ class Bot:
         self.fighting = False  # a fight is on, also while one of its choice screens covers it
         self.last_fight: Combat | None = None  # the fight as last read
         self.blind = 0  # looks in a row at a fight without a living enemy
+        self.end_clicks: tuple = (None, 0)  # (turn, how often it was ended)
         self.choice_until = 0.0  # a potion was just used that shows cards to choose from
         self.choice_tries = 0
         self.swaps: set[str] = set()  # potion rewards a held potion was thrown out for, on this loot screen
@@ -1987,6 +1989,7 @@ class Bot:
                     cost = c.energy if card.x_cost else card.cost
                     self.left = c.turn, None if cost is None else max(0, c.energy - cost) + (e.energy if e else 0), len(c.hand) - 1
                     self.watch.aimed(c, a.target, card.effects, card.x_cost)
+                    self.expect_choice(card)
                     self.state.save()
                     break
                 self.say(f"  {card.name} did not play (drop {i + 1} of {len(drops)} missed)")
@@ -2031,7 +2034,23 @@ class Bot:
         turn, energy, cards = self.left or (None, 0, 0)
         return turn != c.turn or energy is None or c.energy < energy or len(c.hand) < cards
 
+    def expect_choice(self, card: Card) -> None:
+        """Seeker Strike shows 3 cards to choose from, with a title that is not always read. The bot took it for its turn and
+        clicked End Turn for two and a half hours (2026-12-29)."""
+        self.end_clicks = (None, 0)
+        known = cx.card(card.name) if cx.available() else None
+        texts = (card.effects.text if card.effects else "", (known or {}).get("text") or "")
+        if any(re.search(r"choose\s*(1|one)\s*of\s*\d+\s*(random\s*)?cards", t, re.I) for t in texts):
+            self.choice_until = time.time() + 15
+
     def end_turn(self, c: Combat) -> None:
+        turn, n = self.end_clicks
+        self.end_clicks = (c.turn, n + 1 if turn == c.turn else 1)
+        if self.end_clicks[1] > MOST_ENDS:
+            self.end_clicks = (None, 0)
+            raise Stuck(f"turn {c.turn} does not end")
+        if self.end_clicks[1] >= 3:  # something lies over the fight, most likely cards to choose from
+            self.choice_until = time.time() + 15
         self.guard()
         inputs.click(self.win, *END_TURN)
         self.state.notes.turn_ended(c.turn)
@@ -3635,6 +3654,7 @@ class Bot:
             self.minus.clear()
             self.eruption = giant.Eruption()
             self.watch = TurnWatch()
+            self.end_clicks = (None, 0)
             self.foresight = Foresight(cx.monster)
             self.intent_places.clear()
             self.doubts_checked.clear()

@@ -337,6 +337,26 @@ for title in (True, False):
 b.fighting, b.choice_until = False, 0.0
 check("outside a fight nothing is taken for that screen", b.fight_choice_lines([line(0.5, 0.2, "Choose a card to Exhaust.")], W, H), None)
 
+# Seeker Strike shows 3 cards too; the bot clicked End Turn over them for two and a half hours (2026-12-29)
+b.fighting = True
+seeker = Card("Seeker Strike", 1, 0.5, 0.8)
+seeker.effects = effects_for("Seeker Strike", "Deal 9 damage. Choose 1 of 3 cards in your Draw Pile to add into your Hand.", "Attack")
+shown = [b.fight_choice_lines(choice_screen(None), W, H) is not None]
+b.expect_choice(seeker)
+shown.append(b.fight_choice_lines(choice_screen(None), W, H) is not None)
+check("a card that lets choose: its cards are looked for", shown, [False, True])
+b.choice_until, b.end_clicks, stuck = 0.0, (None, 0), None
+here = fight()
+for n in range(1, 9):
+    try:
+        b.end_turn(here)
+    except botmod.Stuck:
+        stuck = n
+        break
+    if n == 2:
+        early = b.choice_until
+check("a turn that does not end: look for cards to choose, then stuck", (early, b.choice_until > 0, stuck), (0.0, True, botmod.MOST_ENDS + 1))
+
 
 # ---------- a potion reward with a full belt
 def loot(game, replies, use_llm=True):
