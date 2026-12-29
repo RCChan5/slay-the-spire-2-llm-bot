@@ -78,7 +78,8 @@ tried). Shops add `bought`: `[{"name", "paid"}]`. A try that is repeated is not 
 
 The enemies, whenever something about them or the player changed, before each decision. `id` stays the same for the whole fight.
 
-- `enemies`: `id`, `name`, `hp`, `max_hp`, `block`, `statuses` (`[{"name", "amount"}]`, name null: an icon that is not known), `intent`
+- `enemies`: `id`, `name`, `hp`, `max_hp`, `block`, `statuses` (`[{"name", "amount"}]`; name null: an icon that
+  is not known; amount null: it was there a turn ago and is not seen now, most likely not read), `intent`
 - `intent`: `type` (`attack`, `buff`, `debuff`, `defend`, `status`, `summon`, `heal`, `sleep`, `stun`, `other`: no attack; null: not
   known), `all` (every part, if it does several things), `damage` for each hit, `hits`, `move` (its name, if certain). `damage` is
   null for an attack whose number was not read
@@ -94,10 +95,11 @@ The enemies, whenever something about them or the player changed, before each de
 
 What a card or potion did, at the next look at the fight. `card` or `potion` (the other is null), `upgraded`, `target_id`,
 `decision_id`, `enemies` (each with `damage` = `hp_lost` + `block_lost`, then `hp`, `block`, `died`), `died` (`[{"id", "name"}]`),
-`not_seen` (ids of enemies that were out of sight), `block_gained`, `hp_lost`. For an enemy that died, `damage` is what it had left.
+`other_effects` (true: the card itself deals no damage, so something it set off did, such as Hellraiser playing a Strike
+that was drawn; null: more damage than its text says, and why is not known), `not_seen` (ids of enemies that were out of sight), `block_gained`, `hp_lost`. For an enemy that died, `damage` is what it had left.
 
 ```json
-{"kind": "card_result", "decision_id": "20260105-201500-d0041", "card": "Strike+", "upgraded": true, "potion": null, "target_id": "e1", "enemies": [{"id": "e1", "name": "Louse", "damage": 9, "hp_lost": 9, "block_lost": 0, "hp": 0, "block": 0, "died": true}], "died": [{"id": "e1", "name": "Louse"}], "not_seen": [], "block_gained": 0, "hp_lost": 0}
+{"kind": "card_result", "decision_id": "20260105-201500-d0041", "card": "Strike+", "upgraded": true, "potion": null, "target_id": "e1", "enemies": [{"id": "e1", "name": "Louse", "damage": 9, "hp_lost": 9, "block_lost": 0, "hp": 0, "block": 0, "died": true}], "other_effects": false, "died": [{"id": "e1", "name": "Louse"}], "not_seen": [], "block_gained": 0, "hp_lost": 0}
 ```
 
 ### damage_taken
@@ -116,10 +118,11 @@ HP the player lost. `amount`; `during` (`enemy turn`, `own turn`, `card <name>`,
 ### piles
 
 `draw`, `discard`, `exhaust` and `hand`: numbers of cards. Read beside the game, so it can come just after the `decision_start` it
-belongs to. Written once per change of the picture.
+belongs to. Written once per change of the picture. `sure` false: a number is null, or a card is missing against the record before; it is
+most likely still flying to its pile, and the next record has the right numbers.
 
 ```json
-{"kind": "piles", "draw": 9, "discard": 4, "exhaust": 0, "hand": 5}
+{"kind": "piles", "draw": 9, "discard": 4, "exhaust": 0, "hand": 5, "sure": true}
 ```
 
 ### fight_end
@@ -288,7 +291,7 @@ The question the model is answering now, for the dashboard. It is unchanged: rep
 | HP lost and healed in one step | only the sum is visible | the loss looks smaller than it was, or is missing |
 | Damage beyond an enemy's last HP | not shown | `damage` is what it had left |
 | An enemy that vanishes | dead, or hidden for a moment | `died` null, unless the damage or a second look settles it |
-| Piles while cards are flying | the number changes a moment later | can be one off for that record; null when covered |
+| Piles while cards are flying | the number changes a moment later | `sure` false, and can be one off; null when covered |
 | An upgraded card in the deck list at a campfire | names on that list are only told by their `+` | `upgraded` null |
 | Campfire texts, and shop goods that are too dear | the game shows them only under the mouse, and the bot does not go there | `text` or `name` null |
 | What killed the player | the end screen names it only on its second page, and not always | `sure` false with `possible`; `run_killer` later |

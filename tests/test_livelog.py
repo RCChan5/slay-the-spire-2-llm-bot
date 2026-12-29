@@ -375,6 +375,25 @@ log.card_made(fight(), NS(card=0, target=0), "Following the plan. It dies.", "ll
 log.interrupted("mouse moved by hand")
 check("the mouse was taken: nobody knows", [(r["ok"], r["tries"]) for r in got("decision_done")], [(None, 1)])
 
+log, got = recorder("helped")
+shrug = fight(hand=("Defend",))
+look(log, shrug)
+log.card_made(shrug, NS(card=0, target=None))
+log.played()
+c = fight([(4, 50, 0.7)], block=5, energy=2, hand=())
+c.enemies[0].statuses = {}
+log.fight(c, DARK)
+check("damage with a card that deals none came from elsewhere", [(r["other_effects"], r["enemies"][0]["damage"]) for r in got("card_result")], [(True, 46)])
+check("and is not said of the card", got("decision_done")[0]["happened"], "Defend was played: 46 damage to Louse by other effects it set off, 5 block gained.")
+
+log, got = recorder("statuses")
+for turn, on in ((1, {"Ritual": 9, "Weak": 1}), (2, {"Vulnerable": 4}), (3, {"Vulnerable": 3})):
+    c = fight(turn=turn)
+    c.enemies[0].statuses = on
+    look(log, c)
+check("a status that vanishes at once is null for a turn, one that ran out is gone", [[(s["name"], s["amount"]) for s in r["enemies"][0]["statuses"]]
+      for r in got("enemies")], [[("Ritual", 9), ("Weak", 1)], [("Vulnerable", 4), ("Ritual", None)], [("Vulnerable", 3)]])
+
 # ---------- other decisions
 log, got = recorder("others")
 opts = [NS(title="Drink", text="Lose 5 HP. Gain a Relic."), NS(title="Leave", text="")]
@@ -463,6 +482,10 @@ log.piles(badges, 5)
 log.piles(badges, 5)
 log.pool.shutdown()
 check("the piles: once per picture, nothing where they are covered", [(r["draw"], r["discard"], r["exhaust"], r["hand"]) for r in got("piles")], [(7, 1, 0, 5)])
+log.cards_in_fight = None
+check("a card that is still flying: not sure; gone for good, or a Power: sure", [log._all_there(*a) for a in (
+    ([12, 8, 1], 1, "f1", 0), ([12, 7, 1], 1, "f1", 0), ([7, 12, 1], 2, "f1", 0), ([7, 12, 1], 1, "f1", 1), ([7, 11, 1], 1, "f1", 0),
+    ([7, 11, 1], 1, "f1", 0), ([None, 11, 1], 1, "f1", 0), ([5, 0, 0], 5, "f2", 0))], [True, False, True, True, False, True, False, True])
 check("an unsure number is null", [livelog.pile_number(*a) for a in (("12", 0.95), ("12", 0.6), ("x", 1.0), ("0", 0.5))], [12, None, None, 0])
 
 # ---------- the guide to the log

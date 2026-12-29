@@ -188,6 +188,9 @@ class LiveLog:
         self.errors: set = set()
         self.pool: ThreadPoolExecutor | None = None
         self.seen_piles: tuple | None = None
+        self.cards_in_fight: tuple | None = None  # (fight, cards in hand and piles together at the last sure look)
+        self.low_piles: int | None = None  # that sum at a look with fewer
+        self.powers = 0  # Powers played since the piles were last read: they go to no pile
         self.kind = self.kind_before = ""  # the screen now, and the last other one
         self.text = ""
         self.away = False  # someone else had the mouse since the last look
@@ -795,6 +798,8 @@ class LiveLog:
             if foes[-1]["died"]:
                 died.append({"id": i, "name": k["name"]})
         self.play = None
+        self.powers += p["power"]
+        others = self._others(p, foes)
         hp = now["hp"] if now else self.s["at"].get("hp")
         lost = max(0, was["hp"] - hp) if hp is not None else None
         gained = now["block"] - was["block"] if now and None not in (now["block"], was["block"]) else None
@@ -804,16 +809,29 @@ class LiveLog:
         if same:  # the click looked as if it had worked
             self._done("card_play:", False, f"{p['name']} was not played: nothing changed.")
             return
-        hits = [f"{x['damage']} damage to {x['name'] or 'the enemy'}" for x in foes if x["damage"]]
+        by = " by other effects it set off" if others else ""
+        hits = [f"{x['damage']} damage to {x['name'] or 'the enemy'}{by}" for x in foes if x["damage"]]
         hits += [f"{x['name'] or 'an enemy'} died" for x in foes if x["died"]]
         hits += [f"{gained} block gained"] if gained and gained > 0 else []
         hits += [f"{lost} HP lost"] if lost else []
         self._done("card_play:", True, f"{p['name']} was {'used' if p['potion'] else 'played'}" + (f": {', '.join(hits)}." if hits else "."))
         self._write("card_result", decision_id=id_, card=None if p["potion"] else p["name"], upgraded=p["upgraded"],
-                    potion=p["name"] if p["potion"] else None, target_id=p["target"], enemies=foes, died=died, not_seen=unseen,
+                    potion=p["name"] if p["potion"] else None, target_id=p["target"], enemies=foes, other_effects=others, died=died, not_seen=unseen,
                     block_gained=gained if gained is None or gained >= 0 else None, hp_lost=lost)
         if lost:
             self._hurt(lost, card=p)
+
+    @staticmethod
+    def _others(p: dict, foes: list[dict]) -> bool | None:
+        """Whether the damage came from something else than the card (Hellraiser plays a Strike that it drew). None: more than
+        its text says, which other effects or the card's own rules can explain."""
+        dealt = [(x["id"], x["damage"]) for x in foes if x["damage"]]
+        if not dealt:
+            return False
+        if p["harmless"]:
+            return True
+        fits = all((p["all"] or i == p["target"]) and n <= int(p["damage"] * (1.5 if i in p["vulnerable"] else 1)) * p["hits"] for i, n in dealt)
+        return False if fits else None
 
     def _hurt(self, lost: int, card: dict | None = None, at_least: bool = False) -> list[dict]:
         """HP was lost: who did it, as far as that adds up. Returns those that may have."""
@@ -860,7 +878,7 @@ class LiveLog:
             k["vulnerable"] = bool(e.statuses.get("Vulnerable"))
             if e.hp > 0:
                 out.append({"id": k["id"], "name": k["name"], "hp": e.hp, "max_hp": e.max_hp, "block": k["block"],
-                            "statuses": self._statuses(e.statuses), "intent": k["intent"]})
+                            "statuses": self._statuses(e.statuses) + self._unseen(k, e.statuses, c.turn), "intent": k["intent"]})
         f["names"] = [k["name"] for k in f["enemies"] if k["name"]]
         self.hurts = {h.name: (h.effects.end_hurt, h.effects.end_loss + h.effects.loss_per_card * len(c.hand)) for h in c.hand if h.effects}
         gone = [{"id": k["id"], "name": k["name"], "died": True if k["alive"] is False else None} for k in f["enemies"] if not k["alive"]]
@@ -869,6 +887,14 @@ class LiveLog:
         if shown != self.shown:
             self.shown = shown
             self._write("enemies", fight_type=room, enemies=out, gone=gone, player=player)
+
+    @staticmethod
+    def _unseen(k: dict, statuses: dict, turn: int) -> list[dict]:
+        """Statuses that this enemy had a moment ago and that no longer show: they count down by one, so one of 2 or more
+        that is gone at once was most likely not read. Null for this turn and the next, then it is taken for gone."""
+        had = k.setdefault("had", {})
+        had.update({n: [v, turn] for n, v in statuses.items() if n != "?" and v})
+        return [{"name": n, "amount": None} for n, (v, t) in had.items() if not statuses.get(n) and v > 1 and 0 <= turn - t <= 1]
 
     @staticmethod
     def _statuses(statuses: dict) -> list[dict]:
@@ -884,15 +910,29 @@ class LiveLog:
             return
         self.seen_piles = key
         self.pool = self.pool or ThreadPoolExecutor(1, thread_name_prefix="piles")
-        self.pool.submit(self._read_piles, ocr, crops, hand, self._frame())
+        powers, self.powers = self.powers, 0
+        self.pool.submit(self._read_piles, ocr, crops, hand, self._frame(), powers)
 
     @safe
-    def _read_piles(self, ocr, crops: dict, hand: int, frame: dict) -> None:
+    def _read_piles(self, ocr, crops: dict, hand: int, frame: dict, powers: int = 0) -> None:
         there = [k for k, v in crops.items() if v is not None]
         found = {k: pile_number(*r) for k, r in zip(there, ocr._recognize_new([crops[k] for k in there]))}
         # No badge at the exhaust pile's place, with the other two in plain view: no card is in it.
-        self._write("piles", frame, False, draw=found.get("draw"), discard=found.get("discard"),
-                    exhaust=found.get("exhaust") if crops["exhaust"] is not None else 0, hand=hand)
+        n = [found.get("draw"), found.get("discard"), found.get("exhaust") if crops["exhaust"] is not None else 0]
+        self._write("piles", frame, False, draw=n[0], discard=n[1], exhaust=n[2], hand=hand,
+                    sure=self._all_there(n, hand, frame["fight_id"], powers))
+
+    def _all_there(self, n: list, hand: int, fight: str | None, powers: int) -> bool:
+        """Whether no card is missing against the look before: one that is still flying to its pile is in no number yet."""
+        if None in n:
+            return False
+        total = sum(n) + hand
+        last = self.cards_in_fight[1] - powers if self.cards_in_fight and self.cards_in_fight[0] == fight else 0
+        if total < last and self.low_piles != total:
+            self.low_piles, self.cards_in_fight = total, (fight, last)
+            return False
+        self.cards_in_fight, self.low_piles = (fight, total), None  # the same twice: a card is really gone
+        return True
 
     # ---------- card plays
     @safe
@@ -950,7 +990,8 @@ class LiveLog:
     def _going(self, name, up, potion: bool, e, foe, c, x_cost: bool) -> None:
         d = self.s["open"].get("card_play:")
         self.next = {"name": name, "upgraded": up, "potion": potion, "target": (foe or {}).get("id"), "decision_id": d["id"] if d else None,
-                     "all": bool(e and e.all_enemies), "damage": e.damage if e else 0,
+                     "all": bool(e and e.all_enemies), "power": bool(e and e.kind == "Power" and not potion),
+                     "harmless": bool(e and e.known and e.text and not re.search(r"\bdamage\b", e.text, re.I)), "damage": e.damage if e else 0,
                      "hits": (e.hits * e.plays * (max(1, c.energy) if x_cost else 1)) if e else 1, "self_loss": e.self_loss if e else 0,
                      "vulnerable": [k["id"] for k in self.s["fight"]["enemies"] if k.get("vulnerable")] if self.s["fight"] else []}
 
