@@ -57,8 +57,8 @@ CRASHED = 12 * 60 * MIN  # it closed by itself (run 13): wait for it to be opene
 WEEK = 7 * 24 * 60 * MIN
 DISK_GB = 15.0  # free
 # Percent free. The user's other programs (Aito, a virtual machine) need some too: 26% was fine without any swapping.
-MEMORY, TO_START = 35.0, 55.0  # below the first the bot is stopped, and it is started only above the second
-TOO_LITTLE = 12.0  # the bot is stopped even in the middle of a fight
+MEMORY, TO_START = 10.0, 55.0  # % free: below the first (the user's number, 2026-12-29) it is stopped; it starts only above the second
+TOO_LITTLE = 5.0  # the bot is stopped even in the middle of a fight
 MEMORY_AGAIN = 20 * MIN
 REVIEW = 8 * MIN  # a review takes 1 to 3 minutes
 NO_NEWS = re.compile(r"unstick|nothing changed|ding|saved shots/|screen: |paused|stopped|the screen changed|found |main menu|"
