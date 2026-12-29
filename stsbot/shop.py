@@ -154,6 +154,8 @@ def wares(shop: Shop, run: ShopRun) -> list[Purchase]:
 
 def _removal_gain(run: ShopRun, target: str) -> float:
     card = next(c for c in run.deck.cards if c.name == target)
+    if card.kind == "Quest":
+        return 0.0
     if card.kind in ("Curse", "Status") or parse(card.text, card.kind).unplayable:
         return REMOVAL_GAIN["curse"]
     base = card.name.rstrip("+")

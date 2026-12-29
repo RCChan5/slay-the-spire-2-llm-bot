@@ -22,7 +22,7 @@ from . import context as cx
 from .review import learned_rules
 from . import giant, ideas, llm
 from .cards import parse
-from .events import curses_in, gives_up, hidden
+from .events import QUESTS, curses_in, gives_up, hidden
 from .lookahead import hand_stays, power_first
 from .planner import BEHIND, WITHER_EVERY, Action, Plan, describe, hp_cost, plan_with
 from .screen import Combat
@@ -1042,6 +1042,9 @@ def event_prompt(title: str, story: str, options: list[tuple[str, str]], deck, f
         lines.append(f"{k}. {t}: {txt}" + (f" (COST: the deck loses {', '.join(lost)}, which is no Strike or Defend)" if lost else ""))
     if note := hidden(title):
         lines += ["", f"Known about this event: {note}"]
+    for name in [q for q in QUESTS if any(q in txt for _, txt in options)]:
+        lines.append(f"{name} is a card for the deck, no relic: it cannot be played and takes the place of another card when drawn. "
+                     + " ".join(((cx.card(name) or {}).get("text") or "").split()))
     for name in dict.fromkeys(n for t, txt in options for n in curses_in(f"{t}: {txt}")):
         cost = (cx.card(name) or {}).get("cost")
         lines.append(f"The curse {name}" + (f" (costs {cost} energy to play)" if isinstance(cost, int) and cost >= 0 else "") + ": " + (((cx.card(name) or {}).get("text") or "").replace("\n", " ")

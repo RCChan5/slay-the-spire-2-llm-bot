@@ -2,8 +2,9 @@
 
 import sys
 
-from stsbot.campfire import GridCard
+from stsbot.campfire import GridCard, read_grid
 from stsbot.deckview import merge_pages
+from stsbot.ocr import Line
 
 passed = failed = 0
 
@@ -65,6 +66,12 @@ lines = [deck[i:i + 5] for i in range(0, 23, 5)]
 views = [row(lines[i], 0.3) + row(lines[i + 1], 0.65) for i in range(4)]
 views[1][2].name = "Until next turn, prevents"
 check("the same card in two rows far apart is two cards", [c.name for c in merge_pages(views, 23)], deck)
+# Run 4 of 2026-12-29: Large Capsule's Strike stands alone after Bash, and Spoils Map (a "Quest" card) was not taken for a card
+lines = [["Strike"] * 5, ["Defend"] * 4 + ["Bash"], ["Strike", "Defend", "Spoils Map", "Headbutt"]]
+check("a sixth Strike in another row", [c.name for c in merge_pages([row(lines[0], 0.27) + row(lines[1], 0.62), row(lines[1], 0.39) + row(lines[2], 0.74),
+      row(lines[2], 0.63)], 14)], sum(lines, []))
+check("a Quest card is a card", [c.name for c in read_grid([Line("Spoils Map", (100, 230, 100, 20), 1.0), Line("Quest", (120, 376, 60, 20), 1.0)], 1000, 1000)],
+      ["Spoils Map"])
 check("nothing fits the count: as before", len(merge_pages(views, 30)), 23)
 check("an upgraded card on a later page keeps its +",
       [c.name for c in merge_pages([row(["Pommel Strike", "Thrash"], 0.3), row(["Pommel Strike+"], 0.3)], 3)],

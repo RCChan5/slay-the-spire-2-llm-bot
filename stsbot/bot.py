@@ -67,7 +67,7 @@ from .handpick import discard_pick, free_pick, read_prompt, top_pick, upgrade_pi
 from .deckview import DECK_ICON, clean_name, merge_pages, misread, page_names, preview_names, same_card, settle_name
 from .campfire import (CONFIRM, SMITH_FIRST, best_removal, best_upgrade, campfire_options, read_grid,
                        should_rest, upgrade_order)
-from .events import CURSE_GIVEN, best_option, option_hp_cost, read_options
+from .events import CARD_GIVEN, CURSE_GIVEN, QUESTS, best_option, option_hp_cost, read_options
 from .ocr import Line
 from .route import RunInfo, choose_room
 from .run import Run, read_top_bar
@@ -108,7 +108,7 @@ TEXT_STATUSES = {"Strength", "Weak", "Frail", "Dexterity", "Vigor", "?"}
 MANY_CARDS = re.compile(r"\b(remove|transform|enchant|upgrade|choose|duplicate)\s+(up to\s+)?([2-9]|\d\d)\s+(?!random)[^.]*\bcards\b",
                         re.I)
 CHEST_RELIC = (0.5, 0.42)  # a single relic above an open chest
-KIND_WORDS = {"attack": "Attack", "skill": "Skill", "power": "Power", "curse": "Curse", "status": "Status"}
+KIND_WORDS = {"attack": "Attack", "skill": "Skill", "power": "Power", "curse": "Curse", "status": "Status", "quest": "Quest"}
 
 
 STATE_FILE = ROOT / "data" / "bot_state.json"
@@ -350,7 +350,7 @@ def must_first(c: Combat) -> int | None:
 
 class Bot:
     counted = (-1, 0)  # (floor, tries) of the enlarged look at the deck count on the map
-    unsynced: dict = {}  # (cards on screen, cards tracked) -> how often the deck view did not settle it
+    unsynced: dict = {}  # cards on screen more than tracked -> how often the deck view did not settle it
     event_removed: tuple | None = None  # the event option that took a card out of the tracked deck
     live = livelog.OFF  # the records for a program that follows the game (livelog.py)
 
@@ -3187,7 +3187,7 @@ class Bot:
         """"Remove 2 Strikes. Add Ultimate Strike to your Deck.": the named card goes into the tracked deck, once
         also when the option has to be clicked again."""
         m = re.search(r"\bAdd\s+(?:an?\s+|(\d)\s+)?(?:additional\s+)?([A-Z][A-Za-z' !-]+?)\s+to\s+your\s+Deck", option.text) or (
-            CURSE_GIVEN.search(option.text))  # Sunken Treasury: "Gain 356 Gold. Receive Greed."
+            CURSE_GIVEN.search(option.text) or CARD_GIVEN.search(option.text))  # Sunken Treasury: "Gain 356 Gold. Receive Greed."
         what = (self.state.floor, title, option.title)
         if m and what != self.event_added:
             self.event_added = what
@@ -3196,7 +3196,7 @@ class Bot:
                 names = [clean_name(n) for n in names[0].split(" and ")]
             for n in names * int(m.group(1) or 1):
                 same = next((d for d in self.state.deck.cards if d.name == n), None)
-                self.state.add(n, *((same.kind, same.text, same.cost) if same else ("", "", None)))
+                self.state.add(n, *((same.kind, same.text, same.cost) if same else ("Quest" if n in QUESTS else "", "", None)))
             self.state.save()
             self.say(f"  deck: added {m.group(2)}")
         gone = re.search(r"([A-Z][A-Za-z' !-]+?\+?)\s+is\s+removed\s+from\s+your\s+Deck", option.text)  # Slippery Bridge
@@ -3258,7 +3258,7 @@ class Bot:
 
     def sync_deck(self, screen_count: int) -> bool:
         """Open the deck view, read every card, and replace the tracked deck if the count matches."""
-        key = screen_count, len(self.state.deck.cards)
+        key = screen_count - len(self.state.deck.cards)  # the same card is missing after every new one, too (run 4 of 2026-12-29: 9 looks)
         if self.unsynced.get(key, 0) >= 2:
             return False  # looked twice already: it would cost seconds on every floor
         self.unsynced = {**self.unsynced, key: self.unsynced.get(key, 0) + 1}
@@ -3298,6 +3298,7 @@ class Bot:
         self.state.deck.cards = [DeckCard(c.name, c.kind, c.text or (old[c.name].text if c.name in old else ""),
                                           old[c.name].cost if c.name in old else None) for c in cards]
         self.state.save()
+        self.unsynced = {}
         was = Counter(old_names)
         self.say(f"  deck synced: {', '.join(names)}; new: {', '.join((Counter(names) - was).elements()) or 'none'}; "
                  f"gone: {', '.join((was - Counter(names)).elements()) or 'none'}")

@@ -18,6 +18,9 @@ CURSES = ["Curse", "Greed", "Ascender's Bane", "Doubt", "Regret", "Shame", "Pain
 # "Receive Greed.": a named curse, not "Receive a random Curse". Groups: how many (or None), its name.
 CURSE_GIVEN = re.compile(r"\b(?:Receive|Obtain|Gain)\s+(?:an?\s+|(\d)\s+)?(" + "|".join(CURSES[1:]) + r")\b")
 
+QUESTS = ("Spoils Map", "Lantern Key", "Byrdonis Egg", "Dowsing")  # cards that cannot be played and pay out later
+CARD_GIVEN = re.compile(r"\b(?:Receive|Obtain|Gain|Add)\s+(?:an?\s+|the\s+|(\d)\s+)?(" + "|".join(QUESTS) + r")\b")
+
 # What an option does not say, by words of the event's title (slaythespire.wiki.gg, December 2026). Only what the option
 # boxes leave out or say too late; prices and rewards are read on screen.
 HIDDEN = {

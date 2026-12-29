@@ -168,7 +168,7 @@ def parse(text: str, kind: str = "") -> Effects:
         e.self_loss = e.damage
     m = re.search(r"Can only be played if ([^.]+)\.", t, re.I)
     e.condition = m.group(1).strip() if m else ""
-    e.unplayable = bool(re.search(r"Unplayable", t, re.I)) or kind in ("Curse", "Status")
+    e.unplayable = bool(re.search(r"Unplayable", t, re.I)) or kind in ("Curse", "Status", "Quest")
     e.escape = _num(r"Increase\s*(?:the\s*)?Sandpit\s*by\s*(\d+)", t)
     if e.escape:  # a Status card that has to be played
         e.unplayable = False
