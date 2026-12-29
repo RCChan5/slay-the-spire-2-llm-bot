@@ -430,6 +430,18 @@ def _no_potions(texts: list[str], keep=()) -> list[str]:
     return [t for t in texts if t in keep or not re.search(r"\bpotions?\b", t, re.I)]
 
 
+GENERAL_CHANGES = 2  # so many general rules one run may add, and so many it may drop
+
+
+def slowly(old: list[str], new: list[str]) -> list[str]:
+    """The new general list with at most GENERAL_CHANGES new rules and as many dropped ones; other rules it left out stay.
+    In a few days the reviews of lost runs had turned "take cards that fill a gap" and "spend the gold in act 1" into their
+    opposites (2026-12-29)."""
+    added = [r for r in new if r not in old][:GENERAL_CHANGES]
+    stay = [r for r in old if r not in new][GENERAL_CHANGES:]
+    return [r for r in new if r in old or r in added][:MAX_RULES - len(stay)] + stay
+
+
 def update_rules(lessons: list[str], build: str | None = None) -> dict[str | None, list[str]]:
     """The new general list (key None) and, with a build, that build's list."""
     old = {None: stored_rules()}
@@ -455,6 +467,8 @@ def update_rules(lessons: list[str], build: str | None = None) -> dict[str | Non
     if not any(new.values()):  # no usable answer: keep the old rules and add the new lessons until the list is full
         new = {b: list(r) for b, r in old.items()}
         new[build] += [l for l in lessons if l not in new[build]]
+    if new[None] and old[None]:
+        new[None] = slowly(old[None], new[None])
     # an empty list in a usable answer never wipes the rules already there
     return {b: (r or old[b])[:BUILD_RULES if b else MAX_RULES] for b, r in new.items()}
 
@@ -520,6 +534,10 @@ def write_lessons(r: dict, won: bool, floor: int | None, build: str, asc) -> Non
 def write_rules(rules: list[str], build: str | None = None) -> None:
     p = rules_file(build)
     p.parent.mkdir(parents=True, exist_ok=True)
+    if p.exists():  # so that it can be seen when a rule came or went
+        before = p.parent / "before"
+        before.mkdir(exist_ok=True)
+        (before / f"{p.stem}-{time.strftime('%Y%m%d-%H%M%S')}.md").write_bytes(p.read_bytes())
     head = (f"# Rules learned for the {build} build\n\nUsed once the deck commits to this build, before the general rules."
             if build else "# Rules learned for any deck\n\nUsed in every decision; a committed build's own rules come first.")
     p.write_text(f"{head} Rewritten by the bot after a run, from what_i_learned.md, the most important first. Edit or "

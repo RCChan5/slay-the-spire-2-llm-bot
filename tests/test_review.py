@@ -158,5 +158,12 @@ if "--live" in sys.argv:
     check("live review writes lessons", ok, True)
     print(review.LESSONS_FILE.read_text(encoding="utf-8")[-1500:])
 
+old = [f"r{i}" for i in range(15)]
+check("one run changes two general rules at most", review.slowly(old, ["n1", "n2", "n3", "r0"]), ["n1", "n2", "r0", *old[3:]])
+check("nothing new: at most two go", review.slowly(["a", "b", "c", "d"], ["d"]), ["d", "c"])
+review.write_rules(["x1"], "Barricade")
+review.write_rules(["x2"], "Barricade")
+check("the rules before are kept in a copy", any("x1" in p.read_text() for p in (review.rules_file("Barricade").parent / "before").glob("*.md")), True)
+
 print(f"test_review: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
