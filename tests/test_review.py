@@ -121,11 +121,11 @@ check("no rules answer: old rules kept, new lesson goes to the run's build (from
       ["Upgrade Body Slam first", "Barricade with Body Slam works"])
 answers[:] = [{"general": [], "build": ["Only this"]}]
 check("an empty list in the answer keeps the old one", review.update_rules(["x"], "Barricade"),
-      {None: ["Kill Strength-scaling enemies fast"], "Barricade": ["Only this"]})
+      {None: ["Kill Strength-scaling enemies fast"], "Barricade": ["Upgrade Body Slam first", "Barricade with Body Slam works", "Only this"]})
 answers[:] = [{"general": ["G"], "build": ["Not for this run"]}]
-check("a run without a build changes only the general list", review.update_rules(["x"]), {None: ["G"]})
+check("a run without a build changes only the general list", review.update_rules(["x"]), {None: ["Kill Strength-scaling enemies fast", "G"]})
 answers[:] = [{"general": ["G", "Never use a potion only to free a slot"], "build": []}]
-check("lessons on potions never become rules: the user set those", review.update_rules(["x"]), {None: ["G"]})
+check("lessons on potions never become rules: the user set those", review.update_rules(["x"]), {None: ["Kill Strength-scaling enemies fast", "G"]})
 check("only potion lessons: the lists stay", review.update_rules(["Save potions for bosses"]), {None: review.stored_rules()})
 check("a flexible run without a commitment has no build", review.run_build([], "flexible"), None)
 
@@ -157,6 +157,14 @@ if "--live" in sys.argv:
     ok = review.review_last_run(["Strike", "Body Slam"], "Barricade", False)
     check("live review writes lessons", ok, True)
     print(review.LESSONS_FILE.read_text(encoding="utf-8")[-1500:])
+
+old = [f"r{i}" for i in range(15)]
+check("a full list: two new rules, the least important left out make room",
+      review.slowly(old, ["n1", "n2", "n3", "r14"], 15), [*old[:12], "r14", "n1", "n2"])
+check("with room nothing goes", review.slowly(["gap rule", "b"], ["n", "b"], 15), ["gap rule", "b", "n"])
+review.write_rules(["x1"], "Barricade")
+review.write_rules(["x2"], "Barricade")
+check("the rules before are kept in a copy", any("x1" in p.read_text() for p in (review.rules_file("Barricade").parent / "before").glob("*.md")), True)
 
 print(f"test_review: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
