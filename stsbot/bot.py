@@ -312,7 +312,7 @@ def came_back(before: Combat | None, at_end: tuple | None, c: Combat) -> bool:
     if before is None or not at_end or before.turn != c.turn - 1 or not c.max_hp or not 0 < c.hp <= c.max_hp / 2 + 1:
         return False
     hp, block = at_end[1], at_end[2]
-    return c.hp >= hp + 0.15 * c.max_hp or before.coming - block >= hp + 3
+    return c.hp >= hp + 0.15 * c.max_hp or c.hp > hp and before.coming - block >= hp + 3
 
 
 MANY_FORMS = {"Mad Science"}  # an event makes it an Attack, a Skill or a Power; the card file has one of them
