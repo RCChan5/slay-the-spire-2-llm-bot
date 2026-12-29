@@ -136,6 +136,8 @@ def known_ending(words: list[str]) -> str:
 
 BOSS_HP = 240  # no elite or normal enemy has as much
 ANY_NUMBER = re.compile(r"choose\s*any\s*number\s*of\s*cards?\s*to", re.I)
+DECK_COUNT = 0.912, 0.968, 0.0, 0.085  # around the deck icon; its number stands at 0.939, 0.057
+DECK_COUNT_SCALES = 2.0, 3.0
 COPY = re.compile(r"(?:choose|select)\s*(?:a|1)\s*cards?\s*to\s*(?:copy|duplicate)", re.I)
 
 
@@ -304,6 +306,8 @@ def looks_like_relic(tooltip: str) -> bool:
 
 
 class Bot:
+    counted = (-1, 0)  # (floor, tries) of the enlarged look at the deck count on the map
+    unsynced: dict = {}  # (cards on screen, cards tracked) -> how often the deck view did not settle it
     event_removed: tuple | None = None  # the event option that took a card out of the tracked deck
     live = livelog.OFF  # the records for a program that follows the game (livelog.py)
 
@@ -3152,8 +3156,27 @@ class Bot:
             last = sig
         return pages
 
+    def count_deck(self, img) -> int | None:
+        """The small number on the deck icon, read enlarged, on the map only. The look at the whole screen misses it there, so
+        in all runs of December 2026 the tracked deck was never put right, up to 3 cards short. Two sizes have to agree."""
+        floor, tries = self.counted
+        if floor == self.state.floor and tries >= 2:
+            return None
+        self.counted = self.state.floor, tries + 1 if floor == self.state.floor else 1
+        x0, x1, y0, y1 = DECK_COUNT
+        reads = [[int(t) for t, fx, fy in self.crop_read(img, x0, x1, y0, y1, scale)
+                  if re.fullmatch(r"\d{1,2}", t) and fx > 0.925 and fy > 0.035] for scale in DECK_COUNT_SCALES]
+        if any(len(r) != 1 for r in reads) or len({r[0] for r in reads}) != 1 or reads[0][0] < 3:
+            return None
+        self.counted = self.state.floor, 2
+        return reads[0][0]
+
     def sync_deck(self, screen_count: int) -> bool:
         """Open the deck view, read every card, and replace the tracked deck if the count matches."""
+        key = screen_count, len(self.state.deck.cards)
+        if self.unsynced.get(key, 0) >= 2:
+            return False  # looked twice already: it would cost seconds on every floor
+        self.unsynced = {**self.unsynced, key: self.unsynced.get(key, 0) + 1}
         self.say(f"deck: tracked {len(self.state.deck.cards)} cards, screen says {screen_count}; reading the deck view")
         for name in misread([c.name for c in self.state.deck.cards])[:max(0, len(self.state.deck.cards) - screen_count)]:
             self.state.deck.cards.remove(next(c for c in self.state.deck.cards if c.name == name))
@@ -3181,12 +3204,18 @@ class Bot:
         if len(cards) != screen_count:
             self.say(f"  deck view read {len(cards)} cards, not {screen_count}; tracked deck left as it was")
             return False
+        if "Unknown card" in names:
+            self.say("  deck view: a name was not read; tracked deck left as it was")
+            return False
         from .draft import DeckCard
         old = {c.name: c for c in self.state.deck.cards}
+        old_names = [c.name for c in self.state.deck.cards]
         self.state.deck.cards = [DeckCard(c.name, c.kind, c.text or (old[c.name].text if c.name in old else ""),
                                           old[c.name].cost if c.name in old else None) for c in cards]
         self.state.save()
-        self.say(f"  deck synced: {', '.join(names)}")
+        was = Counter(old_names)
+        self.say(f"  deck synced: {', '.join(names)}; new: {', '.join((Counter(names) - was).elements()) or 'none'}; "
+                 f"gone: {', '.join((was - Counter(names)).elements()) or 'none'}")
         return True
 
     # ---------- campfire
@@ -3290,6 +3319,7 @@ class Bot:
         self.room_unfinished, self.grid_tries, self.grid_pick = (-1, 0), (-1, "", 0), None
         self.unstick_before = (-1, [])
         self.boss_looks = {}
+        self.counted, self.unsynced = (-1, 0), {}
         self.loot_clicks = {}
         self.card_skipped, self.event_seen, self.last_room = False, None, ""
 
@@ -3879,6 +3909,8 @@ class Bot:
                     self.combat_step(img, lines, W, H)
                 pause(0.5)
             return False
+        if kind == "map" and self.play and bar.deck_count is None:
+            bar.deck_count = self.count_deck(img)
         if (kind == "map" and self.play and bar.deck_count is not None
                 and bar.deck_count != len(self.state.deck.cards) and self.synced_floor != self.state.floor):
             ok = self.sync_deck(bar.deck_count)  # a pause mid-sync raises before the floor is marked: it retries

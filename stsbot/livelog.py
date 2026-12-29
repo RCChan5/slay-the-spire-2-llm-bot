@@ -212,6 +212,7 @@ class LiveLog:
         self.started = False  # the first look: what a bot before this one left open is closed
         self.shown: str | None = None  # the enemies as last written
         self.turn: int | None = None
+        self.deck_read = False  # the deck's number of cards was read at this look
         self.turn_read = True  # False: the bot goes by counting, and the screen says something else
         self.raw: dict = {}  # the numbers of this look as they were read, before the bot puts them right by counting
         self.upgrades: set[int] = set()
@@ -403,7 +404,8 @@ class LiveLog:
             self._game_over()
             self.away = False
             return
-        if bar.deck_count is not None:
+        self.deck_read = bar.deck_count is not None
+        if self.deck_read:
             at["deck"] = bar.deck_count
         fight = self.s["fight"]
         if fight and kind not in ("combat", "enemy_turn", "unknown"):
@@ -510,9 +512,11 @@ class LiveLog:
         if t == "card_reward":
             if pick == "skip":
                 return True, "The cards were left behind."
+            if not gained.get("deck") and d.get("reads", 0) <= 3:
+                return None, f"{name} was chosen; the number of cards in the deck was not read again."
             if gained.get("deck") == 0:
                 return False, f"{name} did not come into the deck, which still has {now['deck']} cards."
-            return True, f"{name} was taken" + (f"; the deck now has {now['deck']} cards." if gained.get("deck") else ".")
+            return True, f"{name} was taken" + (f"; the deck now has {now['deck']} cards.")
         if t == "campfire":
             if pick == "rest":
                 return True, f"Rested: {gained['hp']} HP healed." if gained.get("hp", 0) > 0 else "Rested."
@@ -533,9 +537,10 @@ class LiveLog:
                 continue
             if key == "map:route" or key == "map:room" and kind == "unknown" and floor == d["floor"]:
                 continue  # a map that fades out is no room yet
-            if d["type"] == "card_reward" and d["pick"] not in (None, "skip") and self.s["at"].get("deck") == d["at"].get("deck") and d.get("looks", 0) < 3:
-                d["looks"] = d.get("looks", 0) + 1  # the card may still be on its way to the deck
-                continue
+            if d["type"] == "card_reward" and d["pick"] not in (None, "skip") and self.s["at"].get("deck") == d["at"].get("deck"):
+                d["looks"], d["reads"] = d.get("looks", 0) + 1, d.get("reads", 0) + self.deck_read
+                if d["reads"] <= 3 and d["looks"] <= 10:
+                    continue  # the card may still be on its way to the deck, or the number was not read again yet
             ok, happened = self._left(d)
             self._done(key, ok, happened)
             if key == "map:room" and ok and (r := self.s["open"].get("map:route")) and r["pick"] is not None:

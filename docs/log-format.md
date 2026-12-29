@@ -288,6 +288,7 @@ The question the model is answering now, for the dashboard. It is unchanged: rep
 |---|---|---|
 | Block and status numbers | small digits; block is sometimes shown but not read | null when the bar shows block without a readable number. A wrong digit cannot be told apart from a right one |
 | Numbers the bot puts right by counting: turn, block, statuses | it counts on where a number was missed, or seems wrong | null when the count differs from what was read, so `turn` can be null in a fight |
+| Whether a chosen card came into the deck | the deck's number of cards is not read on every screen | `ok` null when it was not read again soon after |
 | Status names | icons only; the name needs a tooltip | `name` null |
 | An enemy's intent | damage numbers, other enemies or effects can cover it | null; never the number the bot itself assumes |
 | Who hurt the player, and how much each | the game shows only the HP that is left | `sure` false or a `damage` of null |
