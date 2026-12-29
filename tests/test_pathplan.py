@@ -165,6 +165,10 @@ check("no way around the elite: still a route, and it says so", (len(only), "TOO
 check("two fights at 20/86 before the campfire are deadly", pp.facts(act3, [7, 1, 2], pp.State(3, 20, 86, 9, True)).deadly, True)
 check("less HP than planned, an elite ahead: re-plan", [pp.should_replan(pp.State(3, hp, 86, 9, True), pp.State(3, 60, 86, 9, True),
       "enemy", ["enemy", "elite"]) for hp in (50, 58)], ["too little HP for the elite ahead", None])
+two = [pp.Route([], [{"E": "enemy", "R": "rest", "L": "elite", "?": "unknown"}[k] for k in way]) for way in ("EE?RL??EL", "EE??LR?RL")]
+for r in two:
+    pp.expect(r, pp.State(2, 82, 82, 333, True))
+check("the second elite too: a campfire between them", [(r.elite_hp, r.later_hp) for r in two], [(0.96, [0.44]), (0.66, [0.91])])
 pp.ideas.off.add("elitehp")
 check("switched off: as before", elite(20), True)
 pp.ideas.off.discard("elitehp")

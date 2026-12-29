@@ -70,6 +70,7 @@ class Route:
     fights_before_rest: int = 0  # normal fights before the first campfire
     elites_before_rest: int = 0
     elite_hp: float | None = None  # expected share of HP on arrival at the first elite
+    later_hp: list[float] = field(default_factory=list)  # and at the ones after it
     deadly: bool = False  # the fights before the first campfire or elite cost more HP than there is
     score: float = 0.0
     notes: list[str] = field(default_factory=list)
@@ -93,7 +94,8 @@ class Route:
             facts.append("no campfire")
         if self.elite_hp is not None and ideas.on("elitehp"):
             facts.append(f"about {self.elite_hp:.0%} HP on arrival at the first elite" + (
-                f" (TOO LITTLE: no elite was won with less than {ELITE_MIN:.0%})" if self.elite_hp < ELITE_MIN else ""))
+                f" (TOO LITTLE: no elite was won with less than {ELITE_MIN:.0%})" if self.elite_hp < ELITE_MIN else "")
+                         + "".join(f", {hp:.0%} at the next" for hp in self.later_hp))
         return f"{seq}\n   {'; '.join(facts)}"
 
 
@@ -125,13 +127,17 @@ def routes_from(nodes: list[Node], starts: list[int]) -> list[list[int]]:
 
 
 def expect(r: Route, st: State) -> None:
-    """The HP to expect at the first elite, from what fights have cost on average and the user's 75% campfire rule."""
+    """The HP to expect at each elite, from what fights have cost on average and the user's 75% campfire rule."""
     hp = st.hp / max(1, st.max_hp)
     healed = False
     for k in r.kinds:
         if k == "elite":
-            r.elite_hp = round(hp, 2)
-            return
+            if r.elite_hp is None:
+                r.elite_hp = round(hp, 2)
+            else:
+                r.later_hp.append(round(hp, 2))
+            healed = True  # what kills on the way to the first elite counts as deadly, the route is planned again after it
+            hp = max(hp - ELITE_COST.get(st.act, 0.41), 0.05)
         if k == "enemy":
             hp -= FIGHT_COST.get(st.act, 0.18)
             r.deadly |= hp <= 0 and not healed
@@ -247,9 +253,9 @@ def score(r: Route, st: State) -> Route:
             notes.append("an elite before healing")
     # An elite that is reached too weak ends the run, whatever it would have given (floor 42, 2026-12-29: 35/86 HP).
     if ideas.on("elitehp") and r.elite_hp is not None:
-        short = ELITE_BAD.get(st.act, 0.66) - r.elite_hp
-        if short > 0:
-            s -= 60.0 * short
+        bad = ELITE_BAD.get(st.act, 0.66)
+        s -= 60.0 * max(0.0, bad - r.elite_hp)
+        s -= 30.0 * sum(max(0.0, bad - hp) for hp in r.later_hp)  # less sure, and planned again before it
         if r.elite_hp < ELITE_MIN:
             notes.append(f"about {r.elite_hp:.0%} HP at the first elite")
     # Pivots: an out after the first elite (hard constraint 3).
