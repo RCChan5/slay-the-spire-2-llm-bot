@@ -229,6 +229,10 @@ have.cards.append(_DC("Inflame+", "Power", "Gain 3 Strength.", 1))
 answers[:] = [{"option": 1, "reason": "free removal"}, {"option": 2, "reason": "keep Inflame"}]
 check("a good card taken away is asked about again (Slippery Bridge, 2026-12-29)",
       brain.decide_event("Slippery Bridge", "", bridge, have, 40, "Strike", 60, 80, 119, 0).option, 1)
+pearl = [Option("Cursed Pearl", "Receive Greed. Gain 333 Gold.", 0, 0), Option("Precise Scissors", "Gain 40 Gold.", 0, 0)]
+check("a curse for gold, until a learned rule says never", [best_option(pearl, 80, 80, rules=r)[0] for r in (
+    [], ["Never take Greed or accept Clumsy for gold or a relic."], ["Never take Clumsy."])], [0, 1, 0])
+check("a curse that is not read makes it free gold", best_option([Option("Cursed Pearl", "Receive . Gain 333 Gold.", 0, 0)], 80, 80)[1][0][0], 7.4)
 check("and costs something by the rules too", best_option([Option(t, x, 0, 0) for t, x in bridge], 60, 80, [d.name for d in have.cards])[0], 1)
 check("which cards an option takes", [gives_up(x, ["Strike", "Bash", "Inflame+"]) for x in (
     "Strike is removed from your Deck.", "Lose Bash. Obtain a Relic.", "Upgrade Bash.", "Lose 3 HP. Upgrade Inflame+.")], [[], ["Bash"], [], []])

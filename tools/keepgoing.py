@@ -60,6 +60,7 @@ DISK_GB = 15.0  # free
 MEMORY, TO_START = 35.0, 55.0  # below the first the bot is stopped, and it is started only above the second
 TOO_LITTLE = 12.0  # the bot is stopped even in the middle of a fight
 MEMORY_AGAIN = 20 * MIN
+REVIEW = 8 * MIN  # a review takes 1 to 3 minutes
 NO_NEWS = re.compile(r"unstick|nothing changed|ding|saved shots/|screen: |paused|stopped|the screen changed|found |main menu|"
                      r"note: |review|game over|mode: |character: |this screen needs|the game is paused|status icon|enemy: ")
 TROUBLE = re.compile(r"unstick|ding: stuck|this screen needs you|stopped: .*(did not|go away|not getting)")
@@ -83,6 +84,7 @@ class Facts:
     allowed: bool = True  # macOS lets this process see the screen and use the mouse
     free_gb: float = 999.0
     free_memory: float = 100.0
+    reviewing: bool = False  # the lessons of the run that ended are being written
 
 
 def fight_state(text: str) -> tuple | None:
@@ -151,7 +153,7 @@ class Keeper:
                 return "end", "the game is closed"
             return "", ""
         fighting = f.running and any(re.match(r"(\d\d:\d\d:\d\d )?turn \d", l) for l in f.lines[-6:])
-        if f.free_memory < (TOO_LITTLE if fighting else MEMORY) and (self.memory is None or now - self.memory > MEMORY_AGAIN):
+        if f.free_memory < (TOO_LITTLE if fighting or f.running and f.reviewing else MEMORY) and (self.memory is None or now - self.memory > MEMORY_AGAIN):
             self.memory = self.progress = now
             return "memory", f"only {f.free_memory:.0f}% of memory free"
         if f.running and f.state == "paused":
@@ -233,7 +235,7 @@ def facts(now: float) -> Facts:
     locked, allowed = mac_session() if sys.platform == "darwin" else (False, True)
     return Facts(running, state.get("state", ""), state.get("why", ""), (read_says(running) or {}).get("lines", []),
                  run.get("floor") or 0, (run.get("hp"), run.get("gold")), pointer, game, crashed, held(now), locked, allowed,
-                 shutil.disk_usage(ROOT).free / 1e9, free_memory())
+                 shutil.disk_usage(ROOT).free / 1e9, free_memory(), now - (run.get("review_at") or 0) < REVIEW)
 
 
 def crash_report(now: float, folder: Path = Path.home() / "Library/Logs/DiagnosticReports") -> bool:

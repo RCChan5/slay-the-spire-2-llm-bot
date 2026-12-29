@@ -118,6 +118,8 @@ check("little memory: the model is unloaded, not every ten seconds",
 check("in a fight the bot is only stopped once almost none is left",
       [Keeper(0).look(0, Facts(lines=["turn 2  HP 60/80  enemies [40/60 intent 5]", "  LLM: Strike"], free_memory=n))[0] for n in (26, 10)],
       ["", "memory"])
+check("nor while the lessons are written", [Keeper(0).look(0, Facts(lines=["review: reading the run"], free_memory=33, reviewing=r))[0]
+      for r in (True, False)], ["", "memory"])
 tmp = Path(tempfile.mkdtemp())
 (tmp / kg.HOLD).write_text(json.dumps({"until": 1000}))
 (tmp / "installing.json").write_text(json.dumps({"t": 2000}))
@@ -285,6 +287,29 @@ SINGLE, PICK = ("main_menu", ["Singleplayer", "Multiplayer"]), ("char_select", [
 check("only a run begun through Singleplayer by the bot is a solo run", [embarks(SINGLE, ("mode_select", ["Standard"]), PICK),
       embarks(PICK), embarks(("main_menu", ["Multiplayer"]), PICK), embarks(SINGLE, PICK, mapping="teammates"),
       embarks(SINGLE, PICK, took_over=True)], [True, False, False, False, False])
+
+
+def reviews(*ends):
+    """Bots started one after the other on the game over screen: how many reviews began, and whether the run counts as reviewed."""
+    s, began = NS(reviewed=False, review_tries=0, review_at=0.0, deck=NS(cards=[]), build="", save=lambda: None), []
+
+    def review(*a, **k):
+        began.append(s.review_at > 0 and not s.reviewed)
+        if ends[len(began) - 1]:
+            raise ends[len(began) - 1]
+    botmod.review_last_run = review
+    for _ in ends:
+        b = botmod.Bot.__new__(botmod.Bot)
+        b.state, b.say, b.live = s, lambda *a: None, NS(lessons=lambda *a: None)
+        try:
+            s.reviewed or b.learn(False)
+        except KeyboardInterrupt:
+            pass
+    return began, s.reviewed
+
+
+check("a review that was cut off is done once more", reviews(KeyboardInterrupt(), None, None), ([True, True], True))
+check("a review that fails is not", reviews(ValueError(), None), ([True], True))
 
 print(f"test_keepgoing: {passed} passed, {failed} failed")
 raise SystemExit(failed > 0)

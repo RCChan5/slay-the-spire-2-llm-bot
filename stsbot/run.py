@@ -69,6 +69,8 @@ class Run:
     drawn_images: list = field(default_factory=list)  # pictures drawn this run (no repeats until all used)
     drawn_floors: list = field(default_factory=list)  # floors whose fresh map got a picture
     reviewed: bool = False  # the LLM wrote this run's lessons (after it ended)
+    review_tries: int = 0  # reviews begun: one that was cut off is done once more
+    review_at: float = 0.0  # when the review that is running now began, else 0
     act: int = 1
     route: list = field(default_factory=list)  # the planned rooms this act: [{"kind", "x", "y"}] in map coordinates
     route_pos: int = 0  # how many planned rooms have been entered
@@ -89,7 +91,8 @@ class Run:
                                         "drawn_images": self.drawn_images, "drawn_floors": self.drawn_floors,
                                         "hp": self.hp, "max_hp": self.max_hp, "gold": self.gold,
                                         "build": self.build, "build_floor": self.build_floor,
-                                        "reviewed": self.reviewed, "act": self.act, "route": self.route,
+                                        "reviewed": self.reviewed, "review_tries": self.review_tries,
+                                        "review_at": self.review_at, "act": self.act, "route": self.route,
                                         "route_pos": self.route_pos, "route_hp": self.route_hp,
                                         "route_gold": self.route_gold, "route_map": self.route_map,
                                         "act_fights": self.act_fights, "act_elites": self.act_elites,
@@ -107,6 +110,7 @@ class Run:
             r.hp, r.max_hp, r.gold = d.get("hp", 0), d.get("max_hp", 0), d.get("gold", 0)
             r.build, r.build_floor = d.get("build", "flexible"), d.get("build_floor")
             r.reviewed = d.get("reviewed", False)
+            r.review_tries, r.review_at = d.get("review_tries", 0), d.get("review_at", 0.0)
             r.act, r.route, r.route_pos = d.get("act", 1), d.get("route", []), d.get("route_pos", 0)
             r.route_hp, r.route_gold = d.get("route_hp", 0), d.get("route_gold", 0)
             r.route_map = d.get("route_map", [])
@@ -161,7 +165,7 @@ class Run:
                 self.deck = Deck.starter(self.character, self.ascension)
                 self.drawn_images, self.drawn_floors = [], []
                 self.build, self.build_floor = "flexible", None
-                self.reviewed = False
+                self.reviewed, self.review_tries, self.review_at = False, 0, 0.0
                 self.notes = Notes()
                 self.act, self.act_floor, self.route, self.route_pos, self.route_map = 1, 0, [], 0, []
                 note = f"new run (floor {bar.floor} after {self.floor}); deck reset to the starter deck"
@@ -180,7 +184,7 @@ class Run:
         self.version = VERSION
         self.drawn_images, self.drawn_floors = [], []
         self.build, self.build_floor = "flexible", None
-        self.reviewed = False
+        self.reviewed, self.review_tries, self.review_at = False, 0, 0.0
         self.notes = Notes()
         self.act, self.act_floor, self.route, self.route_pos, self.route_map = 1, 0, [], 0, []
         self.save()

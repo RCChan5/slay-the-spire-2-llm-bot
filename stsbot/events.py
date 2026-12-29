@@ -151,8 +151,13 @@ def read_options(lines: list[Line], W: int, H: int, region=(0.24, 0.8, 0.6, 0.97
 
 
 def best_option(options: list[Option], hp: int, max_hp: int,
-                deck_names=()) -> tuple[int | None, list[tuple[float, list[str]]]]:
+                deck_names=(), rules=()) -> tuple[int | None, list[tuple[float, list[str]]]]:
+    """rules: the learned rules; one that says never to take a curse weighs more than the gold that comes with it."""
     vals = [option_value(f"{o.title} {o.text}", hp, max_hp) for o in options]
+    for i, o in enumerate(options):
+        if never := [c for c in curses_in(o.text) if any(re.search(rf"\b(?:never|avoid|refuse|do not|don't)\b[^.]*\b{re.escape(c)}\b", r, re.I)
+                                                         for r in rules)]:
+            vals[i] = round(vals[i][0] - 9.0, 2), vals[i][1] + ["a learned rule says never " + ", ".join(never)]
     for i, o in enumerate(options):
         if lost := gives_up(o.text, deck_names):
             vals[i] = round(vals[i][0] - 9.0 * len(lost), 2), vals[i][1] + ["gives up " + ", ".join(lost)]

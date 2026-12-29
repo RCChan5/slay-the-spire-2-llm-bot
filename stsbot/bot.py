@@ -42,7 +42,7 @@ from .potions import (belt_slots, belt_visible, choose_potion, filled_slots, fro
 from . import potions as pots
 from . import context as cx
 from . import llm
-from .review import review_last_run
+from .review import learned_rules, review_last_run
 from .mapfull import team_mark
 from .ding import ding
 from .devshots import ShopCapture
@@ -2982,20 +2982,13 @@ class Bot:
             text = " ".join(l.text for l in lines)
             self.say(f"game over screen: {text[:120]}")
             won = bool(re.search(r"\bvictory\b", text, re.I))
-            if not self.state.reviewed:  # once per run, also when the bot is started again on this screen
+            if not self.state.reviewed and not self.state.review_tries:  # once per run, also when the bot is started again on this screen
                 self.log(kind="game_over", floor=self.state.floor, hp=self.state.hp, deck=len(self.state.deck.cards),
                          won=won, version=VERSION, off=sorted(ideas.off))
                 runlog.add(self.state, won)
             if self.use_llm and not self.state.reviewed:
                 # The user's rule: after every run (death or win) the LLM learns from the log.
-                self.state.reviewed = True
-                self.state.save()
-                try:
-                    review_last_run([d.name for d in self.state.deck.cards], self.state.build, won, say=self.say,
-                                    tell=self.live.lessons)
-                except Exception as e:  # a failed review never stops the bot
-                    self.say(f"review failed: {e}")
-                self.live.lessons(None)  # does nothing if they have been written
+                self.learn(won)
             if self.click_line(lines, W, H, list(GAME_OVER_BUTTONS)) is None:
                 self.guard()
                 inputs.click(self.win, 0.5, 0.9)  # most game-over screens go on with a click
@@ -3009,14 +3002,22 @@ class Bot:
         clicked through it): review it now, before its deck and build are reset."""
         if not self.use_llm or self.state.reviewed or self.state.floor < 2:
             return
-        self.state.reviewed = True
-        self.state.save()
         self.say(f"review: the run that ended on floor {self.state.floor} was not reviewed yet; reviewing it now")
-        try:
-            review_last_run([d.name for d in self.state.deck.cards], self.state.build, None, say=self.say,
-                            previous=previous, tell=self.live.lessons)
-        except Exception as e:  # a failed review never stops the bot
-            self.say(f"review failed: {e}")
+        self.learn(None, previous)
+
+    def learn(self, won: bool | None, previous: bool = False):
+        """The review of the run that ended. It counts as done when it has come to its end: one that was cut off (the bot was
+        stopped for memory in its first seconds, 2026-12-29) is done again by the next bot, but only once."""
+        s = self.state
+        if s.review_tries < 2:
+            s.review_tries, s.review_at = s.review_tries + 1, time.time()
+            s.save()
+            try:
+                review_last_run([d.name for d in s.deck.cards], s.build, won, say=self.say, previous=previous, tell=self.live.lessons)
+            except Exception as e:  # a failed review never stops the bot
+                self.say(f"review failed: {e}")
+        s.reviewed, s.review_at = True, 0.0
+        s.save()
         self.live.lessons(None)  # does nothing if they have been written
 
     def neow_step(self, img, W, H) -> bool:
@@ -3037,11 +3038,15 @@ class Bot:
         if len(opts_white) == len(opts):
             for o, w in zip(opts, opts_white):
                 o.text = f"{w.text} | {o.text}"
+        for o in opts:  # a red curse name can be missed: run 3 of 2026-12-29 took Greed as if it were free gold
+            known = cx.relic(o.title, o.text) if cx.available() else None
+            if known and known.get("text"):
+                o.text += f" | {known['text']}"
         (ROOT / "shots").mkdir(exist_ok=True)
         cv2.imwrite(str(ROOT / "shots" / time.strftime("neow_%H%M%S.png")), img)
         if not opts:
             return False
-        i, vals = best_option(opts, self.state.hp or 1, self.state.max_hp or 1)
+        i, vals = best_option(opts, self.state.hp or 1, self.state.max_hp or 1, rules=learned_rules())
         for o, (v, why) in zip(opts, vals):
             self.say(f"  Neow: {o.title}: {o.text} => {v} {why}")
         self.say(f"  Neow: take {opts[i].title}")
