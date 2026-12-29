@@ -4,13 +4,16 @@ After every run review.py asks the LLM which stored rules the run's lessons say 
 kept for each rule in context/learned_rules/evidence.json. A rule moves under "## Permanent" in its file when
 - the lessons of BACKED different runs said it, and at least RATIO times as many as said the opposite,
 - the runs since it was written did not end clearly earlier than the runs before it (data/runs.jsonl), and
-- it does not tell the bot to commit early: the reviews said that again and again, against the player's guide.
+- it fits the player's guides and own rules. The reviews said several things again and again that do not: commit early, rest
+  only under 40% HP (the player's rule is 75%), a Block card before an AoE card. A rule to commit early or to rest at another
+  HP is refused here; about the others the LLM is asked once, with the guides, and only a clear yes counts.
 At most one rule per list and run, and at most MOST of a list, so that there is room to learn. Repetition is no proof: the
 same LLM writes the lessons. So a permanent rule goes back on trial when AGAINST runs contradict it and fewer back it
 meanwhile. The user can move, edit or delete lines by hand: the headings in the file decide.
 
     python -m stsbot.permanent                 # the rules with their evidence
-    python -m stsbot.permanent --add FILE      # make rules permanent by hand: {"general": {"<rule>": ["<run>", ...]}, "Strength": ...}
+    python -m stsbot.permanent --add FILE      # make rules permanent by hand: {"general": {"<rule>": ["<run>", ...]}, "Strength": ...,
+                                               # "refused": {"general": {"<rule>": "<why it never may be>"}}}
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ import time
 from pathlib import Path
 
 from . import ideas, llm, runlog
+from .campfire import REST_BELOW
 
 BACKED = 4
 RATIO = 3
@@ -31,6 +35,8 @@ RUNS_SINCE = 4  # so many finished runs with the rule before their floors are co
 RUNS_BEFORE = 20
 FLOORS_WORSE = 3
 PERMANENT, TRIAL = "## Permanent", "## On trial"
+RESTS = re.compile(r"\b(?:rest|heal|smith|upgrade)\w*\b", re.I)
+PERCENT = re.compile(r"(\d+)\s*%")
 OPTIONS = {**llm.OPTIONS, "num_predict": 600}
 EARLY = re.compile(r"\bcommit\w*\b[^.;]*\b(?:early|by (?:floor|act)|floors? \d)", re.I)
 
@@ -41,6 +47,18 @@ whether a lesson says the same thing, says the opposite, or neither.
 A rule that no lesson is about goes in neither list. Most rules usually go in neither.
 
 Reply with JSON only: {"backed": [<number>, ...], "against": [<number>, ...]}"""
+
+
+GUIDE_SYSTEM = """A bot plays Slay the Spire 2 by its player's guides. A rule it learned by itself is about to become permanent.
+Compare it with every line of the guides that is about the same thing. It does not fit when a guide says otherwise: another
+order (which card to take, upgrade or remove first), another number, another time, or a card or play that a guide advises
+against. Where the player's own rules and the guides differ, the player's own rules count. A rule about something the
+guides do not mention fits.
+
+Reply with JSON only: {"line": "<the guide's line that comes closest, or empty>", "fits": true or false, "why": "<one short sentence>"}"""
+OWN_RULES = f"""- At campfires, rest below {REST_BELOW:.0%} of max HP and upgrade above it.
+- Commit to a build only once its "Commit when" line is met, never by a deadline.
+- With energy left and enough Block, play Powers first, above all early in a fight."""
 
 
 def _review():
@@ -136,8 +154,25 @@ def runs_got_worse(since: str, build: str | None = None) -> bool:
     return bool(before) and len(after) >= RUNS_SINCE and sum(after) / len(after) < sum(before) / len(before) - FLOORS_WORSE
 
 
+def guide_problem(rule: str, build: str | None = None) -> str | None:
+    """Why the rule goes against the player's guides or own rules; "" if it fits, None if the LLM gave no usable answer."""
+    if EARLY.search(rule):
+        return "the player commits only once the build's \"Commit when\" line is met"
+    if RESTS.search(rule) and "HP" in rule and any(int(p) != round(REST_BELOW * 100) for p in PERCENT.findall(rule)):
+        return f"the player's rule is to rest below {REST_BELOW:.0%} HP"
+    from . import context as cx
+    guides = cx.overview_text() + ("\n\n" + cx.build_guide(build) if build else "")
+    if not guides.strip():
+        return None
+    ans = llm.ask(GUIDE_SYSTEM, f"The player's own rules:\n{OWN_RULES}\n\nThe guides:\n{guides}\n\nThe learned rule"
+                  + (f" (for the {build} build)" if build else "") + f":\n{rule}", kind="rule against guide", options=OPTIONS)
+    if not isinstance(ans, dict) or type(ans.get("fits")) is not bool:
+        return None
+    return "" if ans["fits"] else str(ans.get("why") or "it goes against the guide")
+
+
 def earned(rule: str, e: dict, build: str | None = None) -> bool:
-    return (len(e["backed"]) >= BACKED and len(e["backed"]) >= RATIO * len(e["against"]) and not EARLY.search(rule)
+    return (len(e["backed"]) >= BACKED and len(e["backed"]) >= RATIO * len(e["against"])
             and not runs_got_worse(e["since"], build))
 
 
@@ -171,9 +206,15 @@ def after_run(run: str, lessons: list[str], old: dict, new: dict) -> tuple[dict,
             fixed[b].remove(r)
             mine[r]["backed"] = []  # it has to earn its place anew
             notes.append(f"On trial again: {r} ({AGAINST} runs spoke against it)")
-        ready = [r for r in kept if r not in fixed[b] and earned(r, mine[r], b)]
+        ready = [r for r in kept if r not in fixed[b] and not mine[r].get("refused") and earned(r, mine[r], b)]
         if ready and len(fixed[b]) < most(b):
             best = max(ready, key=lambda r: len(mine[r]["backed"]) - len(mine[r]["against"]))
+            if (why := guide_problem(best, b)) is None:
+                continue  # asked again after the next run
+            if why:
+                mine[best]["refused"] = why
+                notes.append(f"Not permanent: {best} ({why})")
+                continue
             fixed[b].append(best)
             notes.append(f"Permanent now: {best} (said again after {len(mine[best]['backed'])} runs)")
     _save(ev)
@@ -183,7 +224,14 @@ def after_run(run: str, lessons: list[str], old: dict, new: dict) -> tuple[dict,
 def add(wanted: dict) -> list[str]:
     """Makes rules permanent by hand, with the runs that back them. A full list loses its last rules on trial."""
     review, ev, notes = _review(), evidence(), []
+    for name, given in wanted.get("refused", {}).items():
+        for r, why in given.items():
+            new = {"since": time.strftime("%Y-%m-%dT%H:%M:%S"), "backed": [], "against": []}
+            ev.setdefault(name, {}).setdefault(r, new)["refused"] = why
+            notes.append(f"{name}: never permanent: {r} ({why})")
     for name, given in wanted.items():
+        if name == "refused":
+            continue
         b = None if name == "general" else name
         have = review.stored_rules(b)
         fixed = list(dict.fromkeys(rules(b) + list(given)))
@@ -212,7 +260,8 @@ def main() -> None:
         fixed = rules(b)
         for r in _review().stored_rules(b):
             e = ev.get(_key(b), {}).get(r, {"backed": [], "against": []})
-            print(f"{_key(b):13} {'PERMANENT' if r in fixed else 'on trial':9} {len(e['backed']):2} for {len(e['against'])} against  {r}")
+            print(f"{_key(b):13} {'PERMANENT' if r in fixed else 'on trial':9} {len(e['backed']):2} for {len(e['against'])} against  {r}"
+                  + (f"  (never permanent: {e['refused']})" if e.get("refused") else ""))
 
 
 if __name__ == "__main__":

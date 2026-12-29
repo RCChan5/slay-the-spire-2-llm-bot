@@ -22,6 +22,7 @@ tmp = Path(tempfile.mkdtemp())
 review.LESSONS_FILE, review.RULES_DIR, review.OLD_RULES_FILE = tmp / "l.md", tmp / "learned_rules", tmp / "none.md"
 runlog.RUNS_FILE = tmp / "runs.jsonl"
 answers, asked = [], []
+real_problem, permanent.guide_problem = permanent.guide_problem, lambda rule, build=None: ""  # tested on its own below
 
 
 def fake_ask(system, user, *a, kind="", **k):
@@ -81,9 +82,28 @@ check("a mixed record is not enough", permanent.earned("X", {"since": "2027", "b
 
 # what repetition alone would get wrong
 e = {"since": "2027-01-10", "backed": list("123456"), "against": []}
-check("never one that commits early: the player's guide says otherwise",
-      [permanent.earned(r, e) for r in ("Commit to one build by floor 3-4 and skip the rest.", "Commit to a build early.",
-                                        "Commit to a build only once its \"Commit when\" line is met.")], [False, False, True])
+from stsbot import context as cx
+real_guide, cx.overview_text = cx.overview_text, lambda: "Act 1 needs, in this order: damage, AoE, Block."
+asked.clear()
+check("early commitment and another HP to rest at are refused without a question",
+      ([bool(real_problem(r)) for r in ("Commit to one build by floor 3-4 and skip the rest.", "Commit to a build early.",
+                                        "Smith by default at campfires; rest only when HP is under about 40%.")], asked), ([True] * 3, []))
+answers[:] = [{"fits": True}, {"fits": False, "why": "AoE comes first"}, {"fits": "yes"}, None]
+check("the others are held against the guide; no clear answer is no yes",
+      [real_problem(r) for r in ("Rest below 75% HP.", "Block before AoE.", "X", "X")], ["", "AoE comes first", None, None])
+check("the LLM gets the guide and the player's own rules", ("in this order: damage" in asked[0][1], "rest below 75%" in asked[0][1]), (True, True))
+cx.overview_text = lambda: ""
+check("without the guides none can be checked", real_problem("X"), None)
+cx.overview_text = real_guide
+review.write_rules(["R", "Q"], None, [])
+full = {"since": "2027-01-01", "backed": list("1234"), "against": []}
+for name, verdict, want, note in (("no answer: it waits", None, [], []), ("a rule against the guide is not made permanent", "why", [], ["Not permanent"]),
+                                  ("nor asked about again", "", [], [])):
+    if verdict != "":
+        permanent._save({"general": {"R": dict(full)}})
+    permanent.guide_problem = lambda rule, build=None, v=verdict: v
+    check(name, (one_run(20, None), permanent.rules()), (note, want))
+permanent.guide_problem = lambda rule, build=None: ""
 floors(*[(f"2027-01-0{i}", 33, "Strength") for i in range(1, 6)], *[(f"2027-01-1{i}", 17, "Strength") for i in range(1, 4)])
 check("three runs since it say nothing yet", permanent.earned("Never spread picks.", e), True)
 floors(*[(f"2027-01-0{i}", 33, "Strength") for i in range(1, 6)], *[(f"2027-01-1{i}", 17, "Strength") for i in range(1, 5)])
@@ -102,6 +122,8 @@ permanent._save({})
 permanent.add({"general": {"g3": ["2026-12-22"], "new one": ["2026-12-23", "2026-12-22"]}})
 check("added by hand", (permanent.rules(), len(review.stored_rules()), permanent.evidence()["general"]["new one"]["since"]),
       (["g3", "new one"], 15, "2026-12-22"))
+permanent.add({"refused": {"general": {"g5": "the guide says otherwise"}}})
+check("refused by hand", (permanent.evidence()["general"]["g5"]["refused"], permanent.rules()), ("the guide says otherwise", ["g3", "new one"]))
 p = review.rules_file()
 p.write_text(p.read_text(encoding="utf-8").replace("- g3\n", ""), encoding="utf-8")
 answers[:] = [{"general": ["g0"], "build": []}]
@@ -135,6 +157,12 @@ if "--live" in sys.argv:  # does the real model see what a lesson repeats and wh
                                   "Spend leftover energy on Block cards before passing when a big hit is coming.",
                                   "Never spread picks across Strength, AoE, draw and block, even before a build is chosen."])
     check("live: backed and contradicted", got, ({RULES[1], RULES[2]}, {RULES[0], RULES[4]}))
+    for rule, build, fits in (("Draft a real Block card before an AoE card in Act 1.", None, False),
+                              ("Strip Strikes first, then Defends, as soon as the build commits.", "Strength", False),
+                              ("Keep the deck at 15-20 cards by end of Act 1: take at least one removal per act.", None, True),
+                              ("Waterfall Giant explodes the turn after it hits 0 HP: keep Block ready.", None, True)):
+        why = real_problem(rule, build)
+        check(f"live: against the guides? {rule} [{why}]", why == "", fits)
 
 print(f"test_permanent: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
