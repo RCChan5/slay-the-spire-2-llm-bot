@@ -67,6 +67,13 @@ check("too expensive (Bash at 1 energy) is retried", (ch.source, c.hand[ch.actio
 answers[:] = [{"plan": [{"card": "Whirlwind"}]}, {"plan": [{"card": "Inflame"}]}]
 ch = brain.decide_fight(c, opts, [], [], best)
 check("two illegal answers: the simulator plays", ch.source, "simulator")
+answers[:] = [{"plan": [{"card": "Strike", "target": 1}, {"card": "Defend"}]}, {"plan": [{"card": "Defend"}]}]
+ch = brain.decide_fight(c, opts, [], [], best)  # 1 energy
+check("a plan that costs more than the energy is asked again", (c.hand[ch.action.card].name, "= 2 energy (Strike, Defend), but you have 1" in
+      brain._too_dear(c, [{"card": "Strike"}, {"card": "Defend"}], best), ch.tries[0]["refused"][:23]), ("Defend", True, "Your plan costs 1 + 1 ="))
+c.hand.append(card("Bloodletting", 0, "Lose 3 HP. Gain 2 Energy.", "Skill"))
+check("not with a card that gives energy", brain._too_dear(c, [{"card": "Bloodletting"}, {"card": "Strike"}, {"card": "Defend"}], best), "")
+c.hand.pop()
 
 answers[:] = [{"plan": [{"card": "Strike", "target": 9}]}]
 ch = brain.decide_fight(c, opts, [], [], best)
@@ -166,7 +173,9 @@ check("fight prompt has the incoming damage", "Incoming damage this enemy turn: 
       True)
 
 answers[:] = [{"plan": [{"card": "Defend"}, {"card": "Strike", "target": 2}], "reason": "block then hit"}]
+c.energy = 2
 ch = brain.decide_fight(c, opts, [], [], best)
+c.energy = 1
 check("the rest of the LLM plan is kept", ch.rest, [("Strike", 1)])
 a = brain.next_queued(c, ch.rest[0])
 check("a queued play still legal is used", (c.hand[a.card].name, a.target), ("Strike", 1))

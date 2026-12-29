@@ -623,6 +623,23 @@ def _power_left_out(c: Combat, plan: list, fallback: Plan) -> str:
             f"simulator's best turn plays it ({fallback.why}). Choose again, with {ours[0]} unless it would cost much HP now.")
 
 
+def _too_dear(c: Combat, plan: list, fallback: Plan) -> str:
+    """What to say about a plan that costs more than the energy, "" if it can be paid for. Its last cards would not be played: on
+    2026-12-29 (floor 21) Dark Embrace and Pillage took all 3 energy, and the Defend that was to block 15 was never paid for."""
+    at = [_match_card(str(s["card"]), c, 99) for s in plan if isinstance(s, dict) and s.get("card")]
+    cards = [c.hand[i] for i in at if i is not None]
+    if any(h.x_cost or h.cost is None or not h.effects or h.effects.energy or h.effects.attack_energy or h.effects.next_free
+           or re.search(r"\bfree\b|\bcosts? (0|less)\b|\benergy\b", h.effects.text, re.I) for h in cards):
+        return ""
+    total = sum(h.cost for h in cards)
+    if total <= c.energy:
+        return ""
+    best = ", ".join(c.hand[a.card].name for a in fallback.actions)
+    return (f"\n\nYour plan costs {' + '.join(str(h.cost) for h in cards)} = {total} energy ({', '.join(h.name for h in cards)}), "
+            f"but you have {c.energy}: its last cards would not be played." + (f" The simulator's best turn is: {best}." if best else "")
+            + " Choose again, only cards you can pay for together, and count the block without the ones you leave out.")
+
+
 def _wasted_block(c: Combat, e) -> bool:
     """A card that only gives block, played when no damage is coming and an attack could be played instead."""
     if e is None or not e.block or c.coming > 0:  # three Infections in hand are damage too (run 24 died by 1 HP)
@@ -772,6 +789,8 @@ def _fight_answer(c: Combat, ans, fallback: Plan, attempt: int, potions) -> tupl
                 return None, turn
             if attempt == 0 and (power := _power_left_out(c, plan, fallback)):
                 return None, power
+            if attempt == 0 and (dear := _too_dear(c, plan, fallback)):
+                return None, dear
             alive = [j for j, en in enumerate(c.enemies) if en.hp > 0]
             t = None
             if e is not None and e.needs_target and alive:
