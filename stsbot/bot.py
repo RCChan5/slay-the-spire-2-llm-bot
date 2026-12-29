@@ -305,6 +305,16 @@ def looks_like_relic(tooltip: str) -> bool:
     return len(re.findall(r"[A-Za-z]{2,}", tooltip)) >= 4 and "legend" not in tooltip.lower()
 
 
+def came_back(before: Combat | None, at_end: tuple | None, c: Combat) -> bool:
+    """Whether the player died in the enemies' turn and stands again, with half the HP at most: more HP than when the turn was
+    ended, or an attack that would have killed. (Run 3 of 2026-12-29: 1 HP, then 36 of 87, and Qwen4 counted on Lizard Tail
+    in every later fight.)"""
+    if before is None or not at_end or before.turn != c.turn - 1 or not c.max_hp or not 0 < c.hp <= c.max_hp / 2 + 1:
+        return False
+    hp, block = at_end[1], at_end[2]
+    return c.hp >= hp + 0.15 * c.max_hp or before.coming - block >= hp + 3
+
+
 MANY_FORMS = {"Mad Science"}  # an event makes it an Attack, a Skill or a Power; the card file has one of them
 
 
@@ -695,6 +705,10 @@ class Bot:
         more = (("Tender", self.watch.cards) if self.watch.tender else (),
                 (c.double_in == 0) + (self.watch.unmovable and not self.watch.guarded))
         return card.name, tuple(sorted((k, v) for k, v in c.statuses.items() if k in TEXT_STATUSES)), more
+
+    def relics_left(self) -> list[str]:
+        """The relics without those that work once and are used up: their icon stays on the bar."""
+        return [r for r in self.relics if r not in self.state.used_up]
 
     def forget_texts(self) -> None:
         self.text_cache.clear()
@@ -1915,6 +1929,10 @@ class Bot:
         self.watch.retains(c)
         self.watch.chains(c)
         self.fix_signs(c)
+        if came_back(self.last_fight if self.fighting else None, self.watch.at_end, c) and "Lizard Tail" in self.relics_left():
+            self.state.used_up.append("Lizard Tail")
+            self.state.save()
+            self.say("  Lizard Tail has saved the run; it works only once, so it does not count any more")
         if ideas.on("relics"):
             c.relics = relic_rules(self.relics)
         c.attacks, c.skills = self.watch.kinds["Attack"], self.watch.kinds["Skill"]
@@ -2024,7 +2042,7 @@ class Bot:
                     ch = simulator_choice(c, options[0], "clearly the best over the next turns")
                     llm.last.update(seconds=0.0, error="", tokens=0, wrote=0, first=0.0, load=0.0, asked=0, thought=0)
                 else:
-                    ch = decide_fight(c, options, names, self.relics, plan, new_cards, self.fight_build_plan(),
+                    ch = decide_fight(c, options, names, self.relics_left(), plan, new_cards, self.fight_build_plan(),
                                       potions, spend, belt_slots(img, self.state.ascension), len(belt), nudge,
                                       self.state.notes.fight_lines(), room=self.fight_kind(c),
                                       build=committed_build(self.state.build, self.state.build_floor),
@@ -2267,7 +2285,7 @@ class Bot:
         if self.use_llm:
             st = self.state
             lc = decide_pick(offers, st.deck, st.floor, st.build, st.build_floor, can_skip, st.hp or 1,
-                             st.max_hp or 1, ch.pick, self.relics, st.notes.run_lines())
+                             st.max_hp or 1, ch.pick, self.relics_left(), st.notes.run_lines())
             commits = lc.build != "flexible" and st.floor >= 4 and not st.build_floor  # also a build named before floor 4
             if lc.build != st.build or commits:
                 if lc.build != "flexible" and st.floor >= 4:
@@ -2664,7 +2682,7 @@ class Bot:
         pick, reason, source = 0, "the only relic" if len(relics) == 1 else "the first relic", "rules"
         if self.use_llm:
             ch = decide_relic(relics, st.deck, st.floor, st.build, st.build_floor, st.hp or 1, st.max_hp or 1,
-                              self.relics, place, st.notes.run_lines())
+                              self.relics_left(), place, st.notes.run_lines())
             pick, reason, source = ch.pick, ch.reason, ch.source
             if ch.build != st.build:
                 if ch.build != "flexible" and not st.build_floor:
@@ -3441,7 +3459,7 @@ class Bot:
         st.gold = gold
         slots = belt_slots(img, st.ascension)
         run = sh.ShopRun(gold, st.deck, st.hp or 1, st.max_hp or 1, st.floor, st.build, st.build_floor,
-                         list(self.relics), len(filled_slots(img, st.ascension)), slots,
+                         self.relics_left(), len(filled_slots(img, st.ascension)), slots,
                          st.act >= 3 and bool(st.route) and not any(r["kind"] in ("merchant", "shop") for r in st.route[st.route_pos:]))
         offered = {"card": [], "relic": [], "potion": [], "removal": []}
         for w in wares:

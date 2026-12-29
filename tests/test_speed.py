@@ -1019,5 +1019,12 @@ check("another card's text is not taken for its own", [botmod.other_cards_text("
 check("but Mad Science comes in several forms", botmod.other_cards_text("Mad Science", "Skill", "Gain 6 Block. Gain"), None)
 botmod.cx.available, botmod.cx.card, botmod.cx.proper_name = real
 
+# Lizard Tail was used up on turn 11 of the act 1 boss and counted on until the run ended (2026-12-29)
+def back(hp, block, coming, now, turn=5):
+    foe = _E(100, 190, 0.7, 0.7, coming, 1)
+    return botmod.came_back(_Combat(hp, 87, block, 0, 3, 4, [], [foe]), (4, hp, block, 0, [100]), _Combat(now, 87, 0, 3, 3, turn, [], [foe]))
+check("died and came back", [back(1, 5, 20, 36), back(40, 0, 50, 43), back(40, 0, 20, 20), back(30, 0, 0, 33), back(10, 20, 25, 5),
+      back(1, 5, 20, 36, turn=9)], [True, True, False, False, False, False])
+
 print(f"test_speed: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
