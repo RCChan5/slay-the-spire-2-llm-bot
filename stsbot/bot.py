@@ -2047,7 +2047,8 @@ class Bot:
                          seconds=round(llm.last["seconds"], 2), error=llm.last["error"], thinking=llm.last["think"],
                          gave_up=llm.last["gave_up"], prompt_tokens=llm.last["tokens"], wrote=llm.last["wrote"],
                          first=round(llm.last["first"], 2), load=round(llm.last["load"], 2),
-                         asked=llm.last["asked"], thought=llm.last["thought"], **beside)))
+                         asked=llm.last["asked"], thought=llm.last["thought"], energy=c.energy,
+                         rest=[x.name if isinstance(x, PotionStep) else x[0] for x in ch.rest], **beside)))
         self.live.card_made(c, first, *((ch.reason, ch.source) if self.use_llm else ()))
         self.lap("think", time.time() - t0)
         t0 = time.time()
