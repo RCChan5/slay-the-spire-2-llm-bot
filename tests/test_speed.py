@@ -782,6 +782,7 @@ check("else it is hovered, once", named("Hardened Shell Can only lose 20 more HP
 check("no tooltip: the enemy's own power", named("", n=7), ({"Hardened Shell": 7}, 2))
 check("no tooltip and a power of the player's cards: unknown", named("", looks="Demon Form", own=(), n=1)[0], {"?": 1})
 check("its last move gave it one", named("", looks="Demon Form", own=(), n=1, given=[("Intangible", 2)])[0], {"Intangible": 1})
+check("nor do enemies have Dexterity (Soul Fysh, 2026-12-29)", named("", looks="Dexterity", own=(), n=1, given=[("Intangible", 2)])[0], {"Intangible": 1})
 check("the tooltip says it is one all the same", named("Minion Leaves with its leader.", own=(), n=1), ({"Minion": 1}, 1))
 check("nothing in question: no hover", named("", looks="Minion", own=("Minion",), n=1), ({"Minion": 1}, 0))
 

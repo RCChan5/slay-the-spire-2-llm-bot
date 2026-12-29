@@ -34,6 +34,10 @@ PLAYERS = frozenset(("Rupture", "Demon Form", "Feel No Pain", "Dark Embrace", "C
                      "Crimson Mantle", "Aggression", "Hellraiser", "Juggling", "Inferno", "Pyre", "Stampede", "Unmovable",
                      "Vicious", "Cruelty", "Barricade", "Rage"))
 
+# On enemies only The Forgotten's Dexterity is real. Soul Fysh's Intangible passed for it in turns 5, 10 and 15, and attacks were
+# wasted on it (2026-12-29).
+NOT_FOES = PLAYERS | {"Dexterity"}
+
 # Reptile Trinket, Setup Strike, shackles: an icon beside the one of Strength, which already has the amount in it. Named
 # Strength as well it counted twice, and on an enemy as a gain instead of a loss.
 PASSING = re.compile(r"\b(gain|lose)s?\s*(?:\d+\s*)?(Strength|Dexterity)\s*until", re.I)

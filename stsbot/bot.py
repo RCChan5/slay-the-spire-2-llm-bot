@@ -73,7 +73,7 @@ from .route import RunInfo, choose_room
 from .run import Run, read_top_bar
 from .screen import (DIGITS, FRAC, INTENT, Card, Combat, Enemy, Offer, assign_intents, join_text, parse_intent_tooltip,
                      last_row, read_card_choice, read_combat, screen_kind, settle_slots, without_campfire)
-from .status import PLAYERS, StatusBook, icon_center, name_from_tooltip, red_icon
+from .status import NOT_FOES, StatusBook, icon_center, name_from_tooltip, red_icon
 from .window import GameWindow, bring_to_front, find_game, find_settled, grab, is_foreground
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -909,10 +909,12 @@ class Bot:
                     who.statuses[giant.POWER] = n  # the only number of this boss that gets so high
                     continue
                 name = looks = self.statuses.identify(img, fx, fy)
-                if looks is not None and who is not c and looks in (never := self.not_its_own(who)):
+                never = frozenset()
+                if looks is not None and who is not c and looks in (alien := self.not_its_own(who)):
+                    never = alien & NOT_FOES
                     # The Skulking Colony's Hardened Shell passed for Minion, Intangible for Demon Form, and hits were wasted on
                     # both (run 23). Go by the other pictures, else hover it as a new icon.
-                    name = self.statuses.identify(img, fx, fy, but=never)
+                    name = self.statuses.identify(img, fx, fy, but=alien)
                 if name is None and self.play and not self.statuses.is_unknown(img, fx, fy):
                     ix, iy = icon_center(fx, fy)
                     where = (ix - 0.3, ix + 0.3, iy - 0.35, iy + 0.12)
@@ -946,7 +948,7 @@ class Bot:
                     name = same[0] if len(same) == 1 else None
                     if name is None and looks is not None:  # it looks like a power it cannot have: the one of its own not seen yet
                         left = [p for p in powers if p not in who.statuses]
-                        name = left[0] if len(left) == 1 else looks if looks not in PLAYERS else None
+                        name = left[0] if len(left) == 1 else looks if looks not in never else None
                 if name in STATUS_CAP and n > STATUS_CAP[name] and not (who is c and self.watch.for_good(name, n, [
                         cx.monster(m) if (m := self.name_cache.get((round(e.x, 2), e.max_hp))) and cx.available() else None
                         for e in c.enemies])):
@@ -1381,7 +1383,7 @@ class Bot:
         if m:
             own |= set(self.monster_powers(e)) | {q.get("power") for v in m.get("moves") or [] for q in v.get("effects") or []
                                                   if isinstance(q, dict)}
-        return (PLAYERS | (cx.starting_powers() if m else frozenset())) - own - COMMON
+        return (NOT_FOES | (cx.starting_powers() if m else frozenset())) - own - COMMON
 
     def power_amounts(self, e) -> list[tuple[str, int]]:
         """(name, amount) of the powers this enemy starts with."""
