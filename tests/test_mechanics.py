@@ -417,4 +417,25 @@ for energy, left in ((4, 2), (1, 0)):
     f.start_turn()
     check(f"Enthralled drawn with {energy} energy", (f.energy, "Enthralled" in f.hand), (left, energy < 2))
 
+# ---------- a Power early in a long fight: always compared, and always shown with its price (runs 8 and 11, 2026-12-30)
+form = card("Demon Form", 3, "At the start of your turn, gain 2 Strength.", "Power")
+twin = lambda: card("Twin Strike", 1, "Deal 7 damage twice.", "Attack")
+hand = [form, card("Breakthrough+", 1, "Lose 1 HP. Deal 15 damage to ALL enemies.", "Attack"), twin(), twin(), card("Rampage+", 1, "Deal 12 damage.", "Attack")]
+
+
+def compared(turn):
+    c = fight(hand, foe(183, 6, 2), foe(165, x=0.85), turn=turn, hp=37)
+    options = []
+    plan_turn(c, options=options)
+    return c, la.choices(c, options)
+
+
+has_form = lambda c, plans: any(c.hand[a.card].name == "Demon Form" for p in plans for a in p.actions)
+check("Demon Form is compared on turn 3, not on turn 6", [has_form(*compared(t)) for t in (3, 6)], [True, False])
+c, plans = compared(3)
+plans.sort(key=lambda p: has_form(c, [p]))
+plans = plans[:3] + plans[1:]  # it ranks behind the first four
+asked = brain.fight_prompt(c, plans, ["A", "B"], [])
+check("and shown behind the first four", (len(plans) > 4, "\n5. Demon Form" in asked or "\n6. Demon Form" in asked), (True, True))
+
 print(f"test_mechanics: {passed} passed, {failed} failed")

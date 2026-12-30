@@ -23,7 +23,7 @@ from .review import learned_rules
 from . import giant, ideas, llm
 from .cards import parse
 from .events import QUESTS, curses_in, gives_up, hidden
-from .lookahead import hand_stays, power_first
+from .lookahead import hand_stays, long_and_early, power_first
 from .planner import BEHIND, WITHER_EVERY, Action, Plan, describe, hp_cost, plan_with
 from .screen import Combat
 from . import shop as sh
@@ -521,7 +521,11 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
                       "cost the least HP in the end, also where it takes a little more damage now:"]
     else:
         lines += ["", "Simulator's best orders:"]
-    for k, p in enumerate(options[:4], 1):
+    shown = list(options[:4])
+    powers = [p for p in options if any(c.hand[a.card].effects and c.hand[a.card].effects.kind == "Power" for a in p.actions)]
+    if powers and long_and_early(c) and not any(p is q for p in powers for q in shown):
+        shown.append(powers[0])  # the user's rule is about Powers: Demon Form was compared, but its price was not shown (runs 8 and 11)
+    for k, p in enumerate(shown, 1):
         lines.append(f"{k}. {describe(c, p)}" + (f": {p.ahead}" if p.ahead else ""))
     return "\n".join(with_notes(lines, at, notes))
 
