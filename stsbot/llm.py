@@ -97,7 +97,13 @@ def ask(system: str, user: str, model: str | None = None, kind: str = "", option
         if quick:
             return _ask(system, user, model, kind, {**(options or OPTIONS), **QUICK}, images, False, 0, TIMEOUT)[0]
         room, limit = (REVIEW_THINK, REVIEW_TIMEOUT) if review else (THINK_TOKENS, TIMEOUT)
-        return _ask(system, user, model, kind, options, images, THINK.get(model), room, limit)[0]
+        ans, began = _ask(system, user, model, kind, options, images, THINK.get(model), room, limit)
+        if ans is None and review and began and not last["raw"].strip() and last["error"].startswith("not JSON"):
+            # All the room went into thinking (three of ten questions after runs 5 to 7): once more, straight to the answer.
+            if tell:
+                tell(f"  {kind}: only thoughts came ({last['wrote']} tokens, {last['stop'] or 'no reason given'}); asking again without thinking")
+            ans = _ask(system, user, model, kind + ", without thinking", {**options, **QUICK}, images, False, 0, limit)[0]
+        return ans
     finally:
         last["seconds"] = time.time() - t  # both tries
         busy += last["seconds"]
@@ -129,7 +135,7 @@ def _ask(system: str, user: str, model: str, kind: str, options: dict | None, im
     _write_live(entry)
     parts: list[str] = []
     shown = t
-    last.update(tokens=0, think=think or "", wrote=0, first=0.0, load=0.0, asked=len(system) + len(user), thought=0)
+    last.update(tokens=0, think=think or "", stop="", wrote=0, first=0.0, load=0.0, asked=len(system) + len(user), thought=0)
     try:
         with urllib.request.urlopen(req, timeout=limit) as r:
             for raw in r:
@@ -149,6 +155,7 @@ def _ask(system: str, user: str, model: str, kind: str, options: dict | None, im
                     _write_live(entry)
                 if chunk.get("done"):
                     last["tokens"] = chunk.get("prompt_eval_count") or 0
+                    last["stop"] = chunk.get("done_reason") or ""  # "length": it ran out of room
                     last["wrote"] = chunk.get("eval_count") or last["wrote"]
                     last["load"] = (chunk.get("load_duration") or 0) / 1e9
                     break

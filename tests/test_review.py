@@ -117,11 +117,11 @@ check("another build does not get it", review.learned_rules("Strength"), ["Kill 
 answers[:] = [{"summary": "Won.", "lessons": ["Barricade with Body Slam works"]}, None]
 review.review_last_run([], "", True, say=lambda m: None)
 check("a second run is appended", review.LESSONS_FILE.read_text(encoding="utf-8").count("## "), 2)
-check("no rules answer: old rules kept, new lesson goes to the run's build (from the log)", review.stored_rules("Barricade"),
-      ["Upgrade Body Slam first", "Barricade with Body Slam works"])
+check("no rules answer: the rules stay, and an unweighed lesson is no rule", review.stored_rules("Barricade"), ["Upgrade Body Slam first"])
+check("but it is in the lessons file", "Barricade with Body Slam works" in review.LESSONS_FILE.read_text(encoding="utf-8"), True)
 answers[:] = [{"general": [], "build": ["Only this"]}]
 check("an empty list in the answer keeps the old one", review.update_rules(["x"], "Barricade"),
-      {None: ["Kill Strength-scaling enemies fast"], "Barricade": ["Upgrade Body Slam first", "Barricade with Body Slam works", "Only this"]})
+      {None: ["Kill Strength-scaling enemies fast"], "Barricade": ["Upgrade Body Slam first", "Only this"]})
 answers[:] = [{"general": ["G"], "build": ["Not for this run"]}]
 check("a run without a build changes only the general list", review.update_rules(["x"]), {None: ["Kill Strength-scaling enemies fast", "G"]})
 answers[:] = [{"general": ["G", "Never use a potion only to free a slot"], "build": []}]

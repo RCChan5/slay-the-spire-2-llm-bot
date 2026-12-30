@@ -71,6 +71,10 @@ check("and says so", len(told), 2)
 check("Ollama silent: not asked twice", (ask(TimeoutError("timed out"), GOOD, careful=True), len(sent)), (None, 1))
 check("one wait stays below the dashboard's 'Stuck?'", max(llm.CAREFUL_TIMEOUT, llm.TIMEOUT) + 15 < now.STUCK, True)
 check("the window also holds light thinking", light["num_ctx"] >= 5500 + light["num_predict"], True)
+LONG = {**llm.OPTIONS, "num_predict": 1800}
+check("a review that ran out: once more without thinking", (ask(RAN_OUT, GOOD, options=LONG), [c["think"] for c in sent], len(told)), ({"ok": 1}, ["low", False], 1))
+check("a cut-off review answer is not empty: no second question", (ask([line(thinking="hm"), line('{"ok'), line(done=True)], GOOD, options=LONG), len(sent)), (None, 1))
+check("a fight question that ran out is not asked again here", (ask(RAN_OUT, GOOD), len(sent)), (None, 1))
 keep, llm.SLOW = llm.SLOW, -1
 check("a slow answer is mentioned, so the next wait starts anew", (ask(GOOD), told), ({"ok": 1}, ["  Qwen4 took 0 s"]))
 llm.SLOW = keep
