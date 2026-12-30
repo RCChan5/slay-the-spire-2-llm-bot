@@ -316,5 +316,8 @@ told = [brain.fight_prompt(sick(n), [], ["Wriggler"], []) for n in (0, 3)]
 check("and Qwen4 is told", [("Nothing is attacking" in t, "9 more at the end of this turn" in t) for t in told],
       [(True, False), (False, True)])
 
+check("a boss's card reward says that the act is over, others do not",
+      ["already beaten" in brain.pick_prompt(offers, deck, f, "flexible", None, True, 20, 80) for f in (16, 17, 33, 34)], [False, True, True, False])
+
 print(f"test_brain: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

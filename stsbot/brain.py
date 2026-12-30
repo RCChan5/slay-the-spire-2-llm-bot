@@ -871,6 +871,14 @@ def block_build_note(offers, deck, build: str, committed_at: int | None) -> str:
     return ""
 
 
+def act_over(floor: int) -> str:
+    """At the reward of an act's boss: Offering was refused at 20 HP "before the Matriarch", who was dead (2026-12-30)."""
+    if floor not in (17, 33):
+        return ""
+    return (f" The boss of act {1 if floor == 17 else 2} is already beaten, and the next act begins with healing: choose for the "
+            "whole next act, not by the HP left now.")
+
+
 def pick_prompt(offers, deck, floor: int, build: str, committed_at: int | None, can_skip: bool, hp: int, max_hp: int,
                 relics: list[str] = (), notes: list[str] = ()) -> str:
     guide = guide_for(build, committed_at, deck)
@@ -878,7 +886,7 @@ def pick_prompt(offers, deck, floor: int, build: str, committed_at: int | None, 
     rules = rules_for(build, committed_at, "cards")
     if rules:
         guide += "\n\nRules learned from past runs (follow them):\n" + "\n".join(f"- {r}" for r in rules)
-    lines = [guide, "", f"Floor {floor}. HP {hp}/{max_hp}.",
+    lines = [guide, "", f"Floor {floor}. HP {hp}/{max_hp}." + act_over(floor),
              f"Current build: {build}" + (f" (committed on floor {committed_at}; stick to it)" if committed_at
                                           and build_pieces(build, deck) > 0 else
                                           " (committed, but the deck has no card of it: you may change it)"
