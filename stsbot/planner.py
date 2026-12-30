@@ -225,6 +225,31 @@ def _score(foes: list[_Foe], start: list[_Foe], block: int, strength: int, power
     return s, why
 
 
+def _random_last(c: Combat, actions: list[Action]) -> list[Action]:
+    """The same plays, with cards that exhaust a card at random (True Grit) moved behind plain ones: played first, they
+    can take a card the plan still needs (2026-12-29: True Grit exhausted the Defend that was to follow)."""
+    if c.tender or c.unmovable or c.double_in == 0 or any(c.hand[a.card].name.startswith("Unmovable") for a in actions):
+        return actions  # there the order changes how much block comes
+
+    def plain(a: Action) -> bool:
+        card, e = c.hand[a.card], c.hand[a.card].effects
+        return not (card.x_cost or e.exhausts_hand or e.needs_ashes or e.spent_block or e.spent_energy or e.slam
+                    or e.doubles_block or e.next_twice or e.attack_energy or exhausts_picked(e)
+                    or e.kind == "Attack" and any(f.statuses.get("Thorns") for f in c.enemies))
+
+    out = list(actions)
+    for a in reversed(actions):
+        e = c.hand[a.card].effects
+        if e.kind != "Skill" or not exhausts_picked(e) or not re.search(r"at random|random card", e.text, re.I):
+            continue
+        i = out.index(a)
+        j = i
+        while j + 1 < len(out) and plain(out[j + 1]):
+            j += 1
+        out.insert(j, out.pop(i))
+    return out
+
+
 def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS_WEIGHT,
               power_weight: float = 1.0, revive_cost: float = 0.0) -> Plan:
     """The best plan. power_weight: how much more than usual a Power is worth. revive_cost: what killing a part that comes
@@ -292,6 +317,7 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
         """_score once the relics have acted at the end of the turn, and the block then."""
         sd, hl = pain(used | out)
         sd += max((f.binds for f in foes if f.hp > 0), default=0)
+        sd += c.gas if c.gas and _present(foes) else 0
         if c.wither:
             n = sum(1 for i in used if hand[i].effects and hand[i].effects.kind != "Potion")
             sd += c.wither * ((c.withered + n) // WITHER_EVERY)
@@ -328,6 +354,7 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
     score, why, after = rate(start, frozenset(), frozenset(), c.block, 0, 0, 0)
     best = Plan(score=score, why=why, block_after=after)
     seen: set = set()
+    vigor = int(c.statuses.get("Vigor", 0) * (0.75 if c.statuses.get("Weak") else 1))
 
     def look(used: frozenset, out: frozenset, energy: int, foes: list[_Foe], block: int, strength: int, powers: int, draws: int,
              actions: list[Action], taint: int = 0, stung: int = 0, given: bool = False) -> float | None:
@@ -408,6 +435,8 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
             if e.slam:  # its number is not on the card: the block at that moment, Strength and Weak as for other Attacks
                 e = replace(e, damage=int(max(0, block + c.statuses.get("Strength", 0)) * (0.75 if c.statuses.get("Weak") else 1)))
             hits = e.hits
+            if vigor and e.kind == "Attack" and e.damage and any(hand[j].effects and hand[j].effects.kind == "Attack" for j in used):
+                e = replace(e, damage=max(0, e.damage - vigor))  # every Attack shows it, the first one uses it up
             gone = [hand[j].effects for j in used if hand[j].effects and hand[j].effects.kind != "Potion"]
             less = len(gone) if c.tender and e.kind != "Potion" else 0  # Tender: 1 less for each card before it
             attacks = c.attacks + sum(g.plays for g in gone if g.kind == "Attack")  # before this card
@@ -541,7 +570,15 @@ def plan_turn(c: Combat, options: list | None = None, hp_weight: float = HP_LOSS
             rest = sorted(rated[WIDTH // 2:], key=lambda x: -_force(x[1][2], x[1][3], x[1][5]))
             rated = rated[:WIDTH // 2] + rest[:WIDTH // 2]
         level = [state for _, state in rated]
+    best.actions = _random_last(c, best.actions)
     if options is not None:
+        for p in list(by_first.values()):
+            p.actions = _random_last(c, p.actions)
+            first = (hand[p.actions[0].card].name, p.actions[0].target)
+            if first not in by_first or p.score > by_first[first].score:
+                by_first[first] = p
+        by_first = {(hand[p.actions[0].card].name, p.actions[0].target): p for p in
+                    sorted(by_first.values(), key=lambda p: p.score)}  # one plan for each first play, the best
         options.extend(sorted(by_first.values(), key=lambda p: -p.score))
         now, _, after = rate(start, frozenset(), frozenset(), c.block, 0, 0, 0)
         options.append(Plan([], now, "end turn now", block_after=after))

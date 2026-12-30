@@ -1,7 +1,7 @@
 """Try the act route planning on the map screen without playing (the map must be open in the game).
 
 Reads the whole map by scrolling, lists the best routes by the map guide's rules, lets the local LLM
-pick one, and draws it in red. Nothing else is clicked. Old drawings on the map are cleared first.
+pick one, and draws the part on screen in red. Nothing else is clicked. Old drawings on the map are cleared first.
 
     python -m tools.routetest            # LLM picks
     python -m tools.routetest --no-llm   # rules only
@@ -45,6 +45,7 @@ pick = (pp.RoutePick(routes[0], "rules only", "rules") if "--no-llm" in sys.argv
         else pp.pick_route(routes, st, deck_builds(s.deck.cards).describe()))
 print(f"pick ({pick.source}, {llm.last['seconds']:.1f}s): route {routes.index(pick.route) + 1}: {pick.reason}")
 if "--no-draw" not in sys.argv:
-    start = (fm.rooms[visited[0]].x, fm.rooms[visited[0]].y) if visited else None
-    n = mapfull.draw_route(win, inputs, fm, pick.route.nodes, start=start, grab=grab)
+    rooms = [fm.rooms[i] for i in ([min(visited, key=lambda i: fm.rooms[i].y)] if visited else []) + pick.route.nodes]
+    off = mapfull.view_offset(grab(win), [(r.kind, r.x, r.y) for r in fm.rooms])
+    n = mapfull.draw_route(win, inputs, [(r.x, r.y) for r in rooms], off or 0.0)
     print(f"drew {n} segments in red")

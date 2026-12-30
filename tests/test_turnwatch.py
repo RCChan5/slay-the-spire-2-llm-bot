@@ -43,6 +43,29 @@ def inflame(): return card("Inflame", 1, "Gain 2 Strength.", "Power")
 def ricochet(): return card("Ricochet+", 2, "Deal 4 damage to a random enemy 5 times.", "Attack")
 
 
+# ---------- debuffs on an enemy whose icons are not read
+def debuffed(*steps, artifact=0):
+    """Steps: (turn, Vulnerable as read), or a card that is played. Returns the Vulnerable counted on at each look."""
+    w, out, c = TurnWatch(), [], None
+    for s in steps:
+        if isinstance(s, tuple):
+            c = fight(s[0])
+            c.enemies[0].statuses.update({k: n for k, n in (("Vulnerable", s[1]), ("Artifact", artifact)) if n})
+            w.traits(c, [None])
+            out.append(c.enemies[0].statuses.get("Vulnerable", 0))
+        else:
+            w.aimed(c, 0, s.effects)
+    return out
+
+
+def bash(): return card("Bash", 2, "Deal 8 damage. Apply 2 Vulnerable.", "Attack")
+
+
+check("Bash, and the icon is never read", debuffed((1, 0), bash(), (1, 0), (2, 0), (3, 0)), [0, 2, 1, 0])
+check("a second Bash adds to it", debuffed((1, 0), bash(), (2, 0), bash(), (2, 0), (3, 0)), [0, 1, 3, 2])
+check("what is read counts, and is counted on from there", debuffed((1, 0), bash(), (1, 3), (2, 0), (4, 0)), [0, 3, 2, 0])
+check("Artifact swallows it", debuffed((1, 0), bash(), (1, 0), artifact=1), [0, 0])
+
 # ---------- the player's own block
 def shield(*steps):
     """Steps: a number is a look at the screen, a card is played. Returns the block the bot then counts on."""
@@ -311,6 +334,24 @@ for _ in range(2):
     f.end_turn()
 check("awake again two turns later", f.double_in, 0)
 
+w, cruel = TurnWatch(), card("Cruelty", 1, "Vulnerable enemies take an additional 25% damage.", "Power")
+w.played(fight(3, [cruel]), 0)
+looks = [fight(3), fight(3, statuses={"Cruelty": 50}), fight(4)]
+for x in looks:
+    w.keep_icons(x)
+check("a Power just played counts before its icon is there", [x.statuses.get("Cruelty") for x in looks[:2]], [25, 50])
+
+looks = [fight(3, statuses={"Demon Form": n}) for n in (3, 93, 6, 90)]
+for x in looks:
+    w.keep_icons(x)
+check("Demon Form 93 is 3 (Mecha Knight, 2026-12-29)", [x.statuses["Demon Form"] for x in looks], [3, 3, 6, 6])
+
+KEY = " Strength Increases attack damage by 3."  # the word is explained beside it
+check("Strength for a turn is not Strength", [name_from_tooltip(t) for t in (
+    "Reptile Trinket Gain 3 Strength until the end of this turn." + KEY, "Lose Strength until the end of this turn." + KEY,
+    "Flex Potion Gain 5 Strength until the end of this turn." + KEY, KEY)],
+      ["Temporary Strength", "Temporary Strength Down", "Flex Potion", "Strength"])
+
 # Vambrace as well: the same card is doubled twice (run 16: 32 block, read as 2, and Demon Form was left out)
 BOTH = [*LEGION, "Vambrace"]
 w = TurnWatch()
@@ -513,6 +554,44 @@ for hp in (70, 78, 80, 88, 90, 92):
     TurnWatch().traits(c, [BOT])
     left.append(c.enemies[0].statuses.get("Stock"))
 check("which Axebot it is, by its HP (run 21: the last had 92)", left, [2, 2, 1, 1, None, None])
+
+# Vantom's Slippery was "?" after the first hit: the HP it has lost tells how much is left (2026-12-29)
+VANTOM = {"starting_powers": [{"power": "Slippery", "amount": 8}]}
+left = []
+for hp, st in ((173, {"Slippery": 8}), (170, {"?": 5}), (167, {}), (170, {"?": 6}), (165, {}), (142, {"?": 2})):
+    c = Combat(77, 77, 0, 3, 3, 3, [], [Enemy(hp, 173, 0.7, 0.7, statuses=dict(st))])
+    TurnWatch().slippery(c, [VANTOM])
+    left.append(c.enemies[0].statuses)
+check("Slippery by the HP lost", left, [{"Slippery": 8}, {"Slippery": 5}, {"Slippery": 2}, {"Slippery": 6}, {}, {"?": 2}])
+
+# The name of the Devoted Sculptor lay over its icons: Ritual 9 and Strength 9 were missing on turn 3 (2026-12-29)
+w, seen = TurnWatch(), []
+for turn, st in ((2, {"Ritual": 9}), (3, {"Vulnerable": 4}), (4, {"Ritual": 9, "Strength": 18}), (4, {})):
+    c = Combat(85, 85, 0, 3, 3, turn, [], [Enemy(100, 162, 0.7, 0.7, statuses=dict(st))])
+    w.rituals(c)
+    seen.append((c.enemies[0].statuses.get("Ritual"), c.enemies[0].statuses.get("Strength")))
+check("Ritual and its Strength are carried on", seen, [(9, None), (9, 9), (9, 18), (9, 18)])
+f = la.Foe(None, 100, 162)
+g = la.Fight({}, [f], random.Random(1), 85, 85, [])
+g._effects(f, [{"type": "apply_power", "power": "Ritual", "amount": 9, "target": "self"}])
+first = f.strength
+g.end_turn()
+check("in the look ahead Ritual gives its Strength every turn, not once", (first, g.foes[0].strength, g.foes[0].grow), (0, 9, 9))
+
+# A card stuck to the pointer took the click on End Turn: the hand without it looked like a new turn (floor 31, 2026-12-29)
+def ends(*looks):
+    w, turns = TurnWatch(), []
+    for read, energy, hand in looks:
+        c = Combat(10, 87, 10, energy, 4, read, [Card(n, 0, 0.4, 0.82) for n in hand], [Enemy(12, 22, 0.7, 0.7)])
+        w.see(c)
+        w.end_turn(c)
+        turns.append(c.turn)
+    return turns
+
+
+check("the turn has not ended while nothing has changed", ends((4, 0, ["Anger", "Strike"]), (4, 0, ["Strike"]), (4, 0, ["Anger", "Strike"]),
+      (5, 4, ["Defend"])), [4, 4, 4, 5])
+check("with fresh energy it has, whatever number was read", ends((4, 0, ["Anger"]), (4, 4, ["Strike"])), [4, 5])
 
 print(f"{passed} passed, {failed} failed")
 raise SystemExit(1 if failed else 0)

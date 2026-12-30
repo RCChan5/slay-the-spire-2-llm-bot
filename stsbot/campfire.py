@@ -24,7 +24,7 @@ from .screen import join_text
 REST_BELOW = 0.75  # the user's rule (2026-11-13): below 75% HP, heal at campfires
 SMITH_FIRST = 8  # how many cards Qwen4 chooses from, the rules' favourites (brain.decide_upgrade)
 CONFIRM = (0.954, 0.72)
-KINDS = ("attack", "skill", "power", "curse", "status")
+KINDS = ("attack", "skill", "power", "curse", "status", "quest")
 
 
 @dataclass
@@ -87,7 +87,7 @@ def read_grid(lines: list[Line], W: int, H: int, min_name_y: float = 0.0) -> lis
 def upgrade_score(card: GridCard, deck: Deck, floor: int) -> tuple[float, str]:
     if card.name.endswith("+"):
         return -100.0, "already upgraded"
-    if card.kind in ("Curse", "Status"):
+    if card.kind in ("Curse", "Status", "Quest"):
         return -100.0, "cannot upgrade"
     base = card.name.rstrip("+")
     if base == "Strike":
@@ -130,6 +130,8 @@ CURSES_AND_STATUS = ("Curse", "Status")
 def remove_score(card: GridCard, deck: Deck, floor: int) -> tuple[float, str]:
     """How much the deck gains by losing this card (higher = remove first)."""
     base = card.name.rstrip("+")
+    if card.kind == "Quest":  # Spoils Map: 600 gold in the next act
+        return -100.0, "pays out later"
     if card.kind in CURSES_AND_STATUS or "Unplayable" in card.text:
         return 100.0, "curse"
     if base == "Strike":

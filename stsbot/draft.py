@@ -16,7 +16,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import context as cx
+from . import context as cx, ideas
 from .builds import build_bonus, deck_builds, tier_value
 from .cards import parse
 
@@ -164,6 +164,17 @@ def deck_average(deck: Deck, floor: int, ratings: dict[str, float]) -> float:
     vals = [value(c.name, c.cost, c.kind, c.text, Deck([d for d in deck.cards if d is not c]), floor, ratings,
                   in_deck=True)[0] for c in deck.cards]
     return sum(vals) / max(1, len(vals))
+
+
+ACT1_BOSS = 17  # its floor
+FULL_ENOUGH = 17  # cards
+
+
+def too_thin(deck: Deck, floor: int) -> bool:
+    """Act 1 with a small deck: no card reward is skipped. On 2026-12-29 five runs died to the act 1 boss; 9 of 36 rewards had
+    been skipped. In the simulator the decks of 14 and 15 cards won 39% of 180 boss fights, and 61% with a random card of
+    each skipped offer; a deck of 18 cards did not gain (31% and 36% of 90)."""
+    return ideas.on("fill") and 0 < floor < ACT1_BOSS and len(deck.cards) < FULL_ENOUGH
 
 
 @dataclass

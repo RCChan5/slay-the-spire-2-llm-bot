@@ -271,6 +271,12 @@ The bot writes `what_i_learned.md` and the `learned_rules/` folder there itself 
     own first and general ones after them (more general ones if the build has fewer). `MAX_RULES` in
     `stsbot/review.py` is the 15; `python -m tools.rulestime` times other numbers (stop the bot first). An
     older single `learned_rules.md` is used as the general list until `general.md` exists.
+    Rules that prove themselves become permanent (`stsbot/permanent.py`): when the lessons of 4 different runs repeat a
+    rule and a line of each run's story bears it out, few contradict it, the runs since it was written did not end
+    earlier, and it fits your guides and your own rules (rest below 75% HP, no early commitment), it moves under
+    `## Permanent` in its file, and later reviews can't reword or drop it. At most one per list and run, 8 general ones
+    and 5 per build. If 3 runs contradict it, it goes back on trial. `python -m stsbot.permanent` shows every rule with
+    its evidence.
     Before anything is kept, `stsbot/rulecheck.py` compares it with the logs, the card data and the build guides:
     an event option blamed for HP it does not cost, a card called an attack, skill, Power, block or AoE card that it
     is not, a build told to skip its own key card. A wrong statement goes back to the LLM with the fact and is
@@ -290,7 +296,9 @@ The bot writes `what_i_learned.md` and the `learned_rules/` folder there itself 
     sections for that act. The route is drawn in red with the map pen (right-drag; the pen is red in single
     player; the broom clears old drawings first, pictures included) and walked room by room. It is planned
     again at a fork after an elite, when HP falls below half, when gold crosses the shop plan, or when the
-    next planned room is not reachable. `python -m tools.routetest` tries it on the open map without playing
+    next planned room is not reachable. The map is read once per act and kept: a new plan uses that reading and
+    does not scroll, unless it does not fit the screen. The red line reaches as far as the screen shows and
+    grows as the player walks up. `python -m tools.routetest` tries it on the open map without playing
     (`--no-llm`, `--no-draw`). Reading the map takes about 15 to 25 seconds, the LLM pick about 1 to 4.
     **Mapping modes** (dashboard section "Mapping", or `--mapping`): `plan` (the above), `random` (one
     random route from start to boss, kept for the act), `teammates` (multiplayer: follow the room a
@@ -360,6 +368,7 @@ The environment variables `STSBOT_OFF=lookahead` and `STSBOT_ON=boss,campfire` s
 | `lookahead` | Plays different turns on for three turns before the LLM chooses |
 | `boss` (off) | Reads the act's boss from the top bar once per act and tells the LLM on picks, shops, events, routes and upgrades |
 | `rules` | Sends only the learned rules that fit the decision (fight, card pick, shop, event, campfire) |
+| `permanent` | Learned rules that many runs repeat can no longer be reworded or dropped |
 | `campfire` (off) | The LLM picks which card to upgrade. Resting below 75% HP stays a fixed rule |
 
 `python -m tools.ideasbench` asks the LLM the same questions with and without them, while the bot is stopped.
@@ -388,7 +397,8 @@ To let it play on while nobody is there, start `python -m tools.keepgoing` as we
 has stopped or nothing new happens, and leaves it alone after the dashboard's Stop button or while someone uses the
 mouse. A run that is stuck for 15 minutes is written down in `stuck_runs/` and given up, and a fresh one starts. Only a solo run that the bot began itself is given up, never a co-op run or one it is not sure about. `python -m tools.keepgoing --end` ends it.
 
-Every decision is logged to `logs/YYYYMMDD.jsonl` (state, plan, score, card texts read).
+Every decision is logged to `logs/YYYYMMDD.jsonl` (state, plan, score, card texts read), also in records made for
+programs that follow the game live: see [docs/log-format.md](docs/log-format.md).
 
 ## Tests
 

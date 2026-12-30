@@ -357,6 +357,21 @@ check("a card is chosen, nothing confirmed yet", (g.chosen, g.confirms), ("Defen
 b.deck_select_step(None, g.lines(), W, H, g.prompt)
 check("then it is confirmed once", (g.done, g.confirms), ("Defend+", 1))
 
+# Symbiote: beside the chosen card the game runs through what it may become, mostly unread (stuck, 2026-12-29)
+class Changing(Grid):
+    def lines(self):
+        return [l for l in super().lines() if not (self.chosen and abs(l.center[0] / W - 0.647) < 0.06 and l.center[1] / H < 0.6)]
+
+
+g = Changing(["Strike", "Defend", "Bash"], "Choose a card to Transform.", after="")
+b = at_grid(g)
+b.state.save = lambda: None
+n = len(b.state.deck.cards)
+for _ in range(2):
+    b.deck_select_step(None, g.lines(), W, H, g.prompt)
+check("a transformation is confirmed by the chosen card alone, which leaves the deck", (g.done, g.confirms, len(b.state.deck.cards) - n),
+      ("Strike", 1, -1))
+
 # Dolly's Mirror in a shop, run 5 of 2026-12-22: no big picture of the chosen card, only the check mark.
 class Marked(Grid):
     def lines(self):

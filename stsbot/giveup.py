@@ -20,7 +20,7 @@ from pathlib import Path
 
 import cv2
 
-from . import inputs, solo
+from . import inputs, livelog, solo
 from .pause import pause
 from .run import read_top_bar
 from .screen import screen_kind
@@ -129,7 +129,7 @@ def finish(out: Path, ok: bool, root: Path = ROOT) -> None:
         f.write(json.dumps(rec) + "\n")
     if not ok:
         return
-    path = root / "data" / "run.json"
+    path, run = root / "data" / "run.json", {}
     try:
         run = json.loads(path.read_text(encoding="utf-8"))
         path.write_text(json.dumps({**run, "reviewed": True}), encoding="utf-8")
@@ -138,6 +138,7 @@ def finish(out: Path, ok: bool, root: Path = ROOT) -> None:
     (root / "logs").mkdir(exist_ok=True)
     with (root / "logs" / time.strftime("%Y%m%d.jsonl")).open("a", encoding="utf-8") as f:
         f.write(json.dumps({"t": rec["t"], "kind": "given_up", "why": rec["why"], "floor": rec["floor"], "folder": rec["folder"]}) + "\n")
+    livelog.give_up(root, run)
 
 
 def main(argv=None) -> int:

@@ -114,7 +114,13 @@ check("a moment without the game's window is not that", play(Keeper(0), 30, lamb
 check("the disk is full", play(Keeper(0), 10, lambda m: Facts(free_gb=9)), [(0, "end")])
 check("macOS took the permissions away", play(Keeper(0), 10, lambda m: Facts(allowed=False)), [(0, "end")])
 check("little memory: the model is unloaded, not every ten seconds",
-      play(Keeper(0), 30, lambda m: Facts(**{**busy(m).__dict__, "free_memory": 40})), [(0, "memory"), (20, "memory")])
+      play(Keeper(0), 30, lambda m: Facts(**{**busy(m).__dict__, "free_memory": 9, "lines": [f"map: room {int(m * 2)}"], "floor": int(m) + 1})), [(0, "memory"), (20, "memory")])
+check("in a fight the bot is only stopped once almost none is left",
+      [Keeper(0).look(0, Facts(lines=["turn 2  HP 60/80  enemies [40/60 intent 5]", "  LLM: Strike"], free_memory=n))[0] for n in (9, 4)],
+      ["", "memory"])
+check("11% free is enough outside a fight", Keeper(0).look(0, Facts(lines=["map: room 1"], free_memory=11))[0], "")
+check("nor while the lessons are written", [Keeper(0).look(0, Facts(lines=["review: reading the run"], free_memory=9, reviewing=r))[0]
+      for r in (True, False)], ["", "memory"])
 tmp = Path(tempfile.mkdtemp())
 (tmp / kg.HOLD).write_text(json.dumps({"until": 1000}))
 (tmp / "installing.json").write_text(json.dumps({"t": 2000}))
@@ -122,7 +128,7 @@ check("a hold and a note, until they are old", [kg.held(t, tmp) for t in (900, 1
 
 from stsbot import llm
 
-calls, free = [], [40, 40, 55, 70]
+calls, free = [], [30, 30, 50, 70]
 llm.unload = lambda: calls.append("unload")
 check("the model is unloaded until there is room", (kg.room_to_start(lambda: free.pop(0), lambda s: None), calls, free), (True, ["unload"], []))
 check("no room: not started", kg.room_to_start(lambda: 40, lambda s: None), False)
@@ -282,6 +288,29 @@ SINGLE, PICK = ("main_menu", ["Singleplayer", "Multiplayer"]), ("char_select", [
 check("only a run begun through Singleplayer by the bot is a solo run", [embarks(SINGLE, ("mode_select", ["Standard"]), PICK),
       embarks(PICK), embarks(("main_menu", ["Multiplayer"]), PICK), embarks(SINGLE, PICK, mapping="teammates"),
       embarks(SINGLE, PICK, took_over=True)], [True, False, False, False, False])
+
+
+def reviews(*ends):
+    """Bots started one after the other on the game over screen: how many reviews began, and whether the run counts as reviewed."""
+    s, began = NS(reviewed=False, review_tries=0, review_at=0.0, deck=NS(cards=[]), build="", save=lambda: None), []
+
+    def review(*a, **k):
+        began.append(s.review_at > 0 and not s.reviewed)
+        if ends[len(began) - 1]:
+            raise ends[len(began) - 1]
+    botmod.review_last_run = review
+    for _ in ends:
+        b = botmod.Bot.__new__(botmod.Bot)
+        b.state, b.say, b.live = s, lambda *a: None, NS(lessons=lambda *a: None)
+        try:
+            s.reviewed or b.learn(False)
+        except KeyboardInterrupt:
+            pass
+    return began, s.reviewed
+
+
+check("a review that was cut off is done once more", reviews(KeyboardInterrupt(), None, None), ([True, True], True))
+check("a review that fails is not", reviews(ValueError(), None), ([True], True))
 
 print(f"test_keepgoing: {passed} passed, {failed} failed")
 raise SystemExit(failed > 0)

@@ -56,8 +56,11 @@ GAME_GONE = 10 * MIN  # someone closed it
 CRASHED = 12 * 60 * MIN  # it closed by itself (run 13): wait for it to be opened again, and play on if it is the bot's run
 WEEK = 7 * 24 * 60 * MIN
 DISK_GB = 15.0  # free
-MEMORY, TO_START = 50.0, 60.0  # percent free: below the first the bot is stopped, and it is started only above the second
+# Percent free. The user's other programs (Aito, a virtual machine) need some too: 26% was fine without any swapping.
+MEMORY, TO_START = 10.0, 55.0  # % free: below the first (the user's number, 2026-12-29) it is stopped; it starts only above the second
+TOO_LITTLE = 5.0  # the bot is stopped even in the middle of a fight
 MEMORY_AGAIN = 20 * MIN
+REVIEW = 8 * MIN  # a review takes 1 to 3 minutes
 NO_NEWS = re.compile(r"unstick|nothing changed|ding|saved shots/|screen: |paused|stopped|the screen changed|found |main menu|"
                      r"note: |review|game over|mode: |character: |this screen needs|the game is paused|status icon|enemy: ")
 TROUBLE = re.compile(r"unstick|ding: stuck|this screen needs you|stopped: .*(did not|go away|not getting)")
@@ -81,6 +84,7 @@ class Facts:
     allowed: bool = True  # macOS lets this process see the screen and use the mouse
     free_gb: float = 999.0
     free_memory: float = 100.0
+    reviewing: bool = False  # the lessons of the run that ended are being written
 
 
 def fight_state(text: str) -> tuple | None:
@@ -148,7 +152,8 @@ class Keeper:
             if now - self.gone > (CRASHED if self.crashed else GAME_GONE):
                 return "end", "the game is closed"
             return "", ""
-        if f.free_memory < MEMORY and (self.memory is None or now - self.memory > MEMORY_AGAIN):
+        fighting = f.running and any(re.match(r"(\d\d:\d\d:\d\d )?turn \d", l) for l in f.lines[-6:])
+        if f.free_memory < (TOO_LITTLE if fighting or f.running and f.reviewing else MEMORY) and (self.memory is None or now - self.memory > MEMORY_AGAIN):
             self.memory = self.progress = now
             return "memory", f"only {f.free_memory:.0f}% of memory free"
         if f.running and f.state == "paused":
@@ -230,7 +235,7 @@ def facts(now: float) -> Facts:
     locked, allowed = mac_session() if sys.platform == "darwin" else (False, True)
     return Facts(running, state.get("state", ""), state.get("why", ""), (read_says(running) or {}).get("lines", []),
                  run.get("floor") or 0, (run.get("hp"), run.get("gold")), pointer, game, crashed, held(now), locked, allowed,
-                 shutil.disk_usage(ROOT).free / 1e9, free_memory())
+                 shutil.disk_usage(ROOT).free / 1e9, free_memory(), now - (run.get("review_at") or 0) < REVIEW)
 
 
 def crash_report(now: float, folder: Path = Path.home() / "Library/Logs/DiagnosticReports") -> bool:
@@ -341,6 +346,8 @@ def watch() -> None:
                 if what:
                     say(f"{what}: {why}")
                 if what == "end":
+                    from stsbot import llm
+                    llm.unload()  # the user closed the game: Ollama would hold the model for another 30 minutes
                     return
                 if what in ("start", "give up") and k.returned and not own_run():
                     say("  the game was opened again after its crash, but it does not show the bot's own run; left alone")

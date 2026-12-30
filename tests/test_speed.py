@@ -4,9 +4,11 @@ remembered as unnamed for the fight."""
 import sys
 import time
 
+import cv2
 import numpy as np
 
 from stsbot.bot import Bot
+from stsbot import status
 from stsbot.status import StatusBook
 
 passed = failed = 0
@@ -267,7 +269,7 @@ def bath(hp, leave=True, damage=14):
     texts += [("Exit Baths", 0.7, 0.75)] if leave else []
     lines = [Line(t, (int(x * 1867) - 60, int(y * 1050) - 10, 120, 20), 1.0) for t, x, y in texts]
     b.play, b.use_llm, b.win, b.event_seen, b.event_clicks = True, False, None, ("Abyssal Baths", 1), (None, [])
-    b.state = NS(hp=hp, max_hp=80, floor=3, save=lambda: None, notes=NS(choice=lambda *a: None))
+    b.state = NS(hp=hp, max_hp=80, floor=3, deck=Deck.starter(), save=lambda: None, notes=NS(choice=lambda *a: None))
     b.say, b.log, b.move = lambda m: None, lambda **k: out.append(k["pick"]), lambda *a: None
     b.guard = b.remember_pointer = lambda: None
     b.event_story, b.track_event_card = lambda *a: "", lambda *a: None
@@ -291,7 +293,7 @@ def belt(clicks):
     lines = [Line(t, (int(x * 1867) - 60, int(y * 1050) - 10, 120, 20), 1.0) for t, x, y in (
         ("Endless Conveyor", 0.7, 0.23), ("Broke", 0.7, 0.62), ("Upgrade a card. Gain a relic.", 0.7, 0.65), ("Leave", 0.7, 0.75), ("Nothing happens.", 0.7, 0.78))]
     b.play, b.use_llm, b.win, b.event_seen, b.event_clicks = True, False, None, ("Endless Conveyor", 2), (None, [])
-    b.state = NS(hp=60, max_hp=80, floor=3, save=lambda: None, notes=NS(choice=lambda *a: None))
+    b.state = NS(hp=60, max_hp=80, floor=3, deck=Deck.starter(), save=lambda: None, notes=NS(choice=lambda *a: None))
     b.say, b.log, b.move = lambda m: None, lambda **k: out.append(k["pick"]), lambda *a: None
     b.guard = b.remember_pointer = lambda: None
     b.event_story, b.track_event_card = lambda *a: "", lambda *a: None
@@ -391,6 +393,29 @@ check("a number that stays beside a shield is an attack (Aeonglass, run 16)",
 
 
 
+check("a number that stays beside a buff is one too (Waterfall Giant, 2026-12-29)",
+      incoming_of(False, "Strategic This enemy intends to use a Buff", later=[("15", 0.484, 0.528)]), (15, 0))
+check("but not beside an enemy that does nothing",
+      incoming_of(False, "Sleeping This enemy is doing nothing this turn", later=[("15", 0.484, 0.528)]), (0, 0))
+check("no tooltip, not red, but the number stays: an attack", incoming_of(False, "", "30X", "", "30X", later=[("30", 0.484, 0.528)])[0], 30)
+check("a power's damage beside the intent is not the intent's", [parse_intent_tooltip(t) for t in (
+    "Aggressive This enemy intends to Steam Eruption deals 51 damage. Attack for 30 damage.",
+    "This enemy intends to Buff. Steam Eruption When it dies, deals 51 damage",
+    "intends to use a am Eruption en killed, deals 39 damage he end of your next turn. n Attacks for 2 turns. 91/240 Waterfall Giant",
+    "intends to use a uff. team Eruption deals 51 damage om Attacks for 1 turn. 39/240")],
+      [(True, 30, 1), (False, 0, 1), (False, 0, 1), (False, 0, 1)])
+b = Bot.__new__(Bot)
+b.shop_floor, b.shop_tries, b.shop_opens, b.boss_looks, b.loot_clicks = 4, (4, 2), 1, {1: 2}, {"Gold": 1}
+b.forget_rooms()
+check("a new run forgets the last one's shop", (b.shop_floor, b.shop_tries[0], b.shop_opens, b.boss_looks, b.loot_clicks), (-1, -1, 0, {}, {}))
+
+
+check("nor are the words of its powers", [parse_intent_tooltip(t)[0] for t in (
+    "intends to give you 3 Status cards Strength Increases attack damage by 4", "intends to summon Monsters. Weak Attacks deal 25% less",
+    "intends to apply a Debuff. When hit by an Attack, add 1 Dazed", "intends to Attack Strength Increases attack damage by 2")],
+      [False, False, False, True])
+
+
 def after_popup(later, sure=None):
     """A pop-up "9" of the bot's own hit is read as the intent; `later` is what shows when it is gone."""
     b = Bot.__new__(Bot)
@@ -411,11 +436,11 @@ check("a damage number floats off, the intent shows again", after_popup([("4x2",
 check("a damage number hides the intent read before", after_popup([], (15, 1)), 15)
 
 
-def map_choice(rooms, tries=0):
+def map_choice(rooms, tries=0, unfinished=0):
     """What the bot clicks on a map with no room to enter, while the campfire's Proceed shows through."""
     b, clicks = Bot.__new__(Bot), []
     b.play, b.draw, b.mapping, b.use_route, b.win, b.last_room = True, False, "plan", False, None, ""
-    b.map_tries, b.room_unfinished = tries, (-1, 0)
+    b.map_tries, b.room_unfinished = tries, (16, unfinished)
     b.state = NS(floor=16, hp=80, max_hp=80, gold=278, ascension=0, deck=Deck.starter(), drawn_floors=[])
     b.say, b.log, b.move = lambda m: None, lambda **k: None, lambda *a: None
     b.frame = b.guard = b.remember_pointer = lambda: None
@@ -427,16 +452,29 @@ def map_choice(rooms, tries=0):
     botmod.pause = lambda s: None
     botmod.inputs = NS(click=lambda win, x, y: clicks.append((x, y)))
     botmod.mapfull = NS(MAX_STEPS=3, scroll_by=lambda *a, **k: None, same_view=lambda a, b: True)
-    b.map_step(None, [Line("Proceed", (1620, 780, 100, 40), 1.0)], 1867, 1050)
-    for n, v in saved.items():
-        setattr(botmod, n, v)
+    try:
+        b.map_step(None, [Line("Proceed", (1620, 780, 100, 40), 1.0)], 1867, 1050)
+    finally:
+        for n, v in saved.items():
+            setattr(botmod, n, v)
     return clicks
 
 
 fire = Room("rest", 0.651, 0.633, 0.9, visited=True)
 check("the last campfire: on to the boss", map_choice([fire, Room("rest", 0.4, 0.647, 0.9)]), [(0.492, 0.391)])
+check("another campfire drawn a little higher is in the same row (run 23)",
+      map_choice([Room("rest", 0.45, 0.678, 0.9), Room("rest", 0.6, 0.634, 0.9)]), [(0.492, 0.391)])
 check("the boss click did nothing: back to the campfire", map_choice([fire], tries=1), ["back"])
 check("rooms above that cannot be entered: back to the campfire", map_choice([fire, Room("elite", 0.5, 0.4, 0.9)]), ["back"])
+
+stuck_map = [fire, Room("elite", 0.5, 0.4, 0.9)]
+check("sent back to the room three times: the boss once", map_choice(stuck_map, unfinished=3), [(0.492, 0.391)])
+try:
+    after = map_choice(stuck_map, unfinished=4)
+except botmod.Stuck:
+    after = "stuck"
+check("and stuck after that", after, "stuck")
+
 
 def closed_room(failures, there=True):
     """The planned room cannot be entered: (what the map step gets, whether it plans again, whether it counts as closed)."""
@@ -445,7 +483,7 @@ def closed_room(failures, there=True):
     b.say, b.log, b.move, b.save_shot, b.sync_route = lambda m: None, lambda **k: None, *[lambda *a: None] * 3
     b.frame, b.force_replan, b.route_failures = lambda: None, False, failures
     saved = botmod.read_map, botmod.mapfull, botmod.pause
-    botmod.read_map, botmod.mapfull, botmod.pause = lambda img: NS(rooms=rooms), NS(view_offset=lambda *a: 0.0), lambda s: None
+    botmod.read_map, botmod.mapfull, botmod.pause = lambda img: NS(rooms=rooms), NS(view_offset=lambda *a: 0.0, steps_to=lambda y: 0), lambda s: None
     out = b.walk_route()
     botmod.read_map, botmod.mapfull, botmod.pause = saved
     return out, b.force_replan, b.room_closed
@@ -539,6 +577,10 @@ check("an event's card is tracked once", [c.name for c in b6.state.deck.cards][-
       ["Ultimate Strike", len(Deck.starter().cards) + 1])
 b6.state = Run()
 b6.state.save = lambda: None
+n6 = len(b6.state.deck.cards)
+for _ in range(2):  # one Bash only, however often it is clicked
+    b6.track_event_card("Slippery Bridge", NS(title="Overcome", text="Bash is removed from your Deck."))
+check("a card an event takes leaves the tracked deck", (len(b6.state.deck.cards) - n6, "Bash" in [c.name for c in b6.state.deck.cards]), (-1, False))
 b6.track_event_card("Neow", NS(title="Large Capsule", text="Obtain 2 random Relics. Add an additional Strike and Defend "
                                "to your Deck. | Obtain 2 random Relics. Add an additional Strike and Defend to your Deck."))
 check("Large Capsule's Strike and Defend are tracked as cards the deck knows",
@@ -548,6 +590,8 @@ b6.state.save = lambda: None
 b6.track_event_card("Sunken Treasury", NS(title="Second Chest", text="Gain 356 Gold. Receive Greed."))
 b6.track_event_card("Other", NS(title="Curse", text="Obtain a random Curse. Gain 60 Gold."))
 check("a curse an event gives is tracked", [c.name for c in b6.state.deck.cards][len(Deck.starter().cards):], ["Greed"])
+b6.track_event_card("The Legends Were True", NS(title="Nab the Map", text="Receive the Spoils Map."))
+check("and so is a Quest card", [(c.name, c.kind) for c in b6.state.deck.cards][-1], ("Spoils Map", "Quest"))
 left = []
 for act, act_floor, floor in ((1, 0, 1), (1, 0, 16), (2, 18, 18), (2, 18, 20), (2, 18, 33)):
     b6.state = NS(act=act, act_floor=act_floor, floor=floor)
@@ -698,6 +742,60 @@ for p in (pic, pic + 20, pic, changed, changed):
     b7.read_strip(p, 0.2)
 check("status icons are read again only when a number changed", len(reads), 2)
 
+check("a big enemy's icons start far left of its middle; beside another enemy nothing is read there",
+      [botmod.far_left(0.764, o) and round(botmod.far_left(0.764, o)[0], 3) for o in ([0.25], [0.25, 0.55], [0.25, 0.9], [])],
+      [0.584, None, 0.584, None])
+b7.strips = {}
+b7.crop_read = lambda img, x0, *a: [("21", 0.62, 0.74), ("9", 0.668, 0.74), ("7", 0.59, 0.74)] if x0 < 0.6 else [("2", 0.67, 0.74)]
+check("both crops together: no number twice, none from outside the bar", b7.read_strip(pic, 0.764, [0.25]),
+      [("21", 0.62, 0.74), ("2", 0.67, 0.74)])
+
+# ---------- an icon taken for a power that this enemy cannot have (run 23: Hardened Shell read as Minion)
+def named(tooltip, looks="Minion", own=("Hardened Shell",), other=None, given=(), n=20, looks_taken=2):
+    """The statuses of a lone enemy after two looks at its one icon, and how often it was hovered."""
+    b, hovers = Bot.__new__(Bot), []
+    b.play, b.intent_read, b.slot_cache, b.told_powers, b.shell_seen = True, None, {}, set(), None
+    b.name_cache, b.say, b.move, b.crop_read = {(0.7, 75): "X"}, lambda m: None, lambda *a: None, lambda *a: []
+    b.whole_row = lambda *a: None
+    b.intent_details = lambda *a: False
+    b.read_strip = lambda img, x, others=(): [(str(n), 0.68, 0.74)] if x == 0.7 else []
+    b.foresight = NS(gained=lambda *a: list(given))
+    b.watch = NS(for_good=lambda *a: False)
+    b.tooltip = lambda *a: hovers.append(1) or tooltip
+    learnt = []
+    b.statuses = NS(identify=lambda img, x, y, but=(): next((k for k in [*learnt, looks, other] if k and k not in but), None),
+                    is_unknown=lambda *a: not tooltip and bool(hovers), learn=lambda k, *a: learnt.append(k), mark_unknown=lambda *a: None)
+    m = {"name": "X", "starting_powers": [{"power": p, "amount": 20} for p in own], "moves": []}
+    saved = {k: getattr(botmod.cx, k) for k in ("monster", "available", "starting_powers", "power_names")}
+    botmod.cx.monster, botmod.cx.available = lambda name: m, lambda: True
+    botmod.cx.starting_powers, botmod.cx.power_names = lambda: frozenset(("Minion", "Hardened Shell")), lambda: ("Minion", "Hardened Shell")
+    try:
+        for _ in range(looks_taken):
+            c = _C(50, 80, 0, 3, 3, 2, [], [_E(75, 75, 0.7, 0.7)])
+            b.enrich(np.zeros((90, 160, 3), dtype=np.uint8), c)
+    finally:
+        for k, v in saved.items():
+            setattr(botmod.cx, k, v)
+    return c.enemies[0].statuses, len(hovers)
+
+
+check("the icon's own picture is taken instead", named("", other="Hardened Shell"), ({"Hardened Shell": 20}, 0))
+check("else it is hovered, once", named("Hardened Shell Can only lose 20 more HP this turn."), ({"Hardened Shell": 20}, 1))
+check("no tooltip: the enemy's own power", named("", n=7), ({"Hardened Shell": 7}, 2))
+check("no tooltip and a power of the player's cards: unknown", named("", looks="Demon Form", own=(), n=1)[0], {"?": 1})
+check("its last move gave it one", named("", looks="Demon Form", own=(), n=1, given=[("Intangible", 2)])[0], {"Intangible": 1})
+check("nor do enemies have Dexterity (Soul Fysh, 2026-12-29)", named("", looks="Dexterity", own=(), n=1, given=[("Intangible", 2)])[0], {"Intangible": 1})
+check("the tooltip says it is one all the same", named("Minion Leaves with its leader.", own=(), n=1), ({"Minion": 1}, 1))
+check("nothing in question: no hover", named("", looks="Minion", own=("Minion",), n=1), ({"Minion": 1}, 0))
+
+big = cv2.GaussianBlur(np.random.default_rng(2).integers(0, 255, (1440, 2560, 3), dtype=np.uint8), (0, 0), 4)
+book = StatusBook()
+book.icons = {"Hardened Shell": [status._crop(big, 0.5, 0.7, status.HALF_W, status.HALF_H)]}
+small = cv2.resize(big, (1867, 1050), interpolation=cv2.INTER_AREA)
+check("a picture saved in a larger window matches in this one",
+      [book.identify(p, 0.5 - status.ICON_DX, 0.7 - status.ICON_DY) for p in (big, small)], ["Hardened Shell"] * 2)
+check("elsewhere it does not", book.identify(small, 0.3, 0.7), None)
+
 # ---------- the player's long row of icons (the Queen, run 20: a low bar and about 8 icons, 3 of them read)
 b8, regions = Bot.__new__(Bot), []
 b8.strips, b8.watch = {}, botmod.TurnWatch()
@@ -840,6 +938,96 @@ b9.lap("think", 0.1)
 reading, count, waiting = b9.split["details"]
 check("the split of a decision's time", (-0.01 <= reading - sum(naps[:2]) < 0.05, count, 0.03 <= waiting < 0.1, b9.times), (True, 2, True, {"details": 0.2, "think": 0.1}))
 check("a read in another thread holds nobody up, and each part starts from zero", b9.split["think"], [0.0, 0, 0.0])
+
+# A card that may change the enemies' numbers costs a new look at them, others do not.
+def again(kind, text, target=None, **statuses):
+    foe = NS(hp=50, statuses={k.replace("_", " "): v for k, v in statuses.items()})
+    return botmod.changes_intents(NS(enemies=[foe]), botmod.effects_for("X", text, kind), target)
+
+
+check("Tainted: a Skill against Vital Spark, and only that", [
+    again("Skill", "Gain 5 Block.", Vital_Spark=2), again("Attack", "Deal 6 damage.", 0, Vital_Spark=2), again("Skill", "Gain 5 Block.")],
+    [True, False, False])
+check("Weak, turning around, a text not understood", [
+    again("Attack", "Deal 6 damage. Apply 1 Weak.", 0), again("Attack", "Deal 6 damage.", 0, Back_Attack=1),
+    again("Skill", "Gain 5 Block.", Back_Attack=1), again("Skill", "?")], [True, True, False, True])
+
+# The deck count was never read on the map (all of December 2026): enlarged, twice, once per floor
+def deck_counts(*looks):
+    b, given = Bot.__new__(Bot), [t for look in looks for t in look]
+    b.state = Run(floor=9)
+    b.crop_read = lambda *a: [(given.pop(0), 0.939, 0.057)]
+    return [b.count_deck(None) for _ in looks] + [len(given)]
+
+
+check("the deck count: two sizes agree", deck_counts(("24", "24"), ("24", "24")), [24, None, 2])
+check("they do not: one more look, then the next floor", deck_counts(("24", "4"), ("24", "24"), ("24", "24")), [None, 24, None, 2])
+
+from types import SimpleNamespace as _NS
+from stsbot.campfire import GridCard
+def synced(names, count, times=1):
+    b, says, keys = Bot.__new__(Bot), [], []
+    b.state = Run(floor=9)
+    b.state.save = lambda: None
+    b.win, b.say, b.log = None, says.append, lambda **k: None
+    b.guard = b.remember_pointer = lambda: None
+    b.move = lambda *a: None
+    b.read_grid_pages = lambda **k: [[GridCard(n, "Attack", "", 0.1 * i, 0.4) for i, n in enumerate(names)]]
+    keep = botmod.inputs, botmod.pause
+    botmod.inputs, botmod.pause = _NS(click=lambda *a: None, key=lambda *a: keys.append(a[1])), lambda s: None
+    try:
+        got = [b.sync_deck(count) for _ in range(times)]
+    finally:
+        botmod.inputs, botmod.pause = keep
+    return got, len(b.state.deck.cards), len(keys), says
+
+
+start = [c.name for c in Deck.starter().cards]
+got = synced(start + ["Headbutt"], len(start) + 1)
+check("the deck view adds what was not tracked", (got[0], got[1], "new: Headbutt; gone: none" in got[3][-1]), ([True], len(start) + 1, True))
+check("a view that does not settle it is opened twice at most", synced(start, len(start) + 2, 4)[:3], ([False] * 4, len(start), 2))
+check("a name that was not read leaves the deck as it is", synced(start + ["Unknown card"], len(start) + 1)[:2], ([False], len(start)))
+
+# The "+" of a name lies under the next card, but the name is green (measured by the live log, 2026-12-29)
+from stsbot.screen import Card as _Card, Combat as _Combat
+img = np.zeros((1050, 1867, 3), np.uint8)
+for x, colour in ((0.3, (40, 235, 40)), (0.5, (245, 245, 245)), (0.7, (40, 235, 40))):  # thin strokes, about a tenth of the place
+    for k in range(-20, 21, 4):
+        img[int(0.82 * 1050) - 8:int(0.82 * 1050) + 8, int(x * 1867) + 2 * k] = colour
+        img[int(0.82 * 1050) - 8:int(0.82 * 1050) + 8, int(x * 1867) + 2 * k + 1] = colour
+c = _Combat(60, 80, 0, 3, 3, 1, [_Card(n, 1, x, 0.82) for n, x in (("Bash", 0.3), ("Strike", 0.5), ("Inflame+", 0.7))], [])
+b = Bot.__new__(Bot)
+b.name_upgrades(c, img)
+check("an upgraded card whose + is hidden is known by its green name", [x.name for x in c.hand], ["Bash+", "Strike", "Inflame+"])
+b.name_upgrades(c, None)
+check("without a picture nothing changes", [x.name for x in c.hand], ["Bash+", "Strike", "Inflame+"])
+
+# Enthralled has to be played before any other card (2026-12-29, floor 35: four turns of clicking on cards the game did not take)
+from stsbot.cards import Effects as _Effects
+def enthralled(energy, cost, *names):
+    c = _Combat(60, 80, 0, energy, 4, 1, [_Card(n, cost if n == "Enthralled" else 1, 0.3, 0.82, _Effects(known=True)) for n in names], [])
+    return botmod.must_first(c), [h.effects.unplayable for h in c.hand]
+check("Enthralled goes first", enthralled(4, 2, "Strike", "Enthralled", "Defend"), (1, [False] * 3))
+check("also where its cost was not read", enthralled(2, None, "Strike", "Enthralled")[0], 1)
+check("too little energy for it: nothing can be played", enthralled(1, 2, "Strike", "Enthralled"), (None, [True] * 2))
+check("without it nothing changes", enthralled(1, 2, "Strike", "Defend"), (None, [False] * 2))
+
+# Another card's text lay over Anger, which then seemed to need no target (floor 31, 2026-12-29)
+real = botmod.cx.available, botmod.cx.card, botmod.cx.proper_name
+botmod.cx.available, botmod.cx.proper_name = lambda: True, lambda n: n
+botmod.cx.card = lambda n: {"type": "attack", "text": "Deal 6 damage. Add a copy of this card into your Discard Pile."}
+check("another card's text is not taken for its own", [botmod.other_cards_text("Anger", *read) is not None for read in (
+    ("Power", "0 Anger Whenever a Exhaust draw 1 c"), ("Attack", "Deal 9 damage. Add a copy of this card into your Discard Pile."),
+    ("Attack", "Deal 9 dam age. Add a copy of this card into your Discard Pile."), ("", ""))], [True, False, False, False])
+check("but Mad Science comes in several forms", botmod.other_cards_text("Mad Science", "Skill", "Gain 6 Block. Gain"), None)
+botmod.cx.available, botmod.cx.card, botmod.cx.proper_name = real
+
+# Lizard Tail was used up on turn 11 of the act 1 boss and counted on until the run ended (2026-12-29)
+def back(hp, block, coming, now, turn=5):
+    foe = _E(100, 190, 0.7, 0.7, coming, 1)
+    return botmod.came_back(_Combat(hp, 87, block, 0, 3, 4, [], [foe]), (4, hp, block, 0, [100]), _Combat(now, 87, 0, 3, 3, turn, [], [foe]))
+check("died and came back", [back(1, 5, 20, 36), back(40, 0, 50, 43), back(40, 0, 20, 20), back(30, 0, 0, 33), back(10, 20, 25, 5),
+      back(1, 5, 20, 36, turn=9)], [True, True, False, False, False, False])
 
 print(f"test_speed: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

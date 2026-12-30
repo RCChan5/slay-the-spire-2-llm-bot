@@ -15,12 +15,15 @@ import re
 
 from .foresee import comes_back
 from .newer import life
-from .lasting import POWERS
+from .lasting import MOST, POWERS, powers_of
 from .planner import CRAB_RAGE, WITHER_EVERY, WITHER_STEP
 from .screen import SLOTH, Combat
 
 TENDER = "Tender"
 SMOGGY = "Smoggy"
+# Living Fog brings a Gas Bomb with its move on turns 2, 4, ... that explodes at the end of the next turn. It was never read:
+# three fights (runs up to 23) each cost 8 HP more than planned on turn 3.
+FOG, GAS, GAS_HP = "living_fog", 8, 8
 STUNS = ("Plow", "Shriek")  # the first time its HP falls to this number the enemy is stunned
 BACK_IN = 2  # Reattach: a part killed on turn 1 stands there again on turn 3 (seen in runs 6, 11 and 13)
 LASTING = [shown for _, shown in POWERS.values() if shown != "Plating"] + ["Barricade"]  # Powers in play never go away
@@ -40,6 +43,7 @@ class TurnWatch:
         self.turn: int | None = None  # the turn it is
         self.gap = 0  # how far the number read was from it
         self.ended: tuple | None = None  # (hand, energy) when the turn was ended, until the next one is seen
+        self.now = self.at_end = None  # turn number as read, HP, block, energy, enemies' HP: at the last look and when the turn was ended
         self.cards = 0  # cards played this turn
         self.kinds = {"Attack": 0, "Skill": 0}  # and how many of each kind
         self.exhausted = False  # a card was exhausted this turn
@@ -49,6 +53,7 @@ class TurnWatch:
         self.gone: list[str] = []  # cards that will not be drawn again this fight: exhausted ones and Powers in play
         self.rage = 0  # Rage: block for each Attack this turn
         self.powers = 0  # Powers played this fight
+        self.fresh: dict[str, tuple] = {}  # a Power just played -> (turn, amount): its icon may not be there at the next look
         self.tender = False
         self.asleep: dict[tuple, tuple] = {}  # (x, max HP) of an enemy -> (turn, Asleep, HP, Plating) as last read
         self.woken: set[tuple] = set()  # those that have slept and woken up
@@ -81,11 +86,19 @@ class TurnWatch:
         self.walls: dict[tuple, tuple] = {}  # (x, max HP) of an enemy -> (turn, HP, its block by counting)
         self.icons = 0  # the most status icons of the player read at one look
         self.shown: dict[str, tuple] = {}  # status of the player -> (turn, number) as last read
+        self.given: dict[tuple, dict] = {}  # (x, max HP) of an enemy -> {debuff the bot gave it: the turn it is gone}
+        self.ritual: dict[tuple, tuple] = {}  # (x, max HP) of an enemy -> (turn, its Ritual, its Strength) as last read
         self.until: dict[str, int] = {}  # debuffs that last the whole fight -> the turn they would end on
 
     def see(self, c: Combat) -> int | None:
         """Put the turn number right. Returns the number that was read if it was wrong."""
-        read = c.turn
+        read, same = c.turn, (c.turn, c.hp, c.block, c.energy, [e.hp for e in c.enemies])
+        if self.ended is not None and same == self.at_end and c.energy < c.max_energy:
+            # Nothing has changed, the energy did not come back either: the turn has not ended. A card held by the pointer
+            # had taken the click, and the hand without it looked like that of a new turn, twelve times over (2026-12-29).
+            c.turn = self.turn
+            return None
+        self.now = same
         if self.turn is None:
             self.turn = max(1, read)
         elif self.ended is not None:
@@ -157,15 +170,21 @@ class TurnWatch:
     def keep_icons(self, c: Combat) -> None:
         """Not every icon of a long row is read (run 20: 8 or so, 3 read). Powers in play stay as last read, Strength and
         Dexterity for the rest of the turn, and debuffs that last the whole fight are counted down."""
+        for p, most in MOST.items():
+            if c.statuses.get(p, 0) > most:
+                c.statuses[p] = c.statuses[p] % 10 or self.shown.get(p, (0, 1))[1]
         for p, (turn, n) in self.shown.items():
             if p not in c.statuses and (p in LASTING or turn == c.turn and p in ("Strength", "Dexterity")):
                 c.statuses[p] = n
         self.shown.update({p: (c.turn, n) for p, n in c.statuses.items() if p in LASTING or p in ("Strength", "Dexterity")})
+        for p, (turn, n) in self.fresh.items():  # Cruelty was missing at the look after it was played (run 23)
+            if turn == c.turn and p not in c.statuses:
+                c.statuses[p] = n
         for p, t in self.until.items():
             c.statuses[p] = max(1, t - c.turn)
 
     def end_turn(self, c: Combat) -> None:
-        self.ended = _hand(c), c.energy
+        self.ended, self.at_end = (_hand(c), c.energy), self.now
 
     def doubles_in(self, relics: list[str]) -> tuple[int | None, int]:
         """(turns until a block card is doubled: 0 is now, None never; turns it then sleeps)"""
@@ -189,6 +208,8 @@ class TurnWatch:
         if kind in self.kinds:
             self.kinds[kind] += e.plays
         self.powers += kind == "Power"
+        if kind == "Power":
+            self.fresh.update({POWERS[k][1]: (c.turn, n) for k, n in powers_of(e.text)})
         if e is not None:
             self.exhausted |= e.exhaust or bool(e.exhausts_hand) or bool(e.clears_hand and "xhaust" in e.text)
             self.hurt |= bool(e.self_loss)
@@ -293,6 +314,18 @@ class TurnWatch:
             _, hp, block = self.first[k]
             e.statuses["Skittish"] = 0 if e.hp < hp or e.block > block else n
 
+    def slippery(self, c: Combat, monsters: list[dict | None]) -> None:
+        """Slippery that was not recognized: after Vantom's first hit its icon was "?" for the whole fight, and the plans
+        counted 27 damage where 3 came (2026-12-29). Each hit takes 1 HP and one stack, so the HP lost tells what is left."""
+        for e, m in zip(c.enemies, monsters):
+            n = starts_with(m, "Slippery")
+            left = n - (e.max_hp - e.hp) if n and e.hp > 0 else 0
+            if left <= 0 or "Slippery" in e.statuses:
+                continue
+            if abs(e.statuses.get("?", -9) - left) <= 1:  # the number read is right: it is one more from Ascension 9 on
+                left = e.statuses.pop("?")
+            e.statuses["Slippery"] = left
+
     def remember_smoggy(self, c: Combat, monsters: list[dict | None]) -> None:
         """Smoggy (Living Fog): one Skill a turn. It has no number, so it is known from the monster's first move."""
         self.smoggy |= SMOGGY in c.statuses or c.turn > 1 and any(_gives(m, SMOGGY) for m in monsters if m)
@@ -321,6 +354,11 @@ class TurnWatch:
             if n and e.hp > 0 and (j == target or effects.all_enemies):
                 k = self._who(self.stripped, e)
                 self.stripped[k] = self.stripped.get(k, 0) + n
+                if not e.statuses.get("Artifact"):
+                    given = self.given.setdefault(self._who(self.given, e), {})
+                    for p, much in (("Vulnerable", effects.vulnerable), ("Weak", effects.weak)):
+                        if much:
+                            given[p] = max(given.get(p, 0), c.turn) + much * effects.plays
 
     def hit_walls(self, c: Combat, target: int | None, e, x_cost: bool = False) -> None:
         """Take the damage of a card or potion off the enemies' block as it is counted."""
@@ -356,6 +394,34 @@ class TurnWatch:
                 e.block = wall
             self.walls[k] = c.turn, e.hp, e.block
 
+    def debuffs(self, c: Combat) -> None:
+        """Vulnerable and Weak that the bot gave an enemy, where the icon was not read: they lose 1 at the end of each turn.
+        43 of 1386 cards in runs 18 to 22 did more than planned for that, often for a whole fight."""
+        for e in c.enemies:
+            if e.hp <= 0:
+                continue
+            given = self.given.setdefault(self._who(self.given, e), {})
+            for p in ("Vulnerable", "Weak"):
+                if n := e.statuses.get(p, 0):
+                    given[p] = c.turn + n
+                elif (n := given.get(p, 0) - c.turn) > 0:
+                    e.statuses[p] = n
+
+    def rituals(self, c: Combat) -> None:
+        """Ritual never goes away and gives its Strength at the end of each turn. The enemy's name can lie over its icons and
+        hide both (Devoted Sculptor, 2026-12-29): then they are carried on by counting."""
+        for e in c.enemies:
+            if e.hp <= 0:
+                continue
+            k = self._who(self.ritual, e)
+            if n := e.statuses.get("Ritual", 0):
+                self.ritual[k] = c.turn, n, e.statuses.get("Strength", 0)
+            elif k in self.ritual:
+                turn, n, strength = self.ritual[k]
+                e.statuses["Ritual"] = n
+                if more := strength + n * (c.turn - turn):
+                    e.statuses.setdefault("Strength", more)
+
     @staticmethod
     def _who(known, e) -> tuple:
         """The key of this enemy: it can have moved a little."""
@@ -365,6 +431,8 @@ class TurnWatch:
         """Powers that decide boss and elite fights, from the monster data: their icons have no number, or one too big to
         be believed (Plow 150). An enemy that has just fallen to its Plow or Shriek is marked as stunned."""
         self.count_walls(c, monsters, gained)
+        self.debuffs(c)
+        self.rituals(c)
         for e, m in zip(c.enemies, monsters):
             if m and (lives := life(m, e.max_hp)[0]):
                 e.statuses["Adaptable"] = lives  # also of one that is down: it stands up again
@@ -416,6 +484,9 @@ class TurnWatch:
     def normal(self, c: Combat, e, m: dict, ascension: int) -> None:
         """The same for normal enemies: powers that come and go, by the turn or by what is seen."""
         s = e.statuses
+        if m.get("id") == FOG and e.hp > 0 and c.turn >= 3 and c.turn % 2 and not any(
+                0 < x.max_hp <= GAS_HP for x in c.enemies):
+            c.gas = GAS + (ascension >= 9)
         if n := starts_with(m, "Curl Up"):
             if e.hp < e.max_hp:  # it has curled up already
                 s.pop("Curl Up", None)

@@ -32,7 +32,8 @@ Read this first, then only the files the task needs. `README.md` is long: search
 | Map and routes | `mapread.py`, `mapfull.py`, `pathplan.py` (whole act), `route.py` (room by room) | `pathplan`, `route` |
 | Shops, potions | `shopread.py`, `shop.py`, `potions.py` | `shop`, `shopread`, `potions`, `potionplay` |
 | Events, campfires, chests, choosing from the hand or deck | `events.py`, `campfire.py`, `treasure.py`, `handpick.py`, `deckview.py` | `handpick`, `deckview` |
-| Learning after a run | `review.py`, `rulecheck.py`, `runlog.py` | `review`, `rulecheck` |
+| Learning after a run | `review.py`, `rulecheck.py`, `permanent.py`, `runlog.py` | `review`, `rulecheck`, `permanent` |
+| Records for a program that follows the game live | `livelog.py`, all fields in `docs/log-format.md` | `livelog` |
 | Stuck, giving up, playing on alone | `unstick.py`, `giveup.py`, `solo.py`, `tools/keepgoing.py` | `unstick`, `keepgoing` |
 | Dashboard | `dashboard.py`, `dashboard.html`, `now.py`, `tools/home_dashboard.py` | `now`, `home_dashboard` |
 | Window and mouse | `window*.py`, `inputs*.py`, `pause.py` | `platform` |

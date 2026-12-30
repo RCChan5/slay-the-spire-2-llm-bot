@@ -393,4 +393,12 @@ if cx.available():
     text = brain.fight_prompt(fight([strike()], foe(60, 13, Minion=1), foe(100, x=0.8)), [], ["Kin Follower", "Kin Priest"], [])
     check("advice for a minion", "MINION: it leaves" in text, True)
 
+# Enthralled takes 2 energy in every turn that draws it
+for energy, left in ((4, 2), (1, 0)):
+    f = la.Fight({"Strike": la.CardRule(effects_for("Strike", "Deal 6 damage.", "Attack"), 1),
+                  "Enthralled": la.CardRule(parse("", "Curse"), 2)},
+                 [la.Foe(None, 60, 60)], random.Random(1), 50, 80, ["Strike"] * 4 + ["Enthralled"], energy)
+    f.start_turn()
+    check(f"Enthralled drawn with {energy} energy", (f.energy, "Enthralled" in f.hand), (left, energy < 2))
+
 print(f"test_mechanics: {passed} passed, {failed} failed")

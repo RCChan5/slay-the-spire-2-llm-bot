@@ -22,9 +22,9 @@ from . import context as cx
 from .review import learned_rules
 from . import giant, ideas, llm
 from .cards import parse
-from .events import curses_in, hidden
+from .events import QUESTS, curses_in, gives_up, hidden
 from .lookahead import hand_stays, power_first
-from .planner import BEHIND, WITHER_EVERY, Action, Plan, describe, plan_with
+from .planner import BEHIND, WITHER_EVERY, Action, Plan, describe, hp_cost, plan_with
 from .screen import Combat
 from . import shop as sh
 
@@ -347,7 +347,7 @@ def _enemy_lines(c: Combat, names: list[str]) -> list[str]:
         out.append(f"{i}. {name}: {e.hp}/{e.max_hp} HP" + (f", {e.block} block" if e.block else "")
                    + f", {intent}" + (f", statuses: {st}" if st else ""))
         if slip:
-            out.append(f"   SLIPPERY {slip}: its next {slip} hits deal only 1 damage each. Use cheap or multi-hit "
+            out.append(f"   SLIPPERY {slip}: YOUR next {slip} hits on it deal only 1 damage each; its own attacks hit you in full. Use cheap or multi-hit "
                        "attacks first (Whirlwind, Twin Strike, Thunderclap, Pommel Strike) to use the stacks up; save "
                        "big single hits (Bash, Heavy Blade) for after. Block is still worth playing.")
         if "Intangible" in e.statuses:
@@ -426,7 +426,8 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
     lines = [f"Turn {c.turn}. HP {c.hp}/{c.max_hp}, block {c.block}, energy {c.energy}/{c.max_energy}."
              + (f" Your statuses: {', '.join(f'{k} {v}' for k, v in c.statuses.items())}." if c.statuses else ""),
              f"Incoming damage this enemy turn: {incoming} (read from the intents on screen)"
-             + ("." if incoming else ". Nothing is attacking: spend the turn on Powers, card draw and setup; block is not needed."
+             + (f", and {c.burns} more at the end of this turn from cards in your hand or effects: block stops that too." if c.burns
+                else "." if incoming else ". Nothing is attacking: spend the turn on Powers, card draw and setup; block is not needed."
                 if any(e.hp > 0 and e.statuses.get("Asleep", 0) > 1 for e in c.enemies)
                 else ". Nothing is attacking: spend the turn on damage, Powers and setup, not block."),
              "", "Hand:"]
@@ -455,6 +456,9 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
         left = WITHER_EVERY - c.withered
         lines.insert(2, f"WITHERING PRESENCE: every 6 cards played, over turns too, put a Wither in your hand ({c.wither} damage at the end of "
                         f"the turn). {left} more card(s) bring the next one: stop before that unless the card is worth it.")
+    if c.gas:
+        lines.insert(2, f"GAS BOMB: one that you cannot target explodes for {c.gas} at the end of this turn, on top of the attacks. "
+                        "Block stops it, and so does killing the Living Fog.")
     if hand_stays(c):
         lines.insert(2, "RETAIN: the cards left in your hand stay there for the next turn. Do not play block you do not need now: keep it for "
                         "the next attack. With 10 cards in hand you draw nothing.")
@@ -522,6 +526,12 @@ class FightChoice:
     # The LLM's later plays this turn: (card name, target 0-based or None) or PotionStep
     rest: list = field(default_factory=list)
     potion: PotionStep | None = None  # use this potion now (action is None then, but the turn does not end)
+    tries: list[dict] = field(default_factory=list)  # every question asked for it, for the log (_try)
+
+    @property
+    def ran_out(self) -> bool:
+        """Whether a question got no answer in time."""
+        return any(t["error"].startswith("no answer") for t in self.tries)
 
 
 def _match_card(name: str, c: Combat, energy: int) -> int | None:
@@ -613,9 +623,28 @@ def _power_left_out(c: Combat, plan: list, fallback: Plan) -> str:
             f"simulator's best turn plays it ({fallback.why}). Choose again, with {ours[0]} unless it would cost much HP now.")
 
 
+def _too_dear(c: Combat, plan: list, fallback: Plan) -> str:
+    """What to say about a plan that costs more than the energy, "" if it can be paid for. Its last cards would not be played: on
+    2026-12-29 (floor 21) Dark Embrace and Pillage took all 3 energy, and the Defend that was to block 15 was never paid for."""
+    at = [_match_card(str(s["card"]), c, 99) for s in plan if isinstance(s, dict) and s.get("card")]
+    cards = [c.hand[i] for i in at if i is not None]
+    if c.relics.kill_energy or any(isinstance(s, dict) and s.get("potion") for s in plan):
+        return ""  # Gremlin Horn, or a potion that may give energy
+    if any(h.x_cost or h.cost is None or not h.effects or h.effects.energy or h.effects.attack_energy or h.effects.next_free
+           or re.search(r"\bfree\b|\bcosts? (0|less)\b|\benergy\b", h.effects.text, re.I) for h in cards):
+        return ""
+    total = sum(h.cost for h in cards)
+    if total <= c.energy:
+        return ""
+    best = ", ".join(c.hand[a.card].name for a in fallback.actions)
+    return (f"\n\nYour plan costs {' + '.join(str(h.cost) for h in cards)} = {total} energy ({', '.join(h.name for h in cards)}), "
+            f"but you have {c.energy}: its last cards would not be played." + (f" The simulator's best turn is: {best}." if best else "")
+            + " Choose again, only cards you can pay for together, and count the block without the ones you leave out.")
+
+
 def _wasted_block(c: Combat, e) -> bool:
-    """A card that only gives block, played when nothing attacks and an attack could be played instead."""
-    if e is None or not e.block or sum(en.incoming for en in c.enemies if en.hp > 0) > 0:
+    """A card that only gives block, played when no damage is coming and an attack could be played instead."""
+    if e is None or not e.block or c.coming > 0:  # three Infections in hand are damage too (run 24 died by 1 HP)
         return False
     if e.damage or e.draw or e.energy or e.strength or e.vulnerable or e.weak or e.upgrades_hand or e.exhaust:
         return False
@@ -624,7 +653,7 @@ def _wasted_block(c: Combat, e) -> bool:
 
 
 TRUST_LEAD = 3.0  # HP over the next turns
-TRUST_TRIES = 5  # of lookahead.SAMPLES
+TRUST_TRIES = 12  # of lookahead.SAMPLES
 
 
 def simulator_sure(c: Combat, options: list[Plan], potions=()) -> bool:
@@ -660,12 +689,36 @@ def compared(c: Combat, options: list[Plan], ch: FightChoice) -> dict:
             "behind": None if at is None else at.behind, "potion": ch.potion is not None}
 
 
+DANGER = 15  # HP left after this turn
+
+
+def quick_fight(c: Combat, plan: Plan, room: str) -> bool:
+    """Whether this fight question is asked without thinking: always with the switch "quick"; with "quickeasy" not in elite
+    and boss fights, and not when the simulator's best turn leaves few HP. Only "quickeasy" is on."""
+    return ideas.on("quick") or (ideas.on("quickeasy") and room not in CAREFUL_FIGHTS and c.hp - hp_cost(plan) > DANGER)
+
+
+LONG = 15.0  # seconds: after an answer that took longer, the question is not thought about again
+
+
+def _try(quick: bool, refused: str) -> dict:
+    """The question just asked, for the log. refused: why its answer is not played, "" if it is."""
+    return {"seconds": round(llm.last["seconds"], 2), "wrote": llm.last["wrote"], "prompt_tokens": llm.last["tokens"], "quick": quick,
+            "error": llm.last["error"], "refused": " ".join(refused.split())[:120]}
+
+
 def decide_fight(c: Combat, options: list[Plan], names: list[str], relics: list[str], fallback: Plan,
                  new_cards: list[str] = (), build_plan: str = "", potions=(), reason: str = "", slots: int = 3,
                  held: int = 0, nudge: bool = False, notes=(), build: str | None = None,
-                 room: str = "normal") -> FightChoice:
+                 room: str = "normal", tired: bool = False) -> FightChoice:
     """potions: the ones that may be used now, with the reason (potions.spend_reason); nudge: ask once more if
-    the plan uses none of them; room: "normal", "elite" or "boss"."""
+    the plan uses none of them; room: "normal", "elite" or "boss"; tired: a question of this turn ran out of
+    time, so nothing more is thought about."""
+    tries: list[dict] = []
+
+    def done(choice: FightChoice) -> FightChoice:
+        choice.tries = tries
+        return choice
     info = potion_lines(c, potions, reason, slots, held or len(potions)) if potions else []
     system = FIGHT_SYSTEM + (POTION_RULES if potions else "")
     user = fight_prompt(c, options, names, relics, new_cards, build_plan, info, notes, build)
@@ -673,11 +726,16 @@ def decide_fight(c: Combat, options: list[Plan], names: list[str], relics: list[
     attempts = 2
     attempt = 0
     kind = ("" if room == "normal" else room + " ") + f"fight, turn {c.turn}" + (", new cards" if new_cards else "")
-    careful = "fight" in llm.CAREFUL_FOR and room in CAREFUL_FIGHTS
+    careful = "fight" in llm.CAREFUL_FOR and room in CAREFUL_FIGHTS and not tired
+    quick = tired or not careful and quick_fight(c, fallback, room)
     while attempt < attempts:
-        ans = llm.ask(system, user, kind=kind, careful=careful)
-        careful = careful and not llm.last["gave_up"]  # it ran out of time once: no second long wait this turn
+        ans = llm.ask(system, user, kind=kind, careful=careful, **({"quick": True} if quick else {}))
         ch, objection = _fight_answer(c, ans, fallback, attempt, potions)
+        tries.append(_try(quick, objection if ch is None else ""))
+        # Asked again, because the first answer was not good: with a little thinking, unless that took long already
+        # (run 23: 34 s, refused, and 39 s more).
+        quick = tired or llm.last["seconds"] > LONG
+        careful = careful and not quick and not llm.last["gave_up"]  # it ran out of time once: no second long wait this turn
         attempt += 1
         if ch is None and not objection:
             break  # no usable JSON
@@ -691,12 +749,12 @@ def decide_fight(c: Combat, options: list[Plan], names: list[str], relics: list[
                      + ". Give the whole plan again, with a potion if one helps now; the same plan stands if none does.")
             continue
         if ch is not None:
-            return ch
+            return done(ch)
         user += objection
     if kept is not None:
-        return kept
+        return done(kept)
     # The whole plan of the simulator, not only its first card: each card asked again, and could wait for the limit again.
-    return simulator_choice(c, fallback, "simulator (the LLM gave no legal play)")
+    return done(simulator_choice(c, fallback, "simulator (the LLM gave no legal play)"))
 
 
 def _fight_answer(c: Combat, ans, fallback: Plan, attempt: int, potions) -> tuple[FightChoice | None, str]:
@@ -733,6 +791,8 @@ def _fight_answer(c: Combat, ans, fallback: Plan, attempt: int, potions) -> tupl
                 return None, turn
             if attempt == 0 and (power := _power_left_out(c, plan, fallback)):
                 return None, power
+            if attempt == 0 and (dear := _too_dear(c, plan, fallback)):
+                return None, dear
             alive = [j for j, en in enumerate(c.enemies) if en.hp > 0]
             t = None
             if e is not None and e.needs_target and alive:
@@ -978,11 +1038,16 @@ def event_prompt(title: str, story: str, options: list[tuple[str, str]], deck, f
     at = len(lines)
     lines += ["", "Options:"]
     for k, (t, txt) in enumerate(options, 1):
-        lines.append(f"{k}. {t}: {txt}")
+        lost = gives_up(txt, [d.name for d in deck.cards])
+        lines.append(f"{k}. {t}: {txt}" + (f" (COST: the deck loses {', '.join(lost)}, which is no Strike or Defend)" if lost else ""))
     if note := hidden(title):
         lines += ["", f"Known about this event: {note}"]
+    for name in [q for q in QUESTS if any(q in txt for _, txt in options)]:
+        lines.append(f"{name} is a card for the deck, no relic: it cannot be played and takes the place of another card when drawn. "
+                     + " ".join(((cx.card(name) or {}).get("text") or "").split()))
     for name in dict.fromkeys(n for t, txt in options for n in curses_in(f"{t}: {txt}")):
-        lines.append(f"The curse {name}: " + (((cx.card(name) or {}).get("text") or "").replace("\n", " ")
+        cost = (cx.card(name) or {}).get("cost")
+        lines.append(f"The curse {name}" + (f" (costs {cost} energy to play)" if isinstance(cost, int) and cost >= 0 else "") + ": " + (((cx.card(name) or {}).get("text") or "").replace("\n", " ")
                                              or "does nothing, but takes the place of a good card when drawn."))
     return "\n".join(with_notes(lines, at, notes))
 
@@ -1029,6 +1094,11 @@ def decide_event(title: str, story: str, options: list[tuple[str, str]], deck, f
             if attempt == 0 and hp >= 0.9 * max_hp and heal_only(f"{options[k - 1][0]}: {options[k - 1][1]}"):
                 user += (f"\n\nYou chose '{options[k - 1][0]}', whose only gain is healing, but HP is {hp}/{max_hp}: "
                          "almost nothing to heal. Choose again, weighing what the other options give.")
+                continue
+            lost = gives_up(options[k - 1][1], [d.name for d in deck.cards])
+            if attempt == 0 and lost and len(options) > 1:
+                user += (f"\n\nYou chose '{options[k - 1][0]}'. It takes {', '.join(lost)} out of the deck for good. That is a "
+                         "loss, not a removal of a weak card. Choose it again only if what it gives is worth more to this build.")
                 continue
             return EventChoice(k - 1, str(ans.get("reason", ""))[:200], "llm")
     return EventChoice(fallback, "rules (the LLM gave no usable answer)", "rules")
@@ -1165,6 +1235,9 @@ def shop_prompt(shop: sh.Shop, run: sh.ShopRun, rules: sh.ShopPlan, relic: str |
              "Deck: " + ", ".join(sorted(d.name for d in deck.cards)), "Deck summary: " + deck_stats(deck),
              f"Potions: {run.potions_held} held, {run.potion_slots} slots: "
              + (f"you may buy at most {room}." if room else "buy none.")]
+    if run.last:
+        lines.append("This is the LAST shop before the final boss: gold kept is worth nothing. Go on buying with what is left "
+                     "as long as something helps in the remaining fights, such as cheap Block for the boss.")
     if run.relics:
         lines.append("Relics owned: " + "; ".join(cx.relic_line(r) or r for r in run.relics))
     at = len(lines)

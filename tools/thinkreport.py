@@ -21,15 +21,17 @@ def questions(files, until="") -> list[dict]:
     out = []
     for f in files:
         for line in Path(f).read_text(encoding="utf-8", errors="replace").splitlines():
-            if '"llm_fight"' not in line:
+            if '"llm_fight"' not in line and '"llm_potion"' not in line:
                 continue
             try:
                 r = json.loads(line)
             except ValueError:
                 continue
-            if (r.get("kind") == "llm_fight" and r.get("source") != "llm plan" and r.get("seconds") and not r.get("sure")
+            if (r.get("kind") in ("llm_fight", "llm_potion") and r.get("source") != "llm plan" and r.get("seconds") and not r.get("sure")
                     and (not until or r.get("t", "") < until)):
-                out.append(r)
+                # a question asked twice: newer logs have both, each with its own seconds
+                asks = r.get("asks") or []
+                out += [{**r, **a, "source": "asked again" if a["refused"] else r["source"]} for a in asks] or [r]
     return out
 
 
