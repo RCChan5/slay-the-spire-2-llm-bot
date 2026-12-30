@@ -56,7 +56,7 @@ GAME_GONE = 10 * MIN  # someone closed it
 CRASHED = 12 * 60 * MIN  # it closed by itself (run 13): wait for it to be opened again, and play on if it is the bot's run
 WEEK = 7 * 24 * 60 * MIN
 DISK_GB = 15.0  # free
-# Percent free. The user's other programs (Aito, a virtual machine) need some too: 26% was fine without any swapping.
+# Percent free. The user's other programs need some too: 26% was fine without any swapping.
 MEMORY, TO_START = 10.0, 55.0  # % free: below the first (the user's number, 2026-12-29) it is stopped; it starts only above the second
 TOO_LITTLE = 5.0  # the bot is stopped even in the middle of a fight
 MEMORY_AGAIN = 20 * MIN
