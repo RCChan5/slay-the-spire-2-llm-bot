@@ -99,7 +99,7 @@ def ask(system: str, user: str, model: str | None = None, kind: str = "", option
         room, limit = (REVIEW_THINK, REVIEW_TIMEOUT) if review else (THINK_TOKENS, TIMEOUT)
         ans, began = _ask(system, user, model, kind, options, images, THINK.get(model), room, limit)
         if ans is None and review and began and not last["raw"].strip() and last["error"].startswith("not JSON"):
-            # All the room went into thinking (three of ten questions after runs 5 to 7): once more, straight to the answer.
+            # All the room went into thinking (five questions in three reviews, 2026-12-29 and 30): once more, straight to the answer.
             if tell:
                 tell(f"  {kind}: only thoughts came ({last['wrote']} tokens, {last['stop'] or 'no reason given'}); asking again without thinking")
             ans = _ask(system, user, model, kind + ", without thinking", {**options, **QUICK}, images, False, 0, limit)[0]
