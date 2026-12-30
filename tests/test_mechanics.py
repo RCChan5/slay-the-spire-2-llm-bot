@@ -158,6 +158,18 @@ fs = Foresight(lambda n: EEL)
 fs.look(1, [Seen("eel", 250, 200, 17)], 50, 0)
 check("the attack shown before the stun is not expected any more",
       (fs.look(1, [Seen("eel", 250, 140, stunned=True)], 50, 0), fs.states(0)), ({}, {"STUN_MOVE"}))
+TERROR = monster("Terror Eel", powers=[("Shriek", 70)], moves=[{"id": "CRASH", "name": "CRASH", "damage": 16, "intents": ["SingleAttack"]},
+    {**gives("TERROR_MOVE", "Vulnerable", 99, "player"), "name": "TERROR", "intents": ["Debuff"]}],
+    order={"initial": "CRASH", "states": {"CRASH": {"type": "move", "next": "CRASH"}, "STUN_MOVE": {"type": "move", "next": "TERROR_MOVE"},
+                                          "TERROR_MOVE": {"type": "move", "next": "CRASH"}}})
+fs = Foresight(lambda n: TERROR)
+said = [fs.look(t, [Seen("Terror Eel", 140, hp, dmg, stunned=t == 2 and not dmg)], 50, 0) for t, hp, dmg in
+        ((1, 140, 16), (2, 85, 16), (2, 61, 0), (3, 61, 9), (3, 55, 9), (4, 55, 33))]
+check("after the stunned turn the number near the eel is no attack; the turn after it is",
+      [[(d.damage, d.move, d.source) for d in x.values()] for x in said], [[], [], [], [(0, "TERROR", "stun")], [(0, "TERROR", "stun")], []])
+c = fight([], foe(61, 0), turn=3)
+c.enemies[0].after_stun = "TERROR"
+check("and the question says so", "do not block it. From next turn on you are Vulnerable" in "\n".join(brain._enemy_lines(c, ["Terror Eel"])), True)
 f = la.Foe(EEL, 156, 250, "HIT")
 f.stun = 150
 w = world(f)

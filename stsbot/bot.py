@@ -1802,7 +1802,11 @@ class Bot:
                 self.log(kind="lost_digit", where="moves", turn=c.turn, enemy=names[i], read=e.intent_damage, counted=d.damage,
                          text=e.intent_text[:120])
                 e.intent_damage = d.damage
-        doubts = {i: d for i, d in doubts.items() if d.source != "digit"}
+            if d.source == "stun":
+                self.say(f"  {names[i]}: {e.intent_damage} was read, but after its stunned turn comes {d.move}, which is no attack")
+                self.log(kind="no_attack", turn=c.turn, enemy=names[i], move=d.move, read=e.incoming, text=e.intent_text[:120])
+                e.intent_damage, e.intent_hits, e.intent_attack = 0, 1, False
+        doubts = {i: d for i, d in doubts.items() if d.source not in ("digit", "stun")}
         fresh = [i for i in doubts if (c.turn, round(c.enemies[i].x, 2)) not in self.doubts_checked]
         for i in fresh:
             e, d = c.enemies[i], doubts[i]
@@ -1825,6 +1829,7 @@ class Bot:
                        else f"its order of moves says {d.move} ({d.damage}" + (f" x{d.hits}" if d.hits > 1 else "") + ")")
         for i, e in enumerate(c.enemies):
             e.coming = self.foresight.coming(i) if e.hp > 0 else ""
+            e.after_stun = self.foresight.after_stun(i) if e.hp > 0 else ""
 
     def nobody_there(self, c: Combat) -> bool:
         """The fight goes on, but no living enemy was read: look again, and then count on those of the last look. (A

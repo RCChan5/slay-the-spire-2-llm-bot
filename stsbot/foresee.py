@@ -42,7 +42,8 @@ class Doubt:
     damage: int  # per hit, the least the possible moves deal
     hits: int
     move: str  # what the pattern says, for the log and the prompt
-    source: str  # "turn": a number read earlier this turn; "pattern": the order of its moves; "digit": a lost first digit
+    source: str  # "turn": a number read earlier this turn; "pattern": the order of its moves; "digit": a lost first digit;
+    # "stun": a number was read, but after its stunned turn it does something else
 
 
 @dataclass
@@ -256,6 +257,10 @@ class Foresight:
             if s.stunned and not s.attacks and m and STUN in _states(m):
                 t.options, t.sure, t.read, t.odd = {STUN}, True, s, False  # not the attack shown before it was hit
                 continue
+            if s.attacks and self.after_stun(i):
+                # Terror Eel: TERROR has no damage, but its Vigor's number was read as an attack and blocked (9 fights of 9)
+                out[i] = Doubt(0, 1, self.after_stun(i), "stun")
+                s = seen[i] = replace(s, damage=0, hits=1)
             whole = whole_number(m, t.options, s) if m and t.sure and s.attacks else 0
             if whole:
                 out[i] = Doubt(whole, s.hits, "a number that ends in what was read", "digit")
@@ -293,6 +298,14 @@ class Foresight:
         t = self.now.get(i)
         m = self.monster(t.first.name) if t else None
         return bool(m and t.sure and any(_exactly(m, k, damage, hits) for k in t.options))
+
+    def after_stun(self, i: int) -> str:
+        """The name of the move that follows its stunned turn, if that move is no attack, else ""."""
+        t = self.now.get(i)
+        m = self.monster(t.first.name) if t else None
+        if not m or not t.sure or t.did != {STUN} or not t.options or any(is_attack(_move(m, k)) for k in t.options):
+            return ""
+        return " or ".join(sorted(str(_move(m, k).get("name") or k) for k in t.options))
 
     def quiet(self, i: int) -> bool:
         """Whether no move it may be making now is an attack, by an order of moves that has fitted so far."""
