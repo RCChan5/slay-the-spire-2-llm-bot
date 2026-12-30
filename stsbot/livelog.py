@@ -412,6 +412,8 @@ class LiveLog:
             floor = self._frame()["floor"]
             if kind in OUT_OF_FIGHT:
                 self._end_fight("won", "the rewards are on screen")
+            elif kind == "proceed" and (floor or 0) >= 48 and at.get("hp"):
+                self._end_fight("won", "the last boss is beaten")  # no rewards come after it
             elif kind in MOVED_ON or floor and fight["floor"] and floor > fight["floor"]:
                 self._end_fight("unknown" if fight.get("stuck") or self.away else "won", "the run went on without a look at the rewards")
         self._settle(kind)

@@ -102,6 +102,7 @@ TEAM_WAIT = 15.0  # seconds to wait for a teammate's vote on the map
 TEAM_MIN = 120  # changed colourful pixels around a room that count as a vote mark
 NEAR_DEATH = 10  # HP left after the enemies' attacks at which ending the turn is thought over once more
 SAME_STRIP = 40  # of 255: status icons whose pixels all changed less than this since the last look are the same
+LAST_FLOOR = 48  # the boss of act 3
 REST = (0.5, 0.3)  # where the pointer waits, away from cards and tooltips
 # Player statuses that change the numbers printed on cards (others, like Flame Barrier, do not).
 TEXT_STATUSES = {"Strength", "Weak", "Frail", "Dexterity", "Vigor", "?"}
@@ -352,6 +353,13 @@ def button(lines: list[Line], word: str, W: int, H: int) -> tuple[float, float] 
     """Where a button below the offered cards is. Driftwood puts Reroll beside Skip, and a click between them did nothing."""
     b = next((l for l in lines if l.text.strip().lower() == word and l.center[1] > 0.7 * H), None)
     return (b.center[0] / W, b.center[1] / H) if b else None
+
+
+def last_words(lines: list[Line], W: int, H: int) -> Line | None:
+    """The scene with the Architect after the last boss has no title, only a bubble and one long button at the lower left:
+    "Threaten", then "Continue" (first won run that stood there: 2026-12-30). The words may differ, the place does not."""
+    low = [l for l in lines if 0.8 < l.center[1] / H < 0.92 and re.search(r"[A-Za-z]{3}", l.text)]
+    return low[0] if len(low) == 1 and 0.05 < low[0].center[0] / W < 0.3 else None
 
 
 def transformed_cards(lines: list[Line], H: int) -> bool:
@@ -3074,6 +3082,7 @@ class Bot:
                 self.log(kind="game_over", floor=self.state.floor, hp=self.state.hp, deck=len(self.state.deck.cards),
                          won=won, version=VERSION, off=sorted(ideas.off))
                 runlog.add(self.state, won)
+                self.say(f"RUN {'WON' if won else 'LOST'} on floor {self.state.floor}, build {self.state.build}, {len(self.state.deck.cards)} cards")
             if self.use_llm and not self.state.reviewed:
                 # The user's rule: after every run (death or win) the LLM learns from the log.
                 self.learn(won)
@@ -3847,6 +3856,8 @@ class Bot:
             pause(1.0)
             return False
         bar = read_top_bar(lines, W, H)
+        if kind == "game_over" and bar.hp == 0 and any(re.search(r"\bvictory\b", l.text, re.I) for l in lines):
+            bar.hp = None  # the end of a won run shows 0 HP too, after the Architect
         if bar.floor is None:  # the floor number is small: read it again larger
             # From just right of the stairs icon, which reads as a 1 (floor 5 came out as 15).
             got = [int(t) for t, fx, fy in self.crop_read(img, self.floor_x - 0.012, self.floor_x + 0.028, 0.0, 0.065, 2.0)
@@ -4092,6 +4103,16 @@ class Bot:
                                              and (in_shop or shopread.merchant_here(img)))):
             self.shop_step(kind, img, lines, W, H)
             self.idle_since = time.time()
+            return False
+        if self.play and kind == "unknown" and self.state.floor >= LAST_FLOOR and (say := last_words(lines, W, H)):
+            self.say(f"after the last boss: {say.text}")
+            self.live.did(f"answered the Architect: {say.text}")
+            self.guard()
+            inputs.click(self.win, say.center[0] / W, say.center[1] / H)
+            self.remember_pointer()
+            self.move(*REST)
+            self.idle_since = time.time()
+            pause(1.5)
             return False
         if self.play and transformed_cards(lines, H):
             self.say("the transformed cards are shown; the check mark goes on")
