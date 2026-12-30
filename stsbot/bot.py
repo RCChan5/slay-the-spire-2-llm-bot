@@ -1789,7 +1789,7 @@ class Bot:
                 known = m["name"] if m and giant.ERUPTING not in e.statuses else ""
                 sure_no = (c.turn, round(e.x, 2), "no") in self.doubts_checked
                 out.append(Seen(known, e.max_hp, e.hp, e.intent_damage if e.incoming else 0, e.intent_hits,
-                                e.statuses.get("Strength", 0), sure_no, e.x, e.stunned))
+                                e.statuses.get("Strength", 0) + e.statuses.get("Vigor", 0), sure_no, e.x, e.stunned))
             return out
         for e in c.enemies:
             if e.intent_pos is not None and e.incoming:

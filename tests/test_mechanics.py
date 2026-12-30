@@ -167,6 +167,10 @@ said = [fs.look(t, [Seen("Terror Eel", 140, hp, dmg, stunned=t == 2 and not dmg)
         ((1, 140, 16), (2, 85, 16), (2, 61, 0), (3, 61, 9), (3, 55, 9), (4, 55, 33))]
 check("after the stunned turn the number near the eel is no attack; the turn after it is",
       [[(d.damage, d.move, d.source) for d in x.values()] for x in said], [[], [], [], [(0, "TERROR", "stun")], [(0, "TERROR", "stun")], []])
+fs = Foresight(lambda n: TERROR)
+for t, dmg, more in ((1, 16, 0), (2, 33, 6), (3, 16, 0)):
+    fs.look(t, [Seen("Terror Eel", 140, 90, dmg, strength=more)], 50, 0)
+check("33 is 16 with Vigor 6 on a Vulnerable player: the order of moves is kept", fs.states(0), {"CRASH"})
 c = fight([], foe(61, 0), turn=3)
 c.enemies[0].after_stun = "TERROR"
 check("and the question says so", "do not block it. From next turn on you are Vulnerable" in "\n".join(brain._enemy_lines(c, ["Terror Eel"])), True)

@@ -405,7 +405,7 @@ def _enemy_lines(c: Combat, names: list[str]) -> list[str]:
             out.append(f"   {e.after_stun.upper()} NOW: it does not attack this turn, so do not block it. "
                        + ("From next turn on you are Vulnerable for the rest of the fight and its attacks hit for 24 to 33: "
                           if vulnerable else "") + "spend everything on damage and Powers now.")
-        if e.coming:
+        if e.coming and "terror" not in e.after_stun.lower():  # that one names the plain number, without Vigor and Vulnerable
             out.append(f"   its next turn after this one: {e.coming}")
         known = cx.monster_line(name) if name != "enemy" else ""
         if known:

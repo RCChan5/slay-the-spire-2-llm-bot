@@ -27,7 +27,7 @@ class Seen:
     hp: int
     damage: int = 0  # per hit, as read; 0: no attack read
     hits: int = 1
-    strength: int = 0
+    strength: int = 0  # with its Vigor, which adds to the next attack in the same way
     sure_no: bool = False  # the tooltip said that it does something else
     x: float = 0.0  # where it stands: two enemies can have the same name and HP
     stunned: bool = False  # stunned this turn by falling to a number of HP (Plow, Shriek)
@@ -258,7 +258,7 @@ class Foresight:
                 t.options, t.sure, t.read, t.odd = {STUN}, True, s, False  # not the attack shown before it was hit
                 continue
             if s.attacks and self.after_stun(i):
-                # Terror Eel: TERROR has no damage, but its Vigor's number was read as an attack and blocked (9 fights of 9)
+                # Terror Eel: TERROR has no damage, but its Vigor's number was read as an attack (9 fights of 9)
                 out[i] = Doubt(0, 1, self.after_stun(i), "stun")
                 s = seen[i] = replace(s, damage=0, hits=1)
             whole = whole_number(m, t.options, s) if m and t.sure and s.attacks else 0
