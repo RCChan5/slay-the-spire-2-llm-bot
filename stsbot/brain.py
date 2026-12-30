@@ -501,9 +501,12 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
     # Ollama keeps a question only as far as the next one begins with the same words.
     lines = same[1:] + [""] * bool(same) + lines if ideas.on("order") else lines + same
     at = len(lines)
+    back = sum(e.hp > 0 and ("Reattach" in e.statuses or "decimillipede" in n.lower()) for e, n in zip(c.enemies, names))
     for p in options if incoming else []:
         d = describe(c, p)
         m = re.search(r"kill (\d+), take (\d+) of", d)
+        if m and int(m.group(1)) < back:  # a part killed alone comes back with 25 HP: the simulator weighs that better (run 10 of 2026-12-30)
+            continue
         if m and int(m.group(1)) > 0 and int(m.group(2)) < incoming:
             lines += ["", f"A kill this turn stops attacks: '{d}' takes {m.group(2)} instead of {incoming}. "
                           "Prefer the kill over blocking (rule 1)."]
