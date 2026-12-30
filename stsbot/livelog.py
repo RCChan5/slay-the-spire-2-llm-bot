@@ -1,4 +1,4 @@
-"""The records for a program that follows the game live (Aito, which commentates it). docs/log-format.md lists them all.
+"""The records for a program that follows the game live. docs/log-format.md lists them all.
 
 They go into the same logs/YYYYMMDD.jsonl as the bot's own records (Bot.log), which stay as they are; these only come on
 top, with kinds of their own: decision_start, decision_made, decision_done, enemies, card_result, damage_taken, piles,
