@@ -235,17 +235,21 @@ spot = ancient_point(tent, above)
 check("an Ancient drawn in thin lines", spot is not None and abs(spot[0] - 0.503) < 0.01 and abs(spot[1] - 0.71) < 0.01, True)
 
 
-def act_start(rooms, looks):
-    """A map with no open room, no current one and no Ancient: what each look does."""
+def act_start(rooms, looks, parked=None, bottom=None):
+    """A map with no current room and no Ancient: what each look does. parked: the rooms once the mouse is off the map;
+    bottom: the rooms once it is scrolled down."""
     b, out = Bot.__new__(Bot), []
     b.play, b.draw, b.mapping, b.use_route, b.win, b.last_room = True, False, "plan", False, None, ""
     b.map_tries, b.no_start, b.room_unfinished = 0, 0, (-1, 0)
-    b.state = NS(floor=18, hp=80, max_hp=80, gold=278, ascension=0, deck=Deck.starter(), drawn_floors=[])
-    b.say, b.log, b.move = lambda m: None, lambda **k: None, lambda *a: None
+    b.state = NS(floor=18, hp=80, max_hp=80, gold=278, ascension=0, deck=Deck.starter(), drawn_floors=[], route=[], route_pos=0)
+    now = [rooms]
+    b.say, b.log = lambda m: None, lambda **k: None
+    b.move = lambda *a: now.__setitem__(0, parked or now[0])
     b.frame = b.guard = b.remember_pointer = lambda: None
     b.read_relics = b.read_boss = lambda img: None
-    saved = {n: getattr(botmod, n) for n in ("read_map", "ancient_point", "pause", "inputs")}
-    botmod.read_map, botmod.ancient_point = lambda img: NS(rooms=rooms, current=None), lambda *a: None
+    saved = {n: getattr(botmod, n) for n in ("read_map", "ancient_point", "pause", "inputs", "mapfull")}
+    botmod.mapfull = NS(to_bottom=lambda *a, **k: (out.append("down"), now.__setitem__(0, bottom)))
+    botmod.read_map, botmod.ancient_point = lambda img: NS(rooms=now[0], current=None), lambda *a: None
     botmod.pause = lambda s: None
     botmod.inputs = NS(click=lambda win, x, y: out.append((x, round(y, 2))))
     for _ in range(looks):
@@ -259,7 +263,11 @@ def act_start(rooms, looks):
     return out
 
 
-check("no start found: look again, click where it stands, then stuck", act_start(above, 4), ["look again", (0.5, 0.72), (0.5, 0.72), "stuck"])
+check("no start found: look again, click where it stands, then stuck", act_start(above, 4), ["look again", (0.512, 0.71), (0.512, 0.71), "stuck"])
+dark = [*above[:-1], Room(above[-1].kind, above[-1].x, above[-1].y, 0.9, reachable=True)]
+check("a room that looks open only under the mouse", act_start(dark, 2, parked=above), ["look again", (0.512, 0.71)])
+check("a new act's map that is scrolled up: down first", act_start([Room("shop", 0.5, 0.9, 0.9)], 2, bottom=above),
+      ["down", "look again", (0.512, 0.71)])
 
 
 def bath(hp, leave=True, damage=14):
@@ -965,9 +973,9 @@ check("they do not: one more look, then the next floor", deck_counts(("24", "4")
 
 from types import SimpleNamespace as _NS
 from stsbot.campfire import GridCard
-def synced(names, count, times=1):
+def synced(names, count, times=1, stale=False):
     b, says, keys = Bot.__new__(Bot), [], []
-    b.state = Run(floor=9)
+    b.state = Run(floor=9, deck_stale=stale)
     b.state.save = lambda: None
     b.win, b.say, b.log = None, says.append, lambda **k: None
     b.guard = b.remember_pointer = lambda: None
@@ -986,6 +994,10 @@ start = [c.name for c in Deck.starter().cards]
 got = synced(start + ["Headbutt"], len(start) + 1)
 check("the deck view adds what was not tracked", (got[0], got[1], "new: Headbutt; gone: none" in got[3][-1]), ([True], len(start) + 1, True))
 check("a view that does not settle it is opened twice at most", synced(start, len(start) + 2, 4)[:3], ([False] * 4, len(start), 2))
+other = ["Offering"] * len(start)  # Pandora's Box: as many cards, but other ones
+check("transformed cards are read though the count fits", [
+    "gone: " + ", ".join(start[:1]) in synced(other, len(start), 1, stale)[3][-1] if stale else synced(other, len(start))[2]
+    for stale in (True, False)], [True, 0])
 check("a name that was not read leaves the deck as it is", synced(start + ["Unknown card"], len(start) + 1)[:2], ([False], len(start)))
 
 # The "+" of a name lies under the next card, but the name is green (measured by the live log, 2026-12-29)

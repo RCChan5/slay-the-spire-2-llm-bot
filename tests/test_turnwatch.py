@@ -346,6 +346,18 @@ for x in looks:
     w.keep_icons(x)
 check("Demon Form 93 is 3 (Mecha Knight, 2026-12-29)", [x.statuses["Demon Form"] for x in looks], [3, 3, 6, 6])
 
+def own(*looks):
+    watch, seen = TurnWatch(), [fight(t, statuses={name: n}) for t, name, n in looks]
+    for x in seen:
+        watch.keep_icons(x)
+    return [x.statuses.get(name) for x, (_, name, _) in zip(seen, looks)]
+
+
+check("Strength 12 does not become 1 within a turn, but may in the next, and may fall to 9", own(
+    (5, "Strength", 12), (5, "Strength", 1), (5, "Strength", 14), (5, "Strength", 9), (6, "Strength", 1)), [12, 12, 14, 9, 1])
+check("Dexterity -62 is a misreading, -2 is not", own((2, "Dexterity", 2), (2, "Dexterity", -62), (3, "Dexterity", -62), (3, "Dexterity", -2)),
+      [2, 2, None, -2])
+
 KEY = " Strength Increases attack damage by 3."  # the word is explained beside it
 check("Strength for a turn is not Strength", [name_from_tooltip(t) for t in (
     "Reptile Trinket Gain 3 Strength until the end of this turn." + KEY, "Lose Strength until the end of this turn." + KEY,

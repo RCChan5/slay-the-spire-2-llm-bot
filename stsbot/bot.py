@@ -33,7 +33,7 @@ from .cardtext import derive
 from .ocr import Ocr
 from .draft import choose, too_thin
 from .mapdraw import IMAGES, draw_on_map, pick_picture
-from .mapread import ancient_point, find_rooms, boss_point, read_map
+from .mapread import ANCIENT, ancient_point, find_rooms, boss_point, read_map
 from . import pause as waits
 from .pause import pause
 from .planner import Action, describe, hp_cost, plan_turn
@@ -348,8 +348,21 @@ def must_first(c: Combat) -> int | None:
     return None
 
 
+def button(lines: list[Line], word: str, W: int, H: int) -> tuple[float, float] | None:
+    """Where a button below the offered cards is. Driftwood puts Reroll beside Skip, and a click between them did nothing."""
+    b = next((l for l in lines if l.text.strip().lower() == word and l.center[1] > 0.7 * H), None)
+    return (b.center[0] / W, b.center[1] / H) if b else None
+
+
+def transformed_cards(lines: list[Line], H: int) -> bool:
+    """"Cards transformed by Pandora's Box." below the new cards: only the check mark goes on. The dimmed Proceed of the
+    Ancient behind it was clicked again and again (2026-12-29)."""
+    return any(l.center[1] > 0.9 * H and re.search(r"\btransformed\s*by\b", l.text, re.I) for l in lines)
+
+
 class Bot:
     counted = (-1, 0)  # (floor, tries) of the enlarged look at the deck count on the map
+    rerolled = False  # Driftwood: these cards came from a reroll
     unsynced: dict = {}  # cards on screen more than tracked -> how often the deck view did not settle it
     event_removed: tuple | None = None  # the event option that took a card out of the tracked deck
     live = livelog.OFF  # the records for a program that follows the game (livelog.py)
@@ -2307,13 +2320,25 @@ class Bot:
                  deck=len(self.state.deck.cards), floor=self.state.floor, play=self.play)
         if not self.play:
             return False
+        again = button(lines, "reroll", W, H)
+        if ch.pick is None and again and not self.rerolled:
+            self.say("  none of these: rerolling the cards once")
+            self.live.did("rerolled the offered cards")
+            self.rerolled = True  # once per reward, also if the button stays
+            self.guard()
+            inputs.click(self.win, *again)
+            self.remember_pointer()
+            self.move(*REST)
+            pause(1.5)
+            return True
+        self.rerolled = False
         self.live.reward_made(ch.pick, *((lc.reason, lc.source) if self.use_llm else ("", "rules")))
         self.guard()
         self.state.notes.pick(self.state.floor, None if ch.pick is None else offers[ch.pick].name,
                               [o.name for o in offers], lc.reason if self.use_llm and lc.source == "llm" else "")
         self.state.save()
         if ch.pick is None:
-            inputs.click(self.win, *CHOICE_SKIP)
+            inputs.click(self.win, *(button(lines, "skip", W, H) or CHOICE_SKIP))
             self.card_skipped = True  # the loot screen keeps the card row: do not open it again
         else:
             o = offers[ch.pick]
@@ -2351,6 +2376,13 @@ class Bot:
             acted = self.follow_teammates(m)
             if acted is not None:
                 return acted
+        if self.play and m.current is None and any(r.reachable for r in m.rooms):
+            # The resting mouse lies on the map, and the room under it is drawn dark, as if it could be entered: the
+            # Ancient below was never visited (start of act 3, 2026-12-30). Look again without the mouse.
+            self.move(*shopread.PARK)
+            pause(0.4)
+            img = self.frame()
+            m = read_map(img)
         if self.play and not any(r.reachable for r in m.rooms):
             for _ in range(3):  # rooms that can be entered pulse, and one look can miss them
                 pause(0.35)
@@ -2386,6 +2418,16 @@ class Bot:
                 self.log(kind="map", choice="back to the room", play=self.play)
                 self.press(shopread.BACK, 2.5)
                 return True
+            low = max((r.y for r in m.rooms), default=0.45) + 0.06
+            if none and m.current is None and low > 0.8 and (not s.route or s.route_pos >= len(s.route)):
+                self.say("map: a new act, but the map is not at its bottom, where the Ancient stands; scrolling down")
+                mapfull.to_bottom(self.win, inputs, lambda win: self.frame(), moved=self.remember_pointer)
+                self.move(*shopread.PARK)
+                pause(0.4)
+                img = self.frame()
+                m = read_map(img)
+                none = not any(r.reachable for r in m.rooms)
+                low = max((r.y for r in m.rooms), default=0.45) + 0.06
             ancient = None
             for _ in range(6 if none and m.current is None else 0):  # it pulses too, and at its largest it can be missed
                 ancient = ancient_point(img, m.rooms)
@@ -2393,7 +2435,6 @@ class Bot:
                     break
                 pause(0.3)
                 img = self.frame()
-            low = max((r.y for r in m.rooms), default=0.45) + 0.06
             if none and m.current is None and ancient is None and low <= 0.8:  # rooms further down: the act has begun
                 # Nothing is open and the bot is in no room: no route can start here. (Run 11 planned one 12 times.)
                 self.no_start += 1
@@ -2404,7 +2445,7 @@ class Bot:
                 if self.no_start > 3:
                     self.no_start = 0
                     raise Stuck("no room on the map is open, and none reads as the current one")
-                ancient = 0.5, (low + 0.93) / 2  # where it stands
+                ancient = ANCIENT
             else:
                 self.no_start = 0
             if ancient is not None:
@@ -3267,7 +3308,7 @@ class Bot:
             self.state.deck.cards.remove(next(c for c in self.state.deck.cards if c.name == name))
             self.say(f"  deck: {name} was a misread name of a card already there; taken out")
         self.state.save()
-        if len(self.state.deck.cards) == screen_count:
+        if len(self.state.deck.cards) == screen_count and not self.state.deck_stale:
             return True
         self.guard()
         inputs.click(self.win, *DECK_ICON)
@@ -3297,6 +3338,7 @@ class Bot:
         old_names = [c.name for c in self.state.deck.cards]
         self.state.deck.cards = [DeckCard(c.name, c.kind, c.text or (old[c.name].text if c.name in old else ""),
                                           old[c.name].cost if c.name in old else None) for c in cards]
+        self.state.deck_stale = False
         self.state.save()
         self.unsynced = {}
         was = Counter(old_names)
@@ -3999,7 +4041,7 @@ class Bot:
             bar.deck_count = self.count_deck(img)
             self.live.deck(bar.deck_count)
         if (kind == "map" and self.play and bar.deck_count is not None
-                and bar.deck_count != len(self.state.deck.cards) and self.synced_floor != self.state.floor):
+                and (bar.deck_count != len(self.state.deck.cards) or self.state.deck_stale) and self.synced_floor != self.state.floor):
             ok = self.sync_deck(bar.deck_count)  # a pause mid-sync raises before the floor is marked: it retries
             self.sync_tries = getattr(self, "sync_tries", 0) + 1
             if ok is not None or self.sync_tries >= 2:  # nothing read (the view did not open): one more try
@@ -4050,6 +4092,17 @@ class Bot:
                                              and (in_shop or shopread.merchant_here(img)))):
             self.shop_step(kind, img, lines, W, H)
             self.idle_since = time.time()
+            return False
+        if self.play and transformed_cards(lines, H):
+            self.say("the transformed cards are shown; the check mark goes on")
+            self.live.did("saw the transformed cards")
+            self.state.deck_stale = True  # as many cards as before, but other ones: the count alone would not tell
+            self.state.save()
+            self.guard()
+            inputs.click(self.win, *CONFIRM)
+            self.remember_pointer()
+            self.move(*REST)
+            pause(1.0)
             return False
         if self.play and (kind == "proceed" or kind == "reward" and low_proceed(lines, W, H)):
             btn = next((l for l in lines if l.text.strip().lower() == "proceed"), None)

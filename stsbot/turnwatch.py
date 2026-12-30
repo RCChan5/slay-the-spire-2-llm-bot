@@ -173,6 +173,10 @@ class TurnWatch:
         for p, most in MOST.items():
             if c.statuses.get(p, 0) > most:
                 c.statuses[p] = c.statuses[p] % 10 or self.shown.get(p, (0, 1))[1]
+        for p in ("Strength", "Dexterity"):
+            n, (turn, old) = c.statuses.get(p, 0), self.shown.get(p, (0, 0))
+            if abs(n) > 50 or turn == c.turn and 0 < n < old and str(n) in str(old):  # Dexterity -62 was 2, and 12 became 1 (2026-12-29)
+                del c.statuses[p]  # the last reading of this turn, if there is one, takes its place
         for p, (turn, n) in self.shown.items():
             if p not in c.statuses and (p in LASTING or turn == c.turn and p in ("Strength", "Dexterity")):
                 c.statuses[p] = n

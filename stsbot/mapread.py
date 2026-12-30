@@ -159,6 +159,9 @@ def read_map(img: np.ndarray, min_path: float = 0.3) -> MapView:
     return MapView(rooms, rows, current)
 
 
+ANCIENT = (0.512, 0.707)  # where it stands with the map at the bottom: the same place on every map (the user, and 9 pictures)
+
+
 def ancient_point(img: np.ndarray, rooms: list[Room]) -> tuple[float, float] | None:
     """The Ancient an act starts with: a large dark drawing below the lowest row of rooms, which has to be
     clicked before any room can be entered (seen at the start of act 2). None if there is none."""

@@ -2,6 +2,8 @@
 
 import sys
 
+import numpy as np
+
 from stsbot.campfire import GridCard, read_grid
 from stsbot.deckview import merge_pages
 from stsbot.ocr import Line
@@ -94,6 +96,47 @@ from stsbot.bot import offered_name  # noqa: E402
 
 check("a reward's name with the + read as t", [offered_name(n) for n in ("Pommel Striket", "Tremble+", "Headbutt")],
       ["Pommel Strike+", "Tremble+", "Headbutt"])
+
+from stsbot.bot import transformed_cards  # noqa: E402
+
+BOX = "Cards transformed by Pandora's Box."
+check("the new cards of Pandora's Box, only by the line at the bottom",
+      [transformed_cards([Line(t, (400, y, 200, 20), 1.0)], 1000) for t, y in ((BOX, 955), ("Proceed", 955), (BOX, 290))], [True, False, False])
+
+from types import SimpleNamespace  # noqa: E402
+import stsbot.bot as botmod  # noqa: E402
+
+BUTTONS = [Line("Skip", (357, 841, 100, 20), 1.0), Line("Reroll", (540, 841, 100, 20), 1.0)]
+check("Skip beside Reroll; one higher up is no button", [botmod.button(BUTTONS, "skip", 1000, 1000),
+      botmod.button([Line("Skip", (357, 300, 100, 20), 1.0)], "skip", 1000, 1000)], [(0.407, 0.851), None])
+
+
+def rewards(lines, times):
+    """Where the bot clicks when it wants none of the offered cards."""
+    b, clicks = botmod.Bot.__new__(botmod.Bot), []
+    nothing = lambda *a, **k: None
+    b.win, b.play, b.use_llm, b.ocr = None, True, False, SimpleNamespace(read=lambda *a, **k: [])
+    b.state = SimpleNamespace(deck=SimpleNamespace(cards=[0] * 30), floor=20, save=nothing, notes=SimpleNamespace(pick=nothing))
+    b.live = SimpleNamespace(reward=nothing, did=nothing, reward_made=nothing)
+    b.say = b.log = b.guard = b.remember_pointer = b.move = nothing
+    names = "read_card_choice", "choose", "too_thin", "inputs", "pause"
+    keep = [getattr(botmod, n) for n in names]
+    offer = SimpleNamespace(name="Headbutt", cost=1, x=0.5, y=0.4, text="", kind="Attack")
+    fakes = (lambda *a: [offer], lambda *a: SimpleNamespace(pick=None, why="", values=[(0, [])], bar=1), lambda *a: False,
+             SimpleNamespace(click=lambda w, x, y: clicks.append(x)), nothing)
+    try:
+        for n, f in zip(names, fakes):
+            setattr(botmod, n, f)
+        for _ in range(times):
+            b.card_choice_step(np.zeros((1000, 1000, 3), np.uint8), lines, 1000, 1000)
+    finally:
+        for n, k in zip(names, keep):
+            setattr(botmod, n, k)
+    return clicks
+
+
+check("unwanted cards are rerolled once, then skipped; the next reward again", rewards(BUTTONS, 3), [0.59, 0.407, 0.59])
+check("without Driftwood they are skipped", rewards([Line("Skip", (450, 840, 100, 20), 1.0)], 1), [0.5])
 
 print(f"test_deckview: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
