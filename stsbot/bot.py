@@ -348,6 +348,12 @@ def must_first(c: Combat) -> int | None:
     return None
 
 
+def button(lines: list[Line], word: str, W: int, H: int) -> tuple[float, float] | None:
+    """Where a button below the offered cards is. Driftwood puts Reroll beside Skip, and a click between them did nothing."""
+    b = next((l for l in lines if l.text.strip().lower() == word and l.center[1] > 0.7 * H), None)
+    return (b.center[0] / W, b.center[1] / H) if b else None
+
+
 def transformed_cards(lines: list[Line], H: int) -> bool:
     """"Cards transformed by Pandora's Box." below the new cards: only the check mark goes on. The dimmed Proceed of the
     Ancient behind it was clicked again and again (2026-12-29)."""
@@ -356,6 +362,7 @@ def transformed_cards(lines: list[Line], H: int) -> bool:
 
 class Bot:
     counted = (-1, 0)  # (floor, tries) of the enlarged look at the deck count on the map
+    rerolled = False  # Driftwood: these cards came from a reroll
     unsynced: dict = {}  # cards on screen more than tracked -> how often the deck view did not settle it
     event_removed: tuple | None = None  # the event option that took a card out of the tracked deck
     live = livelog.OFF  # the records for a program that follows the game (livelog.py)
@@ -2313,13 +2320,25 @@ class Bot:
                  deck=len(self.state.deck.cards), floor=self.state.floor, play=self.play)
         if not self.play:
             return False
+        again = button(lines, "reroll", W, H)
+        if ch.pick is None and again and not self.rerolled:
+            self.say("  none of these: rerolling the cards once")
+            self.live.did("rerolled the offered cards")
+            self.rerolled = True  # once per reward, also if the button stays
+            self.guard()
+            inputs.click(self.win, *again)
+            self.remember_pointer()
+            self.move(*REST)
+            pause(1.5)
+            return True
+        self.rerolled = False
         self.live.reward_made(ch.pick, *((lc.reason, lc.source) if self.use_llm else ("", "rules")))
         self.guard()
         self.state.notes.pick(self.state.floor, None if ch.pick is None else offers[ch.pick].name,
                               [o.name for o in offers], lc.reason if self.use_llm and lc.source == "llm" else "")
         self.state.save()
         if ch.pick is None:
-            inputs.click(self.win, *CHOICE_SKIP)
+            inputs.click(self.win, *(button(lines, "skip", W, H) or CHOICE_SKIP))
             self.card_skipped = True  # the loot screen keeps the card row: do not open it again
         else:
             o = offers[ch.pick]
