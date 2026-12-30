@@ -138,5 +138,12 @@ def rewards(lines, times):
 check("unwanted cards are rerolled once, then skipped; the next reward again", rewards(BUTTONS, 3), [0.59, 0.407, 0.59])
 check("without Driftwood they are skipped", rewards([Line("Skip", (450, 840, 100, 20), 1.0)], 1), [0.5])
 
+BUBBLE = Line("Cursed to fight forever, aren't you?", (440, 260, 200, 20), 1.0)
+THREATEN, OTHER = Line("Threaten", (70, 850, 60, 20), 1.0), Line("Leave", (70, 900, 60, 20), 1.0)
+ENERGY, END = Line("3/3", (90, 850, 30, 20), 1.0), Line("End Turn", (840, 850, 60, 20), 1.0)
+check("the Architect's one button; two, a fight's numbers or End Turn are not it",
+      [botmod.last_words(ls, 1000, 1000) is not None for ls in ([BUBBLE, THREATEN], [BUBBLE, THREATEN, OTHER], [ENERGY], [END], [BUBBLE])],
+      [True, False, False, False, False])
+
 print(f"test_deckview: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

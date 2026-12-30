@@ -528,9 +528,10 @@ def update_rules(lessons: list[str], build: str | None = None) -> dict[str | Non
     for b, key in ((None, "general"), (build, "build"))[:len(old)]:
         got = ans.get(key) if isinstance(ans, dict) else None
         new[b] = _no_potions([_clean(r) for r in got if _clean(r)], old[b]) if isinstance(got, list) else []
-    if not any(new.values()):  # no usable answer: keep the old rules and add the new lessons until the list is full
+    if not any(new.values()):
+        # No usable answer: the rules stay. Unweighed lessons came in here twice, against the guide (2026-12-30);
+        # they are in what_i_learned.md all the same.
         new = {b: list(r) for b, r in old.items()}
-        new[build] += [l for l in lessons if l not in new[build]]
     new = {b: [r for r in rules if r in old[b] or not (r in never or permanent.known_problem(r))] for b, rules in new.items()}
     for b, rules in new.items():
         if rules and rules_file(b).exists():  # not when the old single list is sorted
