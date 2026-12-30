@@ -28,6 +28,8 @@ TURN = ("ash", "embrace", "corrupt", "cruel", "rupture", "inferno", "vicious")
 # What a card that is exhausted gives. Counted this turn and for the rest of the fight only once Corruption is in play: in
 # simulated fights with a plain Exhaust deck it made the bot burn good cards too soon (6 HP worse per fight).
 BURNING = ("ash", "embrace")
+# Status -> the most it is ever seen with; above that, a piece of the icon was read as a digit in front (Demon Form 93 for 3)
+MOST = {"Demon Form": 19, "Rupture": 19, "Dark Embrace": 9, "Vicious": 9, "Pyre": 9}
 LEAST = {"cruel": 25}  # percent; a lower number was misread or not read
 
 

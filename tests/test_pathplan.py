@@ -148,5 +148,30 @@ check("ring and arrow make no path, dots do", [path_dots(page, here, r) >= 0.3 f
 check("without knowing the ring it looked like one", path_dots(page, Room("enemy", 0.5, 0.6, 1.0), nowhere) >= 0.3, True)
 check("323 gold (run 10): a shop counts as much as an elite", (pp.rich(279), 6 <= pp.rich(323) < 9, pp.rich(1000)), (0.0, True, 16.0))
 
+# Floor 36, 2026-12-29: 20/86 HP, and the route led through one campfire into an elite of 300 HP, past two routes without one
+kinds = ["unknown", "enemy", "rest", "treasure", "elite", "rest", "treasure", "enemy", "rest"]
+ups = [[1], [2, 5], [3], [4], [8], [6], [7], [8], []]
+act3 = [pp.Node(k, 0, 0.0, u) for k, u in zip(kinds, ups)]
+
+
+def elite(hp, **more):
+    return "elite" in pp.top_routes(act3, [0], pp.State(3, hp, 86, 9, True, **more))[0].kinds
+
+
+check("the elite only with enough HP", [elite(hp) for hp in (20, 86)], [False, True])
+check("about 35% HP at the elite, as it was", pp.facts(act3, [0, 1, 2, 3, 4, 8], pp.State(3, 20, 86, 9, True)).elite_hp, 0.35)
+only = pp.top_routes(act3, [3], pp.State(3, 20, 86, 9, True))
+check("no way around the elite: still a route, and it says so", (len(only), "TOO LITTLE" in only[0].summary()), (1, True))
+check("two fights at 20/86 before the campfire are deadly", pp.facts(act3, [7, 1, 2], pp.State(3, 20, 86, 9, True)).deadly, True)
+check("less HP than planned, an elite ahead: re-plan", [pp.should_replan(pp.State(3, hp, 86, 9, True), pp.State(3, 60, 86, 9, True),
+      "enemy", ["enemy", "elite"]) for hp in (50, 58)], ["too little HP for the elite ahead", None])
+two = [pp.Route([], [{"E": "enemy", "R": "rest", "L": "elite", "?": "unknown"}[k] for k in way]) for way in ("EE?RL??EL", "EE??LR?RL")]
+for r in two:
+    pp.expect(r, pp.State(2, 82, 82, 333, True))
+check("the second elite too: a campfire between them", [(r.elite_hp, r.later_hp) for r in two], [(0.96, [0.44]), (0.66, [0.91])])
+pp.ideas.off.add("elitehp")
+check("switched off: as before", elite(20), True)
+pp.ideas.off.discard("elitehp")
+
 print(f"test_pathplan: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

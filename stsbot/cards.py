@@ -168,7 +168,7 @@ def parse(text: str, kind: str = "") -> Effects:
         e.self_loss = e.damage
     m = re.search(r"Can only be played if ([^.]+)\.", t, re.I)
     e.condition = m.group(1).strip() if m else ""
-    e.unplayable = bool(re.search(r"Unplayable", t, re.I)) or kind in ("Curse", "Status")
+    e.unplayable = bool(re.search(r"Unplayable", t, re.I)) or kind in ("Curse", "Status", "Quest")
     e.escape = _num(r"Increase\s*(?:the\s*)?Sandpit\s*by\s*(\d+)", t)
     if e.escape:  # a Status card that has to be played
         e.unplayable = False
@@ -230,6 +230,11 @@ def fill_from_known(e: Effects, known_text: str, kind: str = "") -> Effects:
     if not known_text:
         return e
     k = parse(known_text, kind)
+    if k.known and not e.known:  # nothing of the read text was understood ("Gain Exhaust." for Forgotten Ritual)
+        k.exhaust |= e.exhaust
+        k.notes = [*e.notes, "text from the card file"]
+        e.__dict__.update(k.__dict__)
+        return e
     for f in ("end_hurt", "end_loss", "loss_per_card", "cheaper"):
         if not getattr(e, f) and getattr(k, f):
             setattr(e, f, getattr(k, f))

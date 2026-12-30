@@ -139,5 +139,13 @@ finally:
     la.play_on = real
 check("the first round is always finished, a later one may be cut short", (calls[0], calls[-1] is None, bool(out[0].ahead)), (None, False, True))
 
+lost = []
+for n in (6, 9, 15, 18):
+    f = world([], powers={"inferno": n}, draw=["Strike"] * 9)
+    was = f.hp
+    f.start_turn()
+    lost.append(was - f.hp)
+check("each Inferno in play costs 1 HP at the start of the turn", lost, [1, 1, 2, 2])
+
 print(f"test_lasting: {passed} passed, {failed} failed")
 raise SystemExit(1 if failed else 0)

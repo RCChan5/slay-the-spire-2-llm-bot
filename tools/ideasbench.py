@@ -3,6 +3,7 @@
     python -m tools.ideasbench --make             # makes the questions, no model; minutes of processor time
     python -m tools.ideasbench [--minutes 9]      # asks the model each question without and with the help
     python -m tools.ideasbench --settings         # the fights only, with other settings of the model
+    python -m tools.ideasbench --hard             # elites and bosses of acts 2 and 3 with few HP: thinking or not
     python -m tools.ideasbench --order            # the fights only, with and without "order": quality, seconds to the first word
 
 The questions come from made-up fights of the simulator (lookahead.Fight: the game's cards and monsters from context/, no
@@ -41,6 +42,18 @@ NORMAL = [["Mawler"], ["Fogmog"], ["Nibbit", "Nibbit"], ["Calcified Cultist", "D
 ELITE = [["Byrdonis"], ["Bygone Effigy"], ["Terror Eel"], ["Skulking Colony"]]
 BOSSES = ["Vantom", "Kin Priest", "Waterfall Giant"]
 NEXT_ACT = [["Hunter Killer"], ["Spiny Toad"], ["Tunneler"], ["Entomancer"]]
+# --hard: decks as they are late in a run, against what the simulator knows well enough to play on
+HARD_FILE = FILE.with_name("hardbench.json")
+LATE = ["Strike"] * 2 + ["Defend"] * 3
+HARD_DECKS = [LATE + ["Bash+", "Inflame+", "Demon Form", "Twin Strike+", "Pommel Strike+", "Shrug It Off+", "Shrug It Off", "Impervious",
+                      "Uppercut+", "Bludgeon", "Taunt+", "Battle Trance"],
+              LATE + ["Bash+", "Barricade", "Body Slam+", "Shrug It Off+", "Shrug It Off+", "Impervious+", "Taunt", "Iron Wave+",
+                      "True Grit+", "Battle Trance", "Flame Barrier", "Uppercut"],
+              LATE + ["Bash", "Whirlwind+", "Thunderclap+", "Inflame", "Hemokinesis+", "Breakthrough+", "Offering", "Shrug It Off+",
+                      "Flame Barrier+", "Pommel Strike", "Bludgeon+"]]
+HARD = [["Crusher", "Rocket"], ["Knowledge Demon"], ["The Insatiable"], ["Queen"], ["Test Subject"], ["Aeonglass"],
+        ["Entomancer"], ["Infested Prism"], ["Mecha Knight"], ["Soul Nexus"], ["Flail Knight", "Spectral Knight", "Magi Knight"],
+        ["Living Shield", "Turret Operator"], ["Hunter Killer"], ["Louse Progenitor"]]
 OFFERS = ["Bludgeon", "Whirlwind", "Shrug It Off", "Inflame", "Demon Form", "Impervious", "Uppercut", "Body Slam",
           "Thunderclap", "Iron Wave", "Taunt", "Pommel Strike", "Twin Strike", "Breakthrough", "Hemokinesis", "Anger"]
 
@@ -90,6 +103,22 @@ def fight_point(seed):
     return q if len(costs) > 1 and max(costs) - min(costs) >= 3 else None
 
 
+def hard_point(seed):
+    """The same late in a run: a strong enemy, few HP."""
+    rng = random.Random(seed)
+    q = {"seed": seed, "deck": rng.choice(HARD_DECKS), "foes": HARD[seed % len(HARD)], "hp": rng.randint(12, 45)}
+    f, turn = new_fight(q["deck"], q["foes"], q["hp"], random.Random(seed)), rng.randint(1, 5)
+    for _ in range(60):
+        if f.over:
+            return None
+        if f.turn >= turn:
+            break
+        f.follow(plan_turn(f.view()))
+    q |= {"turn": f.turn, "hand": len(f.hand)}
+    costs = [cost(f, p) for p in la.choices(f.view(), options_of(f)[1])]
+    return q if len(costs) > 1 and max(costs) - min(costs) >= 3 else None
+
+
 def options_of(f):
     c, options = f.view(), []
     return plan_turn(c, options), options
@@ -102,9 +131,11 @@ def cost(f, plan, n=40):
 def rebuild(q):
     """The fight of a question again, and what an onlooker knows of the enemies' moves."""
     rng = random.Random(q["seed"])
-    rng.choice(DECKS), rng.choice(NORMAL + ELITE + [[b] for b in BOSSES])
-    f = new_fight(q["deck"], q["foes"], rng.randint(35, 75), rng)
-    rng.randint(1, 5)
+    if "hp" not in q:  # the easier questions say it by their seed
+        rng.choice(DECKS), rng.choice(NORMAL + ELITE + [[b] for b in BOSSES])
+    f = new_fight(q["deck"], q["foes"], q["hp"] if "hp" in q else rng.randint(35, 75), rng)
+    if "hp" not in q:
+        rng.randint(1, 5)
     fs = Foresight(cx.monster)
     while True:
         c = f.view()
@@ -156,6 +187,17 @@ def pick_case(seed):
 
 def matters(q):
     return max(q["value"].values()) - min(q["value"].values()) >= 4
+
+
+def make_hard():
+    with Pool() as pool:
+        found = [q for q in pool.imap(hard_point, range(7000, 7000 + 20 * len(HARD))) if q]
+    each = {}
+    for q in found:  # up to three against each enemy, the first ones first
+        each.setdefault(tuple(q["foes"]), []).append(q)
+    fights = [qs[k] for k in range(3) for qs in each.values() if len(qs) > k][:30]
+    HARD_FILE.write_text(json.dumps({"fights": fights}, indent=1), encoding="utf-8")
+    print(f"{len(fights)} fights -> {HARD_FILE}")
 
 
 def make(args):
@@ -237,7 +279,7 @@ HELP = ("patterns", "lookahead", "rules")
 # and the last for no thinking (recipes.vllm.ai/Qwen/Qwen4-35B-A3B).
 SETTINGS = {"as now": ({}, None),
             "recommended": ({"temperature": 1.0, "top_p": 0.95, "top_k": 20}, None),
-            "no thinking": ({"temperature": 0.7, "top_p": 0.8, "top_k": 20, "presence_penalty": 1.5}, False)}
+            "no thinking": (llm.QUICK, False)}
 
 
 def use(setting: str, options: dict, think: dict):
@@ -300,7 +342,13 @@ def main():
     ap.add_argument("--picks", type=int, default=18)
     ap.add_argument("--settings", action="store_true", help="the fights only, with other settings of the model")
     ap.add_argument("--order", action="store_true", help="the fights only, with the unchanging part of the question first")
+    ap.add_argument("--hard", action="store_true", help="late, dangerous fights: with thinking and without (--make: make them)")
     args = ap.parse_args()
+    if args.hard and args.make:
+        return make_hard()
+    if args.hard:
+        SETS.clear()
+        SETS["fights"] = (ask_fight, [(name, HELP) for name in ("as now", "no thinking")] + [("no Qwen4", ("patterns", "lookahead", "simulator"))])
     if args.settings:
         SETS.clear()
         SETS["fights"] = (ask_fight, [(name, HELP) for name in SETTINGS])
@@ -324,7 +372,7 @@ def main():
         wrote.append(llm.last["wrote"])
         return ans
     llm.ask = light
-    data = {k: v for k, v in json.loads(FILE.read_text(encoding="utf-8")).items() if k in SETS}
+    data = {k: v for k, v in json.loads((HARD_FILE if args.hard else FILE).read_text(encoding="utf-8")).items() if k in SETS}
     # mixed, so that a run that ends early still says something about each
     order, rest = [], {k: list(v) for k, v in data.items()}
     while any(rest.values()):
@@ -338,7 +386,7 @@ def main():
                     raise TimeoutError
                 ideas.off = {n for n in ideas.NAMES if n not in on}
                 took.clear(), wrote.clear()
-                if args.settings:
+                if arm in SETTINGS:
                     use(arm, options, think)
                 got = fn(q, on)
                 results.append({"set": s, "seed": q["seed"], "arm": arm, "lost": None if got is None else round(got[0], 1),
@@ -359,7 +407,7 @@ def main():
                       f"average, best or close {sum(r['lost'] < 1 for r in rs)}, "
                       f"{sum(r['seconds'] for r in rs) / len(rs):.1f} s and {sum(r['wrote'] for r in rs) / len(rs):.0f} tokens each; no answer {sum(r['lost'] is None for r in by[a].values())}")
     DATA.mkdir(exist_ok=True)
-    (DATA / ("settingsbench.json" if args.settings else "ideasbench.json")).write_text(json.dumps(results, indent=1), encoding="utf-8")
+    (DATA / ("hardbench.json" if args.hard else "settingsbench.json" if args.settings else "ideasbench.json")).write_text(json.dumps(results, indent=1), encoding="utf-8")
 
 
 if __name__ == "__main__":

@@ -18,6 +18,9 @@ CURSES = ["Curse", "Greed", "Ascender's Bane", "Doubt", "Regret", "Shame", "Pain
 # "Receive Greed.": a named curse, not "Receive a random Curse". Groups: how many (or None), its name.
 CURSE_GIVEN = re.compile(r"\b(?:Receive|Obtain|Gain)\s+(?:an?\s+|(\d)\s+)?(" + "|".join(CURSES[1:]) + r")\b")
 
+QUESTS = ("Spoils Map", "Lantern Key", "Byrdonis Egg", "Dowsing")  # cards that cannot be played and pay out later
+CARD_GIVEN = re.compile(r"\b(?:Receive|Obtain|Gain|Add)\s+(?:an?\s+|the\s+|(\d)\s+)?(" + "|".join(QUESTS) + r")\b")
+
 # What an option does not say, by words of the event's title (slaythespire.wiki.gg, December 2026). Only what the option
 # boxes leave out or say too late; prices and rewards are read on screen.
 HIDDEN = {
@@ -42,6 +45,12 @@ def hidden(title: str) -> str:
     return next((note for k, note in HIDDEN.items() if k in words), "")
 
 
+def spaced(text: str) -> str:
+    """The spaces that the reader loses before names and at numbers: "ReceiveGreed", "Add 1Dowsing", "drops2Relics"."""
+    text = re.sub(r"(?<=[a-z\d])(?=[A-Z])|(?<=[A-Za-z])(?=\d)|(?<=\d)(?=[a-z])(?!st\b|nd\b|rd\b|th\b|x\b)", " ", text)
+    return re.sub(r"\b(Curse)(?=to\b)", r"\1 ", text)
+
+
 def curses_in(text: str) -> list[str]:
     """The curses named in an option."""
     return [c for c in CURSES[1:] if re.search(rf"\b{re.escape(c)}\b", text)]
@@ -59,6 +68,19 @@ def option_hp_cost(text: str) -> int:
     """The HP an option costs at once (0: none, or not said)."""
     m = re.search(r"\bLose\s*(\d+)\s*HP|\bTake\s*(\d+)\s*damage", text, re.I)
     return int(m.group(1) or m.group(2)) if m else 0
+
+
+def gives_up(text: str, deck_names) -> list[str]:
+    """The cards of the deck, other than Strikes, Defends and curses, that an option names as taken away. In run H
+    (2026-12-29) Inflame+, the only lasting Strength, went that way because a removal counted as a gain."""
+    out = []
+    for n in dict.fromkeys(deck_names):
+        base = n.rstrip("+")
+        if base not in ("Strike", "Defend", *CURSES) and re.search(
+                rf"\b(?:Remove|Lose|Give up|Give|Trade|Sacrifice|Transform)\b[^.]*(?<!\w){re.escape(base)}(?!\w)|"
+                rf"(?<!\w){re.escape(base)}\+?\s+is\s+(?:removed|lost|taken|transformed)\b", text, re.I):
+            out.append(n)
+    return out
 
 
 def option_value(text: str, hp: int, max_hp: int) -> tuple[float, list[str]]:
@@ -133,12 +155,21 @@ def read_options(lines: list[Line], W: int, H: int, region=(0.24, 0.8, 0.6, 0.97
         rest = [l for l in rows[1:] if abs(l.center[1] - title.center[1]) > 0.01 * H]
         same_row = [l for l in rows[1:] if abs(l.center[1] - title.center[1]) <= 0.01 * H]
         title_text = " ".join(l.text for l in sorted([title] + same_row, key=lambda l: l.box[0]))
-        out.append(Option(title_text, join_text(rest, H), title.center[0] / W, title.center[1] / H))
+        out.append(Option(title_text, spaced(join_text(rest, H)), title.center[0] / W, title.center[1] / H))
     return [o for o in out if o.text or bare and re.search(r"[A-Za-z]{3}", o.title)]
 
 
-def best_option(options: list[Option], hp: int, max_hp: int) -> tuple[int | None, list[tuple[float, list[str]]]]:
+def best_option(options: list[Option], hp: int, max_hp: int,
+                deck_names=(), rules=()) -> tuple[int | None, list[tuple[float, list[str]]]]:
+    """rules: the learned rules; one that says never to take a curse weighs more than the gold that comes with it."""
     vals = [option_value(f"{o.title} {o.text}", hp, max_hp) for o in options]
+    for i, o in enumerate(options):
+        if never := [c for c in curses_in(o.text) if any(re.search(rf"\b(?:never|avoid|refuse|do not|don't)\b[^.]*\b{re.escape(c)}\b", r, re.I)
+                                                         for r in rules)]:
+            vals[i] = round(vals[i][0] - 9.0, 2), vals[i][1] + ["a learned rule says never " + ", ".join(never)]
+    for i, o in enumerate(options):
+        if lost := gives_up(o.text, deck_names):
+            vals[i] = round(vals[i][0] - 9.0 * len(lost), 2), vals[i][1] + ["gives up " + ", ".join(lost)]
     if not vals:
         return None, []
     return max(range(len(vals)), key=lambda i: vals[i][0]), vals

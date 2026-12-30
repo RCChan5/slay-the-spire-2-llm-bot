@@ -119,6 +119,18 @@ inj.effects = effects_for("Injury", "Unplayable.", "Curse")
 c = Combat(60, 80, 0, 1, 3, 2, hand(TG, S) + [inj], [Enemy(30, 30, 0.75, 0.7, 0, 1, intent_attack=False)])
 check("exhaust the curse rather than Strike", [c.hand[a.card].name for a in plan_turn(c).actions], ["True Grit"])
 
+# True Grit exhausts at random: what the plan still needs is played before it (2026-12-29)
+opts = []
+c = Combat(30, 80, 0, 2, 3, 12, hand(TG, D, S), [Enemy(81, 222, 0.75, 0.7, 14, 1)])
+check("Defend before True Grit", [c.hand[a.card].name for a in plan_turn(c, opts).actions], ["Defend", "True Grit"])
+check("in the options too, each first play once", ([[c.hand[a.card].name for a in p.actions] for p in opts if len(p.actions) == 2
+      and {c.hand[a.card].name for a in p.actions} == {"Defend", "True Grit"}], len(opts)), ([["Defend", "True Grit"]], len(
+      {(c.hand[p.actions[0].card].name, p.actions[0].target) if p.actions else None for p in opts})))
+RIT = ("Forgotten Ritual", 1, "If you Exhausted a card this turn, gain 3 Energy.", "Skill")
+c = Combat(30, 80, 0, 2, 3, 12, hand(TG, RIT, S, S, S), [Enemy(81, 222, 0.75, 0.7, 14, 1)])
+names = [c.hand[a.card].name for a in plan_turn(c).actions]
+check("but True Grit stays before what needs an exhausted card", names[:2], ["True Grit", "Forgotten Ritual"])
+
 # Slippery: each hit deals 1 while stacks remain.
 from stsbot.planner import describe
 slip = Enemy(30, 30, 0.7, 0.7, 0, 1)
@@ -335,6 +347,11 @@ check("a number under the bar is a status, also zoomed out", fight_of(0.68, ("3"
 check("850 is no status (run 21: Strength 850)", fight_of(0.68, ("850", 0.21, 0.717)), (0, []))
 check("one beside the bar is block, both are read", fight_of(0.68, ("8", 0.19, 0.679), ("3", 0.21, 0.717)), (8, [3]))
 check("the block number read twice is no status (run 11)", fight_of(0.733, ("5", 0.196, 0.733), ("5", 0.215, 0.733), ("2", 0.207, 0.758)), (5, [2]))
+FOG = [("70/80", 0.08, 0.03), ("3/3", 0.08, 0.82), ("70/80", 0.25, 0.679), ("61/80", 0.744, 0.67), ("Turn 3", 0.9, 0.8),
+       ("7/7", 0.56, 0.541), ("8", 0.546, 0.367), ("1/2", 0.56, 0.45), ("40/50", 0.56, 0.52)]
+fog = read_combat([Line(t, (int(x * 1920) - 10, int(y * 1080) - 10, 20, 20), 1.0) for t, x, y in FOG], 1920, 1080)
+check("Living Fog's bomb hangs higher than the others (run 23)", sorted((e.hp, e.max_hp, e.intent_damage) for e in fog.enemies),
+      [(7, 7, 8), (61, 80, 0)])
 check("the usual size", fight_of(0.698, ("5", 0.187, 0.697), ("2", 0.207, 0.738)), (5, [2]))
 
 
@@ -366,6 +383,11 @@ check("what it exhausts cannot be played any more", len(played([SW, D], 3, 0)[0]
 FF = ("Fiend Fire", 2, "Exhaust your Hand. Deal 7 damage for each card Exhausted.", "Attack")
 check("Fiend Fire hits once for each card", "deal 21" in played([FF, S, S, D], 2, 0)[1].why, True)
 RITUAL = ("Forgotten Ritual", 1, "If you Exhausted a card this turn, gain 3 Energy.", "Skill")
+from stsbot.cards import fill_from_known
+e = fill_from_known(effects_for("Forgotten Ritual", "Gain Exhaust.", "Skill"), RITUAL[2], "Skill")
+check("a text read without its words: the card file's counts", (e.known, e.spent_energy), (True, 3))
+e = fill_from_known(effects_for("Strike", "Deal 9 damage.", "Attack"), "Deal 6 damage.", "Attack")
+check("what was read stays", e.damage, 9)
 check("no energy without an exhausted card", played([RITUAL, S, S], 1, 0)[0], ["Strike"])
 check("energy after one", len(played([RITUAL, S, S], 1, 0, exhausted=True)[0]), 3)
 EYE = ("Evil Eye", 1, "Gain 8 Block. Gain another 8 Block if you have Exhausted a card this turn.", "Skill")

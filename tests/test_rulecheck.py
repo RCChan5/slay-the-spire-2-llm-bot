@@ -69,6 +69,14 @@ check("skipping a key card of the build", (wrong("Skip Inflame.", "Strength"), w
 check("a core card of the wrong build", (wrong("It skipped Rupture on floor 11, which is a core card for Barricade."),
                                          wrong("Inflame is a key card for Strength.")), (1, 0))
 
+ran = rulecheck.Facts(fights=[(15, ["Byrdonis"], [4, 1, 4]), (33, ["The Insatiable"], [33, 20, 13, 20]), (35, ["Devoted Sculptor"], [0, 0]),
+                             (40, ["Nibbit"], [12, 12, 12]), (41, ["Nibbit"], [30, 30, 30])])
+check("HP a fight cost: only a number that is too low is wrong", [len(rulecheck.problems(t, ran)) for t in (
+    "The Insatiable (floor 33) and Devoted Sculptor (floor 35) cost it 0 HP, and floor 15 Byrdonis cost 1.",
+    "The Insatiable cost 33 HP.", "The Insatiable cost 20 HP net.", "The Insatiable cost 13 HP on turn 2.", "Nibbit cost 12 HP.",
+    "Nibbit on floor 41 cost 12 HP.", "The Insatiable: skip cards that cost 2 energy.")], [1, 0, 0, 0, 0, 1, 0])
+check("the fact is given", rulecheck.problems("The Insatiable cost it 0 HP.", ran), ["the fight against The Insatiable on floor 33 cost 33 HP, not 0"])
+
 # how it died
 GIANT = [("turn 9  HP 37/80 block 0  energy 0/3  hand []  enemies [10/240 intent 7]", "End turn (take 7 of 7)"),
          ("turn 10  HP 37/80 block 0  energy 1/3  hand [Defend(1)]  enemies []", "End turn (take 0 of 0)"),

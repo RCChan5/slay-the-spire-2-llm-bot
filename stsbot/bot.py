@@ -28,10 +28,10 @@ from . import inputs
 from . import now as doing
 from .ahead import Ahead
 from .shadow import Shadow
-from .cards import doubled_digit, effects_for, fill_from_known
+from .cards import Effects, doubled_digit, effects_for, fill_from_known
 from .cardtext import derive
 from .ocr import Ocr
-from .draft import choose
+from .draft import choose, too_thin
 from .mapdraw import IMAGES, draw_on_map, pick_picture
 from .mapread import ancient_point, find_rooms, boss_point, read_map
 from . import pause as waits
@@ -42,11 +42,11 @@ from .potions import (belt_slots, belt_visible, choose_potion, filled_slots, fro
 from . import potions as pots
 from . import context as cx
 from . import llm
-from .review import review_last_run
+from .review import learned_rules, review_last_run
 from .mapfull import team_mark
 from .ding import ding
 from .devshots import ShopCapture
-from . import giant, ideas, lookahead, solo, unstick
+from . import giant, ideas, livelog, lookahead, solo, unstick
 from . import runlog
 from .foresee import Foresight, Seen
 from .relicrules import rules as relic_rules
@@ -67,18 +67,20 @@ from .handpick import discard_pick, free_pick, read_prompt, top_pick, upgrade_pi
 from .deckview import DECK_ICON, clean_name, merge_pages, misread, page_names, preview_names, same_card, settle_name
 from .campfire import (CONFIRM, SMITH_FIRST, best_removal, best_upgrade, campfire_options, read_grid,
                        should_rest, upgrade_order)
-from .events import CURSE_GIVEN, best_option, option_hp_cost, read_options
+from .events import CARD_GIVEN, CURSE_GIVEN, QUESTS, best_option, option_hp_cost, read_options
 from .ocr import Line
 from .route import RunInfo, choose_room
 from .run import Run, read_top_bar
-from .screen import (DIGITS, FRAC, INTENT, Card, Combat, Enemy, assign_intents, join_text, parse_intent_tooltip,
+from .screen import (DIGITS, FRAC, INTENT, Card, Combat, Enemy, Offer, assign_intents, join_text, parse_intent_tooltip,
                      last_row, read_card_choice, read_combat, screen_kind, settle_slots, without_campfire)
-from .status import StatusBook, icon_center, name_from_tooltip, red_icon
+from .status import NOT_FOES, StatusBook, icon_center, name_from_tooltip, red_icon
 from .window import GameWindow, bring_to_front, find_game, find_settled, grab, is_foreground
 
 ROOT = Path(__file__).resolve().parent.parent
 LOGS = ROOT / "logs"
 END_TURN = (0.892, 0.825)
+IN_HAND = re.compile(r"(choose|select)\s*a\s*card\s*to\s*(put|add)\s*in(to)?\s*your\s*hand", re.I)  # Seeker Strike, at the bottom
+MOST_ENDS = 6  # clicks on it in one turn, then the bot is stuck
 LOOT_PROCEED = (0.89, 0.76)
 CHOICE_SKIP = (0.5, 0.85)
 CHAR_CONFIRM = (0.955, 0.72)  # the check mark on the character screen
@@ -106,7 +108,7 @@ TEXT_STATUSES = {"Strength", "Weak", "Frail", "Dexterity", "Vigor", "?"}
 MANY_CARDS = re.compile(r"\b(remove|transform|enchant|upgrade|choose|duplicate)\s+(up to\s+)?([2-9]|\d\d)\s+(?!random)[^.]*\bcards\b",
                         re.I)
 CHEST_RELIC = (0.5, 0.42)  # a single relic above an open chest
-KIND_WORDS = {"attack": "Attack", "skill": "Skill", "power": "Power", "curse": "Curse", "status": "Status"}
+KIND_WORDS = {"attack": "Attack", "skill": "Skill", "power": "Power", "curse": "Curse", "status": "Status", "quest": "Quest"}
 
 
 STATE_FILE = ROOT / "data" / "bot_state.json"
@@ -134,6 +136,8 @@ def known_ending(words: list[str]) -> str:
 
 BOSS_HP = 240  # no elite or normal enemy has as much
 ANY_NUMBER = re.compile(r"choose\s*any\s*number\s*of\s*cards?\s*to", re.I)
+DECK_COUNT = 0.912, 0.968, 0.0, 0.085  # around the deck icon; its number stands at 0.939, 0.057
+DECK_COUNT_SCALES = 2.0, 3.0
 COPY = re.compile(r"(?:choose|select)\s*(?:a|1)\s*cards?\s*to\s*(?:copy|duplicate)", re.I)
 
 
@@ -206,6 +210,15 @@ def strip_region(x: float) -> tuple[float, float, float, float]:
     return max(0, x - 0.1), min(1, x + 0.1), 0.71 if x > 0.21 else 0.69, 0.77
 
 
+def far_left(x: float, others=()) -> tuple[float, float, float, float] | None:
+    """Where the first icons of a big enemy are: they start at the left end of its bar, which is up to 0.29 wide, and none of
+    the Waterfall Giant's was read for a whole fight (run 18). others: where the others stand; None if one is too near. A
+    crop of the usual size: in one wider crop the reader lost 13 single digits on 205 saved bars."""
+    if not others or x < 0.21 or any(o <= x and x - o <= 0.26 for o in others):
+        return None
+    return x - 0.18, x + 0.02, 0.71, 0.77
+
+
 def long_row(x: float, bar_y: float, enemies=()) -> tuple[float, float, float, float]:
     """Where the player's icons are once there are many: they start under the left end of the bar and go far past its
     right end, but not under an enemy's bar. The player's bar can be lower than usual (the Queen: 0.733). The crop ends above
@@ -221,6 +234,34 @@ def offered_name(name: str) -> str:
     return cx.proper_name(clean) if cx.available() else clean
 
 
+def usable_text(name: str, kind: str, text: str) -> str:
+    """The text read on a reward, or the card file's if nothing of it was understood: Forgotten Ritual was read as "Gain
+    Exhaust." and left out of every fight of that run (2026-12-29)."""
+    known = cx.card(name) if cx.available() else None
+    file = (known or {}).get("text_upgraded" if name.endswith("+") else "text") or ""
+    return file if file and not parse(text, kind).known and parse(file, kind).known else text
+
+
+def read_packs(lines, W: int, H: int) -> list:
+    """The packs on a "Choose a Pack" screen as (x, y, names): the front card shows its kind; the names of those behind it
+    stand a little higher and further right."""
+    if not any(re.search(r"choose\s*a\s*pack", l.text, re.I) for l in lines):
+        return []
+    at = [(l.text.strip(), l.center[0] / W, l.center[1] / H) for l in lines]
+    fronts = sorted((x, y) for t, x, y in at if t.lower() in ("attack", "skill", "power"))
+    packs = [(x, y - 0.06, [t for t, tx, ty in at if y - 0.24 < ty < y - 0.12 and -0.03 < tx - x < 0.08
+                            and re.search(r"[A-Za-z]{3}", t)]) for x, y in fronts]
+    return [p for p in packs if p[2]]
+
+
+def pack_opened(lines, W: int, H: int) -> bool:
+    """An opened pack: three whole cards side by side without any title; a check mark and a back arrow have no text."""
+    kinds = sorted(l.center[0] / W for l in lines if l.text.strip().lower() in ("attack", "skill", "power")
+                   and 0.54 < l.center[1] / H < 0.6)
+    return (len(kinds) == 3 and all(abs(a - b) < 0.02 for a, b in zip(kinds, (0.291, 0.499, 0.707)))
+            and not any(re.search(r"choose|skip|loot|proceed", l.text, re.I) for l in lines))
+
+
 def intents_region(enemies) -> tuple[float, float, float, float]:
     """The part of the screen where the enemies' intent numbers can be. A tighter one was faster, but the reader then lost
     numbers it had read before (14, 23, 6x3): it scales a small picture differently."""
@@ -228,8 +269,18 @@ def intents_region(enemies) -> tuple[float, float, float, float]:
 
 
 SHIELD = re.compile(r"fensive|\bto\s*(?:gain\s*)?Block\b", re.I)
+IDLE = re.compile(r"doing\s*nothing|sleeping|stunned", re.I)
 WITH_SHIELD = 4  # smaller numbers beside a shield may count status cards
+ROW_ABOVE = 0.07  # a room this much higher on the map is in the next row: rows are 0.13 apart, rooms of one row up to 0.044 (run 23)
+COMMON = {"Strength", "Artifact", "Plating", "Thorns", "Intangible", "Weak", "Vulnerable"}  # any enemy may come by these
 BOSS_DX = 0.028  # the boss's picture is this far right of the floor number (measured on the Mac at 1867x1050)
+
+
+def changes_intents(c: Combat, e: Effects | None, target: int | None) -> bool:
+    """May the enemies' numbers be others after this card?"""
+    on = {s for x in c.enemies if x.hp > 0 for s in x.statuses}
+    return (e is None or not e.known or bool(e.vulnerable or e.weak or e.enemy_strength or e.saps)
+            or target is not None and "Back Attack" in on or e.kind == "Skill" and "Vital Spark" in on)  # Tainted
 
 
 def boss_name(text: str, act: int) -> str:
@@ -254,7 +305,55 @@ def looks_like_relic(tooltip: str) -> bool:
     return len(re.findall(r"[A-Za-z]{2,}", tooltip)) >= 4 and "legend" not in tooltip.lower()
 
 
+def came_back(before: Combat | None, at_end: tuple | None, c: Combat) -> bool:
+    """Whether the player died in the enemies' turn and stands again, with half the HP at most: more HP than when the turn was
+    ended, or an attack that would have killed. (Run 3 of 2026-12-29: 1 HP, then 36 of 87, and Qwen4 counted on Lizard Tail
+    in every later fight.)"""
+    if before is None or not at_end or before.turn != c.turn - 1 or not c.max_hp or not 0 < c.hp <= c.max_hp / 2 + 1:
+        return False
+    hp, block = at_end[1], at_end[2]
+    return c.hp >= hp + 0.15 * c.max_hp or c.hp > hp and before.coming - block >= hp + 3
+
+
+MANY_FORMS = {"Mad Science"}  # an event makes it an Attack, a Skill or a Power; the card file has one of them
+
+
+def other_cards_text(name: str, kind: str, text: str) -> tuple[str, str] | None:
+    """The card's (kind, text) from the card file if what was read cannot be its own: another card's text lay over Anger, which
+    then seemed to need no target and was dropped where nothing takes it, again and again (2026-12-29)."""
+    known = cx.card(name) if text and cx.available() and cx.proper_name(name) == name else None
+    own = (known or {}).get("text_upgraded" if name.endswith("+") else "text") or ""
+    if not own or name.rstrip("+") in MANY_FORMS:
+        return None
+    own_kind = str(known.get("type", "")).title()
+    plain = [re.sub(r"[^a-z ]", "", t.lower()) for t in (own, text)]
+    fits = kind in ("", own_kind) and parse(own, own_kind).needs_target == parse(text, kind).needs_target
+    if fits or difflib.SequenceMatcher(None, *plain).ratio() >= 0.7:
+        return None
+    return own_kind, own
+
+
+def must_first(c: Combat) -> int | None:
+    """The curse Enthralled (Blood-Soaked Rose): "If this is in your Hand, it must be played before other cards." The game takes no
+    other card until it is gone. Its place in hand if there is energy for it, else None and nothing else counts as playable.
+    With Runic Pyramid it stayed in hand, and the bot lost four turns clicking cards that could not be played (2026-12-29)."""
+    at = next((i for i, h in enumerate(c.hand) if h.name.rstrip("+") == "Enthralled"), None)
+    if at is None:
+        return None
+    if (2 if c.hand[at].cost is None else c.hand[at].cost) <= c.energy:
+        return at
+    for h in c.hand:
+        if h.effects is not None:
+            h.effects.unplayable = True
+    return None
+
+
 class Bot:
+    counted = (-1, 0)  # (floor, tries) of the enlarged look at the deck count on the map
+    unsynced: dict = {}  # cards on screen more than tracked -> how often the deck view did not settle it
+    event_removed: tuple | None = None  # the event option that took a card out of the tracked deck
+    live = livelog.OFF  # the records for a program that follows the game (livelog.py)
+
     def __init__(self, play: bool, max_turns: int | None = None, resume: bool = True, still_secs: float = 5.0,
                  max_runs: int | None = None, draw: bool = True, use_llm: bool = True, stop_at_map: bool = False,
                  mapping: str = "plan", route_line: bool = True, use_ding: bool = True, capture_shop: bool = False,
@@ -266,6 +365,7 @@ class Bot:
         self.same_since = time.time()
         self.busy_seen = llm.busy  # the LLM's thinking time that same_since already allows for
         self.dinged = False
+        self.unstick_before: tuple[int, list] = (-1, [])  # (floor, what was pressed there and changed the screen)
         self.unstick_tries = 0  # LLM unstick attempts in this stuck spell
         self.solo = solo.Solo()  # whether this is surely a solo run: only such a run may be given up
         self.single = False  # the bot has just clicked "Singleplayer"
@@ -280,6 +380,7 @@ class Bot:
         self.route_failures = 0
         self.no_start = 0  # looks at a map with no open room, no current one and no Ancient
         self.room_closed = False  # the planned room was read on the map, but could not be entered
+        self.line_to: int | None = None  # the room of the route the red line reaches (None: nothing drawn for it yet)
         self.force_replan = to_shop  # a route saved earlier was not planned for that
         self.use_llm = use_llm and cx.available()
         self.draw = draw
@@ -333,6 +434,7 @@ class Bot:
         self.name_cache: dict = {}  # enemy names this fight  # cards the current plan still means to play this turn
         self.prompt_tries = 0
         self.statuses = StatusBook()
+        self.told_powers: set = set()  # (enemy, power) that a tooltip named in this fight
         self.intent_cache: dict[tuple, tuple[bool, int, int]] = {}
         self.left: tuple | None = None  # (turn, energy, cards in hand) that the last card played should have left, at least
         self.over_doubted: tuple | None = None  # (turn, cards played) when such a look was repeated
@@ -344,7 +446,7 @@ class Bot:
         self.last_two: tuple | None = None  # the last two pictures of settled_frame, 0.15 s apart
         self.ahead: Ahead | None = None  # reads begun early (off unless the switch "ahead" is on)
         self.intent_seen: dict[tuple, tuple] = {}  # (turn, enemy x) -> (place, attack or not, damage, hits) of its intent
-        self.strips: dict[float, tuple] = {}  # x -> (picture of the status icons there, what was read)
+        self.strips: dict = {}  # x, or what else is read there -> (picture of the status icons there, what was read)
         self.intent_read: tuple | None = None  # (key, digits) of the last intents read
         self.intent_retry: int | None = None  # the turn whose missing intents were looked at again
         self.reuse: tuple | None = None  # (time, img, lines, W, H) read right after a card play
@@ -358,17 +460,20 @@ class Bot:
         self.fighting = False  # a fight is on, also while one of its choice screens covers it
         self.last_fight: Combat | None = None  # the fight as last read
         self.blind = 0  # looks in a row at a fight without a living enemy
+        self.end_clicks: tuple = (None, 0)  # (turn, how often it was ended)
         self.choice_until = 0.0  # a potion was just used that shows cards to choose from
         self.choice_tries = 0
         self.swaps: set[str] = set()  # potion rewards a held potion was thrown out for, on this loot screen
         self.said: list[str] = []  # its latest messages, for the dashboard
         LOGS.mkdir(exist_ok=True)
         self.log_path = LOGS / time.strftime("%Y%m%d.jsonl")
+        if play and ideas.on("livelog"):
+            self.live = livelog.LiveLog(lambda: self.log_path, self.state, ocr=self.ocr)
 
     # ---------- helpers
     def log(self, **rec):
         rec["t"] = time.strftime("%Y-%m-%dT%H:%M:%S")
-        with self.log_path.open("a", encoding="utf-8") as f:
+        with livelog.LOCK, self.log_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(rec) + "\n")
 
     def say(self, msg: str):
@@ -399,7 +504,9 @@ class Bot:
         before = (screen_kind(lines, W, H), tuple(sorted(l.text for l in lines if l.center[1] / H > 0.07)))
         if before[0] == "paused":
             return False  # nothing in the pause menu is worth a guess
-        what, desc, reason = unstick.ask(img, lines, why, self.unstick_tried, before[0])
+        if self.unstick_before[0] != self.state.floor:
+            self.unstick_before = self.state.floor, []
+        what, desc, reason = unstick.ask(img, lines, why, self.unstick_tried, before[0], self.unstick_before[1])
         self.say(f"unstick {self.unstick_tries}/{UNSTICK_TRIES} ({why}): "
                  + (f"pressing {desc} ({reason}) [{llm.last['seconds']:.1f}s]" if what else f"no answer ({reason})"))
         record = {"why": why, "screen": before[0], "text": " | ".join(before[1])[:600], "choice": desc,
@@ -413,6 +520,7 @@ class Bot:
                 inputs.key(self.win, "esc")
             else:
                 inputs.click(self.win, *what)
+            self.live.pressed(desc)
             self.remember_pointer()
             self.move(*REST)
         except (UserTookOver, inputs.NotInFront):
@@ -432,6 +540,7 @@ class Bot:
         unstick.log({**record, "worked": worked, "after": after[0]}, img)
         self.say("  the screen changed: carrying on" if worked else "  nothing changed")
         if worked:
+            self.unstick_before[1].append(desc)
             self.same_since = self.idle_since = time.time()
             self.dinged, self.map_tries = False, 0
             self.unstick_tries, self.unstick_tried = 0, []
@@ -442,6 +551,7 @@ class Bot:
             unstick.log({"why": outcome, "tried": self.unstick_tried, "worked": False})
 
     def stuck_ding(self, why: str) -> None:
+        self.live.stuck(why)
         if self.use_ding and self.play and not self.dinged:
             self.dinged = True
             ding()
@@ -472,7 +582,7 @@ class Bot:
             self.busy_seen = llm.busy
             self.same_sig, self.same_since = sig, now
             return
-        if sig != self.same_sig:
+        if sig != self.same_sig and not (kind == "unknown" and self.same_sig and unstick.alike(self.same_sig, sig)):
             self.same_sig, self.same_since, self.dinged = sig, now, False
             return
         self.same_since += thought  # nothing changes while the LLM thinks: that is not stuck
@@ -493,6 +603,7 @@ class Bot:
         self.say(f"paused: {why}. Resumes when the game is in front and the mouse is still for "
                  f"{self.still_secs:.0f} s (Ctrl+C to quit)")
         self.log(kind="pause", reason=why)
+        self.live.interrupted(why)
         set_state("paused", why)
         last, still_since = self.pointer(), time.time()
         while True:
@@ -595,6 +706,10 @@ class Bot:
                 (c.double_in == 0) + (self.watch.unmovable and not self.watch.guarded))
         return card.name, tuple(sorted((k, v) for k, v in c.statuses.items() if k in TEXT_STATUSES)), more
 
+    def relics_left(self) -> list[str]:
+        """The relics without those that work once and are used up: their icon stays on the bar."""
+        return [r for r in self.relics if r not in self.state.used_up]
+
     def forget_texts(self) -> None:
         self.text_cache.clear()
         self.text_last.clear()
@@ -639,6 +754,13 @@ class Bot:
                 self.text_cache[key] = new
             return
 
+    def name_upgrades(self, c: Combat, img) -> None:
+        """The next card in hand can hide the "+" of a name. The game writes the names of upgraded cards in green, which still
+        shows it (measured on 38 names, see livelog.upgraded). Without it such a card was played, looked up and played on as a normal one."""
+        for card in c.hand:
+            if card.name != "Unknown card" and not re.search(r"\+\d*$", card.name) and livelog.upgraded(img, card.x, card.y):
+                card.name += "+"
+
     def card_text(self, c: Combat, card: Card) -> tuple[str, str]:
         """Hover the card and read its kind and text from the raised card."""
         key = self.text_key(c, card)
@@ -669,6 +791,10 @@ class Bot:
         # Reading order: rows top to bottom, words left to right (in OCR order the words of a row came out
         # scrambled: "end your the of At turn, ... take 3 inyour damage").
         out = (kind, join_text(parts, img.shape[0]))
+        if own := other_cards_text(card.name, *out):
+            self.say(f"  {card.name}: another card's text was read ({out[1][:60]!r}); taking its own")
+            self.log(kind="wrong_text", card=card.name, read=out[1][:200])
+            return own  # not kept: it is read again at the next look
         self.text_cache[key] = out
         if out[1]:
             self.text_last[card.name] = key, *out
@@ -693,17 +819,25 @@ class Bot:
             out.append((l.text.strip(), x0 + l.center[0] / W, y0 + l.center[1] / H))
         return out
 
-    def read_strip(self, img, x: float) -> list:
+    def read_strip(self, img, x: float, others=()) -> list:
         """The numbers under the health bar at x. A strip that looks the same as at the last look is not read again: a
         number that changed differs strongly in some pixels, a glow or a moving background only a little."""
-        x0, x1, y0, y1 = strip_region(x)
+        read = self.same_strip(img, round(x, 2), strip_region(x))
+        left = far_left(x, others)
+        if left is not None:
+            read = [r for r in self.same_strip(img, (round(x, 2), "left"), left)
+                    if x - 0.165 < r[1] < x - 0.08 and all(abs(r[1] - o[1]) > 0.012 for o in read)] + read
+        return read
+
+    def same_strip(self, img, key, region) -> list:
+        x0, x1, y0, y1 = region
         H, W = img.shape[:2]
         now = img[int(y0 * H):int(y1 * H), int(x0 * W):int(x1 * W)]
-        before = self.strips.get(round(x, 2))
-        if before and before[0].shape == now.shape and before[1] == x and int(cv2.absdiff(before[0], now).max()) < SAME_STRIP:
+        before = self.strips.get(key)
+        if before and before[0].shape == now.shape and before[1] == region and int(cv2.absdiff(before[0], now).max()) < SAME_STRIP:
             return before[2]
-        read = self.crop_read(img, x0, x1, y0, y1, 3.0)
-        self.strips[round(x, 2)] = (now.copy(), x, read)
+        read = self.crop_read(img, *region, 3.0)
+        self.strips[key] = (now.copy(), region, read)
         return read
 
     def whole_row(self, img, c: Combat) -> None:
@@ -756,7 +890,7 @@ class Bot:
             if key is not None and key in self.slot_cache:
                 who.status_slots.extend(self.slot_cache[key])
                 continue
-            for t, fx, fy in self.read_strip(img, x):
+            for t, fx, fy in self.read_strip(img, x, () if who is c else [o for o, w in owners if w is not who and (w is c or w.hp > 0)]):
                 if who is c and fy - c.player_y < 0.02:
                     continue  # the block number, read a second time beside the bar
                 if DIGITS.match(t) and int(t) < 100:  # stacks are small; a big number is a misread
@@ -774,7 +908,13 @@ class Bot:
                 if steam and n >= giant.MIN_STEAM and giant.POWER not in who.statuses:
                     who.statuses[giant.POWER] = n  # the only number of this boss that gets so high
                     continue
-                name = self.statuses.identify(img, fx, fy)
+                name = looks = self.statuses.identify(img, fx, fy)
+                never = frozenset()
+                if looks is not None and who is not c and looks in (alien := self.not_its_own(who)):
+                    never = alien & NOT_FOES
+                    # The Skulking Colony's Hardened Shell passed for Minion, Intangible for Demon Form, and hits were wasted on
+                    # both (run 23). Go by the other pictures, else hover it as a new icon.
+                    name = self.statuses.identify(img, fx, fy, but=alien)
                 if name is None and self.play and not self.statuses.is_unknown(img, fx, fy):
                     ix, iy = icon_center(fx, fy)
                     where = (ix - 0.3, ix + 0.3, iy - 0.35, iy + 0.12)
@@ -794,6 +934,7 @@ class Bot:
                         name = left[0]
                         self.say(f"  status icon taken from the monster data: {name}")
                     elif name:
+                        self.told_powers.add((round(x, 2), name))
                         self.statuses.learn(name, img, fx, fy)
                         self.say(f"  learned status icon: {name}")
                     else:
@@ -805,6 +946,9 @@ class Bot:
                         same = [p for p, k in self.foresight.gained(c.turn, self.name_cache.get((round(x, 2), who.max_hp), ""),
                                                                     who.max_hp, x) if n in (k, k - 1) and p not in who.statuses]
                     name = same[0] if len(same) == 1 else None
+                    if name is None and looks is not None:  # it looks like a power it cannot have: the one of its own not seen yet
+                        left = [p for p in powers if p not in who.statuses]
+                        name = left[0] if len(left) == 1 else looks if looks not in never else None
                 if name in STATUS_CAP and n > STATUS_CAP[name] and not (who is c and self.watch.for_good(name, n, [
                         cx.monster(m) if (m := self.name_cache.get((round(e.x, 2), e.max_hp))) and cx.available() else None
                         for e in c.enemies])):
@@ -866,11 +1010,12 @@ class Bot:
                 if trusted:  # was the tooltip needed? For tools.intentreport.py
                     self.log(kind="intents", what="attack", turn=c.turn, number=number, used=False, tooltip=(attack, dmg, hits),
                              text=text[:80], seconds=round(time.time() - t0, 2))
-                if attack is False and not red and e.intent_damage >= WITH_SHIELD and SHIELD.search(text) and self.stays(e):
+                if attack is False and not red and e.intent_damage >= WITH_SHIELD and not IDLE.search(text) and self.stays(e):
                     # A shield has no number: one that stays belongs to the sword beside it. Aeonglass attacked for 29 and
-                    # blocked, the shield's tooltip was read, and the bot took the 29 with hardly any block (run 16).
+                    # blocked, the shield's tooltip was read, and the bot took the 29 with hardly any block (run 16). The
+                    # same with the Waterfall Giant's 30 beside its buff (2026-12-29).
                     attack, dmg, hits = True, 0, 1
-                    self.say(f"  intent {e.incoming}: the tooltip is the shield's; the number beside it is an attack")
+                    self.say(f"  intent {e.incoming}: the tooltip is of what it does beside it; the number is an attack")
                     self.log(kind="intent_shield", number=e.intent_damage, tooltip=text)
                 if attack is None or (red and not attack):  # once more, nearer the number, on both sides of it
                     first = text
@@ -888,6 +1033,8 @@ class Bot:
                              counted=e.incoming)
                     if attack is None:
                         continue
+                if attack is False:
+                    self.log(kind="intent_other", turn=c.turn, number=e.intent_damage, red=red, tooltip=text)
                 e.intent_text = text
                 e.intent_attack = attack
                 self.intent_cache[key] = (attack, dmg, hits)
@@ -950,7 +1097,8 @@ class Bot:
             self.intent_read = (self.intent_read[0], digits)
         e.intent_pos, e.intent_damage, e.intent_hits, e.intent_attack = None, 0, 1, None
         assign_intents([e], digits)
-        if e.intent_pos is not None and red_icon(img, *e.intent_pos):
+        if e.intent_pos is not None and (red_icon(img, *e.intent_pos) or e.intent_damage >= WITH_SHIELD and self.stays(e)):
+            # a number that stays is an attack, even if its icon does not look red (Waterfall Giant, 2026-12-29)
             e.intent_attack = True
             self.clear_intents[(c.turn, round(e.x, 2))] = (e.intent_damage, e.intent_hits)
             return
@@ -1001,6 +1149,7 @@ class Bot:
                 if right:
                     self.grid_pick = None
                     self.track_copy(prompt, clean_name(shown[0]))
+                    self.track_transform(prompt, clean_name(shown[0]))
                 self.remember_pointer()
                 self.move(*shopread.PARK)
                 pause(1.2)
@@ -1051,6 +1200,14 @@ class Bot:
             same = next((d for d in self.state.deck.cards if same_card(d.name, name)), None)
             self.state.add(name, *((same.kind, same.text, same.cost) if same else ("", "", None)))
             self.say(f"  deck: added a copy of {name}")
+
+    def track_transform(self, prompt: str, name: str) -> None:
+        """The card is gone; the count on screen then makes sync_deck read what it became."""
+        card = next((d for d in self.state.deck.cards if same_card(d.name, name)), None)
+        if re.search(r"transform", prompt, re.I) and card is not None:
+            self.state.deck.cards.remove(card)
+            self.state.save()
+            self.say(f"  deck: {card.name} was transformed")
 
     def many_select_step(self, lines, W, H, prompt: str, n: int, action: str) -> bool:
         """'Choose 2 cards to Remove.' (an event): click that many different cards, then the check mark until the
@@ -1217,6 +1374,17 @@ class Bot:
         m = cx.monster(name) if name else None
         return [p.get("power") for p in (m or {}).get("starting_powers") or [] if isinstance(p, dict) and p.get("power")]
 
+    def not_its_own(self, e) -> frozenset:
+        """The powers this enemy cannot have: those of the player's cards, and those that other monsters start with, unless it
+        starts with them too, gets them from a move, or a tooltip has named them."""
+        name = self.name_cache.get((round(e.x, 2), e.max_hp), "")
+        m = cx.monster(name) if name and cx.available() else None
+        own = {p for x, p in self.told_powers if abs(x - e.x) < 0.02}
+        if m:
+            own |= set(self.monster_powers(e)) | {q.get("power") for v in m.get("moves") or [] for q in v.get("effects") or []
+                                                  if isinstance(q, dict)}
+        return (NOT_FOES | (cx.starting_powers() if m else frozenset())) - own - COMMON
+
     def power_amounts(self, e) -> list[tuple[str, int]]:
         """(name, amount) of the powers this enemy starts with."""
         name = self.name_cache.get((round(e.x, 2), e.max_hp), "")
@@ -1354,6 +1522,7 @@ class Bot:
             used = True  # its cards are up and cover the belt
         self.intent_read = None  # Weak, Strength or damage: read the numbers again
         if used:
+            self.live.played()
             self.watch.aimed(c, target, p.effects)
             self.watch.drunk(p.name)
         self.slot_cache.clear()
@@ -1363,6 +1532,7 @@ class Bot:
             self.save_shot(self.frame(), "potion_failed")
             self.say(f"  {p.name} was not used; left alone for this fight")
             self.log(kind="potion_failed", potion=p.name)
+            self.live.refused()
             p.failed = True
             return False
         self.state.notes.played(c.turn, p.name + aim)
@@ -1378,8 +1548,15 @@ class Bot:
         if a potion just opened it and only the cards were read."""
         if any(re.fullmatch(r"choose\s*a\s*card\W*", l.text.strip(), re.I) for l in lines):
             return lines
-        if time.time() < self.choice_until:
-            rows = [l.center[1] / H for l in lines if l.text.strip().lower() in KIND_WORDS and 0.3 < l.center[1] / H < 0.75]
+        titled = any(IN_HAND.search(l.text) and l.center[1] / H > 0.9 for l in lines)
+        kinds = sorted((l.center[0] / W, l.center[1] / H) for l in lines
+                       if l.text.strip().lower() in KIND_WORDS and 0.3 < l.center[1] / H < 0.75)
+        # Hellraiser plays a drawn Seeker Strike by itself, so nothing announces its cards, and once they were taken for an
+        # event (2026-12-29). Three cards side by side around the middle are enough while a fight is on.
+        three = (self.fighting and len(kinds) == 3 and abs(kinds[1][0] - 0.5) < 0.03
+                 and abs(kinds[0][0] + kinds[2][0] - 1) < 0.04 and 0.1 < kinds[1][0] - kinds[0][0] < 0.25)
+        if titled or three or time.time() < self.choice_until:
+            rows = [y for _, y in kinds]
             if len(rows) >= 2 and max(rows) - min(rows) < 0.05:
                 return lines + [Line("Choose a Card", (int(0.45 * W), int(0.2 * H), int(0.1 * W), 20), 1.0)]
         return None
@@ -1414,6 +1591,14 @@ class Bot:
             self.say(f"fight choice: {', '.join(names)}; {source}: {names[pick]} ({reason})")
             self.log(kind="fight_choice", cards=names, pick=names[pick], source=source, reason=reason)
             self.watch.chosen = names[pick]
+            if self.end_clicks[1]:
+                # The clicks on End Turn went nowhere if a card of the bot's opened this, or if they had to be repeated. If not,
+                # the turn did end, and this belongs to the next: Hellraiser played a drawn Seeker Strike (2026-12-29).
+                read = [int(m.group(1)) for l in lines if l.center[0] / W > 0.8
+                        and (m := re.match(r"(?:End\s*)?Turn\s*(\d+)", l.text.strip(), re.I))]
+                if time.time() < self.choice_until and (self.watch.turn or 0) + 1 not in read:
+                    self.watch.ended = None
+                self.end_clicks = (None, 0)
             point = offers[pick].x, offers[pick].y + 0.12
         else:
             self.say("fight choice: the cards were not read; taking the middle one")
@@ -1649,6 +1834,7 @@ class Bot:
             return False
         if self.play and self.nobody_there(c):
             return False
+        self.live.as_read(c)
         wrong = self.watch.see(c)
         if wrong is not None:
             self.say(f"  the turn number was read as {wrong}; it is turn {c.turn}")
@@ -1677,6 +1863,8 @@ class Bot:
                 match = difflib.get_close_matches(card.name, known, n=1, cutoff=0.75)
                 if match:
                     card.name = match[0]
+        self.name_upgrades(c, img)
+        self.live.fight(c, img)
         over = self.play and self.turn_is_over(c)
         if over and self.fewer_than_left(c):
             over = False
@@ -1691,6 +1879,9 @@ class Bot:
             self.say(c.summary())
             self.say("  nothing left to play: end turn")
             self.log(kind="turn_over", turn=c.turn, state=c.summary())
+            self.live.turn_options(c, img, left=True)
+            self.live.piles(img, len(c.hand))
+            self.live.card_made(c, None)
             self.end_turn(c)
             return True
         t0 = time.time()
@@ -1701,6 +1892,7 @@ class Bot:
         self.reread_intents(c)
         names = self.watch_giant(c, names)
         monsters = [cx.monster(n) if n and cx.available() else None for n in names]
+        self.live.as_read(c, icons=True)
         self.watch.traits(c, monsters, self.state.ascension or 0, [
             self.foresight.walled(c.turn, n, e.max_hp, e.x) for n, e in zip(names, c.enemies)])
         self.watch.look(c)
@@ -1713,6 +1905,7 @@ class Bot:
             self.say(f"  enemy {i + 1} is still asleep, by counting: {c.enemies[i].statuses['Asleep']} turn(s)")
         self.watch.reattach(c, monsters)
         self.watch.skittish(c, monsters)
+        self.watch.slippery(c, monsters)
         self.watch.remember_smoggy(c, monsters)
         saved = {d.name: (d.kind, d.text) for d in self.state.deck.cards}
         costs = {d.name: d.cost for d in self.state.deck.cards if d.cost is not None}
@@ -1738,6 +1931,10 @@ class Bot:
         self.watch.retains(c)
         self.watch.chains(c)
         self.fix_signs(c)
+        if came_back(self.last_fight if self.fighting else None, self.watch.at_end, c) and "Lizard Tail" in self.relics_left():
+            self.state.used_up.append("Lizard Tail")
+            self.state.save()
+            self.say("  Lizard Tail has saved the run; it works only once, so it does not count any more")
         if ideas.on("relics"):
             c.relics = relic_rules(self.relics)
         c.attacks, c.skills = self.watch.kinds["Attack"], self.watch.kinds["Skill"]
@@ -1752,6 +1949,7 @@ class Bot:
         if ideas.on("digits") and self.play:
             self.shadow = self.shadow or Shadow(self.log, self.save_shot)
             self.shadow.look(img, self.last_two[0] if self.last_two and self.last_two[1] is img else None, c)
+        must = must_first(c) if (c.turn, "Enthralled") not in self.blocked else None  # blocked: it did not go, so as before
         options: list = []
         plan = plan_turn(c, options)
         self.say(c.summary())
@@ -1769,20 +1967,24 @@ class Bot:
                 self.say(f"  LLM would play: {what} ({ch.reason}) [{llm.last['seconds']:.1f}s]")
             return False
         self.fighting, self.last_fight = True, c
+        self.live.details(c, img, names, self.fight_kind(c), self.foresight)
         self.state.notes.see_fight(c, names, self.state.floor, self.fight_kind(c))
         self.state.save()
         belt = self.fight_belt(img)
         spend = spend_reason(self.fight_kind(c), len(belt), belt_slots(img, self.state.ascension), hp_cost(plan), c.hp)
         potions = [p for p in belt if p.usable] if spend else []  # an empty belt, or nothing to spend them on: no question
+        self.live.turn_options(c, img, [p for p in belt if p.usable])
+        self.live.piles(img, len(c.hand))
         if potions:
-            incoming = sum(e.incoming for e in c.enemies if e.hp > 0)
+            incoming = sum(e.incoming for e in c.enemies if e.hp > 0) + c.gas
             rule = choose_potion(potions, spend, incoming, plan.block_after, c.hp, c.max_hp, [e.hp for e in c.enemies],
                                  sum(h.effects.end_hurt + h.effects.end_loss for h in c.hand if h.effects))
             if not self.use_llm and rule.potion is not None:
+                self.live.potion_made(c, rule.potion, rule.target, rule.why, "rules")
                 self.use_potion(c, rule.potion, rule.target, rule.why, "rules")
                 return True
         self.pending_play = {c.hand[a.card].name for a in plan.actions[1:]}
-        first = plan.actions[0] if plan.actions else None
+        first = Action(must, None) if must is not None else plan.actions[0] if plan.actions else None
         t0 = time.time()
         if self.use_llm:
             # The LLM plans the whole turn once. While the hand is just the last hand minus the card played,
@@ -1803,12 +2005,20 @@ class Bot:
                         queued = PotionStep(p.name, potion_target(p, c, step.target)) if p else None
                     elif step is not None:
                         queued = next_queued(c, step)
-                    incoming = sum(e.incoming for e in c.enemies if e.hp > 0)
                     e = c.hand[queued.card].effects if isinstance(queued, Action) else None
                     if (e is not None and e.block and not (e.damage or e.draw or e.energy or e.strength)
-                            and c.block >= incoming):
+                            and c.block >= c.coming):
                         queued = None  # block already covers it: ask again rather than waste the card
-            if isinstance(queued, PotionStep):
+            if must is not None:
+                queued, beside = None, {}
+                ch = FightChoice(Action(must, None), "Enthralled has to be played before any other card", "rules")
+                llm.last.update(seconds=0.0, error="", tokens=0, wrote=0, first=0.0, load=0.0, asked=0, thought=0)
+            elif not potions and any(h.name.rstrip("+") == "Enthralled" and h.effects and h.effects.unplayable for h in c.hand) \
+                    and (c.turn, "Enthralled") not in self.blocked:
+                queued, beside = None, {}
+                ch = FightChoice(None, "Enthralled has to go first and there is not enough energy for it", "rules")
+                llm.last.update(seconds=0.0, error="", tokens=0, wrote=0, first=0.0, load=0.0, asked=0, thought=0)
+            elif isinstance(queued, PotionStep):
                 ch = FightChoice(None, "following the plan: " + q["reason"], "llm plan", q["rest"][1:], queued)
             elif queued is not None:
                 ch = FightChoice(queued, "following the plan: " + q["reason"], "llm plan", q["rest"][1:])
@@ -1834,11 +2044,15 @@ class Bot:
                     ch = simulator_choice(c, options[0], "clearly the best over the next turns")
                     llm.last.update(seconds=0.0, error="", tokens=0, wrote=0, first=0.0, load=0.0, asked=0, thought=0)
                 else:
-                    ch = decide_fight(c, options, names, self.relics, plan, new_cards, self.fight_build_plan(),
+                    ch = decide_fight(c, options, names, self.relics_left(), plan, new_cards, self.fight_build_plan(),
                                       potions, spend, belt_slots(img, self.state.ascension), len(belt), nudge,
                                       self.state.notes.fight_lines(), room=self.fight_kind(c),
-                                      build=committed_build(self.state.build, self.state.build_floor))
-                beside = {"sure": sure, **compared(c, options, ch)}
+                                      build=committed_build(self.state.build, self.state.build_floor),
+                                      tired=getattr(self, "tired", None) == (self.state.floor, c.turn))
+                    if ch.ran_out:  # the rest of this turn, also after a potion, is asked without thinking
+                        self.tired = (self.state.floor, c.turn)
+                asked = {"asks": ch.tries} if len(ch.tries) > 1 else {}
+                beside = {"sure": sure, **asked, **compared(c, options, ch)}
             if potions and ch.potion is None and rule.potion is not None and (
                     ch.source == "simulator"
                     or (spend == "emergency" and not any(isinstance(s, PotionStep) for s in ch.rest))):
@@ -1847,8 +2061,13 @@ class Bot:
             foes = q["foes"] if queued is not None else [(e.x, e.max_hp) for e in c.enemies]
             if ch.potion is not None:
                 p = match_potion(ch.potion.name, potions)
+                if queued is None:
+                    self.log(kind="llm_potion", choice=ch.potion.name, source=ch.source, turn=c.turn, seconds=round(llm.last["seconds"], 2),
+                             error=llm.last["error"], prompt_tokens=llm.last["tokens"], wrote=llm.last["wrote"],
+                             first=round(llm.last["first"], 2), enemies=list(self.name_cache.values()), **beside)
                 self.fight_queue = {"turn": c.turn, "expect": +hand_now, "rest": ch.rest, "potions": True, "foes": foes,
                                     "reason": ch.reason if queued is None else q["reason"]}
+                self.live.potion_made(c, p, ch.potion.target, ch.reason, ch.source)
                 if not self.use_potion(c, p, ch.potion.target, ch.reason, ch.source):
                     self.fight_queue = None
                 return True
@@ -1870,15 +2089,16 @@ class Bot:
                          seconds=round(llm.last["seconds"], 2), error=llm.last["error"], thinking=llm.last["think"],
                          gave_up=llm.last["gave_up"], prompt_tokens=llm.last["tokens"], wrote=llm.last["wrote"],
                          first=round(llm.last["first"], 2), load=round(llm.last["load"], 2),
-                         asked=llm.last["asked"], thought=llm.last["thought"], **beside)))
+                         asked=llm.last["asked"], thought=llm.last["thought"], energy=c.energy,
+                         rest=[x.name if isinstance(x, PotionStep) else x[0] for x in ch.rest], **beside)))
+        self.live.card_made(c, first, *((ch.reason, ch.source) if self.use_llm else ()))
         self.lap("think", time.time() - t0)
         t0 = time.time()
         if first is not None:
             a = first
             card = c.hand[a.card]
             e = card.effects
-            turns = a.target is not None and any("Back Attack" in x.statuses for x in c.enemies)
-            if e is None or not e.known or e.vulnerable or e.weak or e.enemy_strength or e.saps or turns:
+            if changes_intents(c, e, a.target):
                 self.intent_read = None  # it may debuff the enemies: read their numbers again
                 self.slot_cache.clear()
             drops = c.enemies[a.target].drop_points if a.target is not None else [(0.5, 0.42), (0.5, 0.3)]
@@ -1891,11 +2111,13 @@ class Bot:
                 self.move(*REST)
                 if self.card_was_played(c, self.intent_read is None or bool(e.damage)):
                     aim = "" if a.target is None else f" -> enemy {a.target + 1}"
+                    self.live.played()
                     self.state.notes.played(c.turn, card.name + aim)
                     self.watch.played(c, a.card)
                     cost = c.energy if card.x_cost else card.cost
                     self.left = c.turn, None if cost is None else max(0, c.energy - cost) + (e.energy if e else 0), len(c.hand) - 1
                     self.watch.aimed(c, a.target, card.effects, card.x_cost)
+                    self.expect_choice(card)
                     self.state.save()
                     break
                 self.say(f"  {card.name} did not play (drop {i + 1} of {len(drops)} missed)")
@@ -1903,6 +2125,7 @@ class Bot:
                 self.blocked.add((c.turn, card.name))
                 self.say(f"  {card.name} would not play; leaving it out this turn")
                 self.log(kind="play_failed", card=card.name, turn=c.turn)
+                self.live.refused()
             self.lap("play", time.time() - t0)
             self.say("  time: " + ", ".join(f"{k} {v:.1f}s" for k, v in self.times.items()))
             self.log(kind="timing", **{k: round(v, 2) for k, v in self.times.items()}, split=self.split)
@@ -1924,7 +2147,7 @@ class Bot:
             texts = [parse(k.get("text") or "") for h in c.hand if cx.available() and (k := cx.card(h.name))]
             hand_hurts = sum(t.end_hurt + t.end_loss for t in texts)  # Wither, Burn
             if before is None or before.turn != c.turn or c.hp <= NEAR_DEATH + hand_hurts + max(
-                    0, sum(e.incoming for e in before.enemies if e.hp > 0) - c.block):
+                    0, sum(e.incoming for e in before.enemies if e.hp > 0) + before.gas - c.block):
                 return False  # nor if the turn went worse than planned and one may be needed to live
         for card in c.hand:
             if (c.turn, card.name) in self.blocked or card.cost is not None and card.cost > c.energy:
@@ -1940,9 +2163,30 @@ class Bot:
         turn, energy, cards = self.left or (None, 0, 0)
         return turn != c.turn or energy is None or c.energy < energy or len(c.hand) < cards
 
+    def expect_choice(self, card: Card) -> None:
+        """Seeker Strike shows 3 cards to choose from, with a title that is not always read. The bot took it for its turn and
+        clicked End Turn for two and a half hours (2026-12-29)."""
+        self.end_clicks = (None, 0)
+        known = cx.card(card.name) if cx.available() else None
+        texts = (card.effects.text if card.effects else "", (known or {}).get("text") or "")
+        if any(re.search(r"choose\s*(1|one)\s*of\s*\d+\s*(random\s*)?cards", t, re.I) for t in texts):
+            self.choice_until = time.time() + 15
+
     def end_turn(self, c: Combat) -> None:
+        turn, n = self.end_clicks
+        self.end_clicks = (c.turn, n + 1 if turn == c.turn else 1)
+        if self.end_clicks[1] > MOST_ENDS:
+            self.end_clicks = (None, 0)
+            raise Stuck(f"turn {c.turn} does not end")
+        if self.end_clicks[1] >= 3:  # something lies over the fight, most likely cards to choose from
+            self.choice_until = time.time() + 15
         self.guard()
+        if self.end_clicks[1] == 2:  # the first click did nothing: a card may hang on the pointer, and its text be a wrong one
+            inputs.click(self.win, *shopread.PARK, right=True)
+            self.forget_texts()
+            pause(0.4)
         inputs.click(self.win, *END_TURN)
+        self.live.turn_ended(c)
         self.state.notes.turn_ended(c.turn)
         self.watch.end_turn(c)
         self.state.save()
@@ -1984,6 +2228,7 @@ class Bot:
                 pause(0.4)
                 return True
             self.loot_clicks[r.text] = self.loot_clicks.get(r.text, 0) + 1
+            self.live.did(f"clicked the reward {r.text}")
             inputs.click(self.win, r.center[0] / W, r.center[1] / H)
         else:
             if rows:
@@ -1996,6 +2241,27 @@ class Bot:
         self.move(*REST)
         pause(0.8)
         return True
+
+    def pack_step(self, packs: list) -> None:
+        """Scroll Boxes: "Choose a Pack" (run 25). Open the pack whose cards rate best together, then press the check mark.
+        The cards come into the tracked deck at the next map, where the deck's size no longer fits (sync_deck)."""
+        if packs:
+            worth = []
+            for x, y, names in packs:
+                known = [k for n in names if cx.available() and (k := cx.card(offered_name(n)))]
+                offers = [Offer(k["name"], int(k["cost"]) if str(k.get("cost")).isdigit() else None, (k.get("type") or "").capitalize(),
+                                k.get("text") or "", x, y) for k in known]
+                worth.append(round(sum(v for v, _ in choose(offers, self.state.deck, self.state.floor).values), 1))
+            best = max(range(len(packs)), key=lambda i: worth[i])
+            self.say("pack: " + "; ".join(f"{', '.join(p[2])} {w}" for p, w in zip(packs, worth)) + f" -> number {best + 1}")
+            self.log(kind="pack", packs=[p[2] for p in packs], worth=worth, pick=best + 1)
+        else:
+            self.say("pack: opened; the check mark takes it")
+        self.guard()
+        inputs.click(self.win, *(packs[best][:2] if packs else CONFIRM))
+        self.remember_pointer()
+        self.move(*REST)
+        pause(1.5)
 
     def card_choice_step(self, img, lines, W, H) -> bool:
         offers = read_card_choice(lines, W, H)
@@ -2013,11 +2279,15 @@ class Bot:
             if body:
                 o.text = join_text(body, H)
         can_skip = any(l.text.strip().lower() == "skip" for l in lines)
+        if can_skip and too_thin(self.state.deck, self.state.floor):
+            can_skip = False
+            self.say(f"  only {len(self.state.deck.cards)} cards in act 1: one of these is taken")
+        self.live.reward(img, offers, can_skip)
         ch = choose(offers, self.state.deck, self.state.floor, can_skip)
         if self.use_llm:
             st = self.state
             lc = decide_pick(offers, st.deck, st.floor, st.build, st.build_floor, can_skip, st.hp or 1,
-                             st.max_hp or 1, ch.pick, self.relics, st.notes.run_lines())
+                             st.max_hp or 1, ch.pick, self.relics_left(), st.notes.run_lines())
             commits = lc.build != "flexible" and st.floor >= 4 and not st.build_floor  # also a build named before floor 4
             if lc.build != st.build or commits:
                 if lc.build != "flexible" and st.floor >= 4:
@@ -2037,6 +2307,7 @@ class Bot:
                  deck=len(self.state.deck.cards), floor=self.state.floor, play=self.play)
         if not self.play:
             return False
+        self.live.reward_made(ch.pick, *((lc.reason, lc.source) if self.use_llm else ("", "rules")))
         self.guard()
         self.state.notes.pick(self.state.floor, None if ch.pick is None else offers[ch.pick].name,
                               [o.name for o in offers], lc.reason if self.use_llm and lc.source == "llm" else "")
@@ -2047,7 +2318,7 @@ class Bot:
         else:
             o = offers[ch.pick]
             inputs.click(self.win, o.x, o.y + 0.12)
-            self.state.add(o.name, o.kind, o.text, o.cost)
+            self.state.add(o.name, o.kind, usable_text(o.name, o.kind, o.text), o.cost)
         self.remember_pointer()
         self.move(*REST)
         pause(1.0)
@@ -2091,13 +2362,24 @@ class Bot:
             # With no room above this one the boss is next, and it never reads as a room that can be entered: go for
             # it first (further down), and back to the room only if that click had no effect.
             boss_next = (m.current is not None and self.map_tries == 0
-                         and not any(r.y < m.rooms[m.current].y - 0.04 for r in m.rooms))
+                         and not any(r.y < m.rooms[m.current].y - ROW_ABOVE for r in m.rooms))
             if (none and not boss_next
                     and any(l.text.strip().lower() == "proceed" and l.center[0] / W > 0.8 for l in lines)):
                 # The room's own Proceed shows through: the map was opened before the room was finished (while
                 # a campfire was still healing), so no room can be entered. Back to the room, and Proceed again.
                 n = self.room_unfinished[1] + 1 if self.room_unfinished[0] == s.floor else 1
                 self.room_unfinished = (s.floor, n)
+                boss = boss_point(img) if n == 4 else None
+                if boss is not None:  # before the run is given up for it: the boss may be next after all (run 23)
+                    self.say("map: the room lets nobody out; trying the boss once")
+                    self.log(kind="map", choice="boss, as a last try", play=self.play)
+                    self.live.room(m.rooms, "boss", None, "No room can be entered, so the boss may be next.")
+                    self.guard()
+                    inputs.click(self.win, *boss)
+                    self.remember_pointer()
+                    self.move(*REST)
+                    pause(1.5)
+                    return True
                 if n > 3:
                     raise Stuck("the map opens, but the game does not let the bot leave this room")
                 self.say("map: the room is not finished yet; going back to it")
@@ -2130,6 +2412,7 @@ class Bot:
                     raise Stuck("clicking the Ancient at the start of the act had no effect")
                 self.say("map: a new act; visiting the Ancient at the bottom first")
                 self.log(kind="map", choice="ancient", play=self.play)
+                self.live.room(m.rooms, "ancient", None, "A new act begins with a visit to the Ancient.")
                 self.last_room = "ancient"
                 self.guard()
                 inputs.click(self.win, *ancient)
@@ -2179,7 +2462,7 @@ class Bot:
         self.say("  route: " + ch.why)
         self.log(kind="map", reachable=reach, choice=None if ch.room is None else m.rooms[ch.room].kind,
                  why=ch.why, score=round(ch.score, 2), play=self.play)
-        rooms_above = m.current is not None and any(r.y < m.rooms[m.current].y - 0.04 for r in m.rooms)
+        rooms_above = m.current is not None and any(r.y < m.rooms[m.current].y - ROW_ABOVE for r in m.rooms)
         if ch.room is None and self.play and rooms_above and not at_top:
             self.say("  rooms are drawn above but none reads as enterable; looking again")
             return False
@@ -2196,6 +2479,7 @@ class Bot:
             if boss is not None:
                 self.say("  no normal room ahead: going to the boss")
                 self.log(kind="map", choice="boss", play=self.play)
+                self.live.room(m.rooms, "boss", None, "No room is left before the boss.")
                 self.guard()
                 inputs.click(self.win, *boss)
                 self.remember_pointer()
@@ -2210,6 +2494,7 @@ class Bot:
             raise Stuck("map click had no effect")
         r = m.rooms[ch.room]
         self.last_room = r.kind
+        self.live.room(m.rooms, r, ch.why, f"The {r.kind} fits the deck and the HP best of the rooms ahead.")
         self.guard()
         inputs.click(self.win, r.x, r.y)
         self.remember_pointer()
@@ -2235,7 +2520,7 @@ class Bot:
         here = s.route[s.route_pos - 1] if 0 < s.route_pos <= len(s.route) else None
         if fresh:
             s.act_fights = s.act_elites = 0
-            s.route, s.route_pos = [], 0
+            s.route, s.route_pos, s.route_map = [], 0, []
             here = None
         entered = [r for r in s.route[:s.route_pos] if not r.get("anchor")]  # the anchor was counted before
         st = pp.State(s.act, s.hp, s.max_hp, s.gold, self.deck_strong(),
@@ -2248,7 +2533,7 @@ class Bot:
             why = "the last plan ended well before the boss"
         self.force_replan = False
         if not why and here is not None and s.route_pos < len(s.route) and self.mapping != "random":
-            why = pp.should_replan(st, last, here["kind"])  # a random route is kept for the whole act
+            why = pp.should_replan(st, last, here["kind"], [r["kind"] for r in s.route[s.route_pos:]])  # a random route is kept for the whole act
         fm = None
         if why:
             fm = self.plan_route(st, here, why)
@@ -2279,6 +2564,7 @@ class Bot:
                 self.save_shot(img, "teammates_vote")
                 self.say(f"  a teammate voted for the {r.kind} (mark {scores[k]}); following")
                 self.log(kind="map", choice=r.kind, why="teammate's vote", mark=scores[k], play=self.play)
+                self.live.room(m.rooms, r, None, "A teammate voted for this room.")
                 self.last_room = r.kind
                 self.guard()
                 inputs.click(self.win, r.x, r.y)
@@ -2394,10 +2680,11 @@ class Bot:
     def pick_relic(self, relics: list[tuple[str, str]], place: str, **log) -> int:
         """Which of the relics (name, text) to take; a relic can decide the build."""
         st = self.state
+        self.live.relic(relics, place, ("treasure_open", "unknown", "reward"))
         pick, reason, source = 0, "the only relic" if len(relics) == 1 else "the first relic", "rules"
         if self.use_llm:
             ch = decide_relic(relics, st.deck, st.floor, st.build, st.build_floor, st.hp or 1, st.max_hp or 1,
-                              self.relics, place, st.notes.run_lines())
+                              self.relics_left(), place, st.notes.run_lines())
             pick, reason, source = ch.pick, ch.reason, ch.source
             if ch.build != st.build:
                 if ch.build != "flexible" and not st.build_floor:
@@ -2408,6 +2695,7 @@ class Bot:
         self.say(f"  {source}: take {relics[pick][0]} ({reason}) [{llm.last['seconds']:.1f}s]")
         self.log(**log, relics=[n for n, _ in relics], pick=relics[pick][0], reason=reason, source=source,
                  build=st.build)
+        self.live.relic_made(relics[pick][0], reason if self.use_llm and len(relics) > 1 else None, source)
         if self.play:
             st.notes.choice(st.floor, f"took the relic {relics[pick][0]}")
             st.save()
@@ -2421,6 +2709,7 @@ class Bot:
         for o in offers:
             if o not in easy:
                 self.say(f"  {o.title}: left out, the bot cannot choose several cards at once yet")
+        self.live.relic([(o.title, o.text) for o in offers], "gift from an Ancient", ("unknown", "reward"), whole=True)
         pick = self.pick_relic([(o.title, o.text) for o in easy], "gift from an Ancient", kind="ancient")
         if not self.play:
             return
@@ -2440,7 +2729,7 @@ class Bot:
         if from_bottom:
             # A new act or run: the game may not open the map at the start, so go to the bottom first
             # (user's note, 2026-11-13). Mid-act reads start where the map already is.
-            mapfull.scroll_by(self.win, inputs, -mapfull.MAX_STEPS, moved=self.remember_pointer)
+            mapfull.to_bottom(self.win, inputs, grab, moved=self.remember_pointer)
         frames, offs = mapfull.capture(self.win, inputs, grab, moved=self.remember_pointer)
         self.remember_pointer()
         fm = mapfull.build(frames, offs)
@@ -2453,13 +2742,38 @@ class Bot:
         s = self.state
         return max(0, (16 if s.act == 1 else s.act_floor + 14) - s.floor)
 
-    def plan_route(self, st, here, why, again: bool = False):
+    def saved_map(self, why: str, here):
+        """The map read at the start of the act, with the rooms on the open screen as they are now: a new plan then needs
+        no scrolling. None: it has to be read (again)."""
+        s = self.state
+        if why in ("a fresh act map", "the last plan ended well before the boss"):
+            return None  # nothing read yet, or not all of it
+        if why == "the plan did not match the map" and not (self.room_closed or self.to_shop):
+            return None  # the planned room was not where the map has it
+        for look in range(3):  # a room can be missed while it pulses
+            if look:
+                pause(0.4)
+            img = self.frame()
+            off = mapfull.view_offset(img, [tuple(q[:3]) for q in s.route_map])
+            fm = mapfull.from_saved(s.route_map, read_map(img).rooms, off)
+            if fm is not None and (here is not None or any(r.visited for r in fm.rooms)):
+                self.say(f"  planning from the map read before ({len(fm.rooms)} rooms in {len(fm.rows)} rows)")
+                return fm
+            if not s.route_map:
+                break
+        return None
+
+    def plan_route(self, st, here, why, again: bool = False, read: bool = False):
+        """Choose the way up from here. `again`: the second reading of the map; `read`: do not use the saved map."""
         s = self.state
         kept = {k: getattr(s, k) for k in ("route", "route_pos", "route_map", "act_fights", "act_elites")}
         came_from = here
         self.say(f"route: planning ({why}); act {st.act}, HP {st.hp}/{st.max_hp}, gold {st.gold}, "
                  f"deck {'strong' if st.strong else 'weak'}")
-        fm = self.read_whole_map(from_bottom=why == "a fresh act map")
+        fm = None if again or read else self.saved_map(why, here)
+        saved = fm is not None
+        if not saved:
+            fm = self.read_whole_map(from_bottom=why == "a fresh act map")
         if not fm.rows:
             self.say("  no rooms read; using the step-by-step route")
             return None
@@ -2487,6 +2801,11 @@ class Bot:
                 self.say("  no shop can be reached in this act any more; using the normal plan")
             routes = [shop] if shop else pp.top_routes(nodes, starts, st)
         if not routes:
+            if saved:
+                for k, v in kept.items():
+                    setattr(s, k, v)
+                self.say("  the map read before leads nowhere from here; reading it again")
+                return self.plan_route(st, came_from, why, read=True)
             self.say("  no route found on the map; using the step-by-step route")
             return None
         # Every route goes up to the last row, below the boss. If none does, paths were missed on this read.
@@ -2495,11 +2814,15 @@ class Bot:
         longest = max(len(r.nodes) for r in routes)
         if self.mapping == "plan" and (max(nodes[r.nodes[-1]].row for r in routes) < len(fm.rows) - 2
                                        or longest < self.rooms_left() - 3):
-            self.save_shot(self.frame(), "route_short")
+            if not saved:
+                self.save_shot(self.frame(), "route_short")
             old_left = kept["route_pos"] < len(kept["route"])
             if not again or old_left:
                 for k, v in kept.items():
                     setattr(s, k, v)
+            if saved:
+                self.say("  the map read before ends halfway up; reading it again")
+                return self.plan_route(st, came_from, why, read=True)
             if not again:
                 self.say("  the routes end halfway up the map: paths were missed; reading it once more")
                 return self.plan_route(st, came_from, why, again=True)
@@ -2508,6 +2831,7 @@ class Bot:
                 return None
         for k, r in enumerate(routes, 1):
             self.say(f"  {k}. [{r.score}] {r.summary()}".replace("\n", " "))
+        self.live.route(routes, why)
         if self.mapping == "random":
             pick = pp.RoutePick(routes[0], "a random route (Mapping: random)", "random")
         elif self.to_shop and shop is not None:
@@ -2520,18 +2844,14 @@ class Bot:
         self.say(f"  {pick.source}: route {routes.index(r) + 1} ({pick.reason}) [{llm.last['seconds']:.1f}s]")
         self.log(kind="route", act=st.act, why=why, routes=[x.summary() for x in routes], pick=routes.index(r) + 1,
                  reason=pick.reason, source=pick.source)
+        self.live.route_made(routes.index(r) + 1, pick.reason, pick.source)
         planned = [{"kind": fm.rooms[i].kind, "x": fm.rooms[i].x, "y": fm.rooms[i].y} for i in r.nodes]
         done = s.route[:s.route_pos] if here is not None else []
         s.route, s.route_pos = done + planned, len(done)
-        s.route_map = [[q.kind, q.x, q.y] for q in fm.rooms]
+        s.route_map = mapfull.to_save(fm)
         s.route_hp, s.route_gold = s.hp, s.gold
         s.save()
-        if self.route_line:
-            n = mapfull.draw_route(self.win, inputs, fm, r.nodes,
-                                   start=(here["x"], here["y"]) if here else None,
-                                   guard=self.guard, after_stroke=self.remember_pointer, grab=grab)
-            self.remember_pointer()
-            self.say(f"  drew the route in red ({n} segments)")
+        self.line_to = None  # the red line is drawn anew, on the way (draw_line)
         return fm
 
     def sync_route(self, here, off: float) -> None:
@@ -2546,35 +2866,53 @@ class Bot:
             near = [r for r in here.rooms if abs(r.x - node["x"]) < 0.025 and abs(r.y - sy) < 0.04]
             if near and near[0].visited:
                 last = k
+        if last is not None and last + 1 < s.route_pos and s.route[last + 1]["y"] + off < 0.12:
+            return  # the screen ends above that room: the player is further up, not back there
         if last is not None and last + 1 != s.route_pos:
             self.say(f"  the map shows room {last + 1} of the route as the last one entered (was counting "
                      f"{s.route_pos}); following the map")
             s.route_pos = last + 1
             s.save()
 
+    def draw_line(self, off: float) -> None:
+        """Draw the route in red as far as this screen shows it. The rest follows as the map moves up with the player."""
+        s = self.state
+        at = max(0, s.route_pos - 1)  # the room the player stands on
+        start = at if self.line_to is None else max(at, self.line_to)
+        n = mapfull.draw_route(self.win, inputs, [(q["x"], q["y"]) for q in s.route[start:]], off, guard=self.guard,
+                               after_stroke=self.remember_pointer, clear=self.line_to is None)
+        self.line_to = start + n
+
     def walk_route(self, fm=None) -> bool | None:
         """Click the next planned room: scroll so it is on screen, check it is reachable there, click. None: the route
         does not lead on, and the room is chosen from the screen."""
         s = self.state
-        known = [tuple(q) for q in s.route_map] or [(q["kind"], q["x"], q["y"]) for q in s.route]
+        known = [tuple(q[:3]) for q in s.route_map] or [(q["kind"], q["x"], q["y"]) for q in s.route]
         img = self.frame()
         off = mapfull.view_offset(img, known)
+        for _ in range(2):  # rooms pulse, and the map may still be moving: look again before a long reading
+            if off is not None:
+                break
+            pause(0.4)
+            img = self.frame()
+            off = mapfull.view_offset(img, known)
         if off is None:
             self.say("  cannot tell where the map is scrolled; planning again")
             self.force_replan = True
             return False
         here = read_map(img)
-        for _ in range(4):  # from the current view: sync the position, scroll up only if the room is above
+        for _ in range(4):  # from the current view: sync the position, then straight to the room if it is off screen
             self.sync_route(here, off)
             if s.route_pos >= len(s.route):
                 return False
             nxt = s.route[s.route_pos]
-            if nxt["y"] + off >= 0.2:
+            steps = mapfull.steps_to(nxt["y"] + off)
+            if not steps:
                 break
-            mapfull.scroll_by(self.win, inputs, 1, moved=self.remember_pointer)
+            mapfull.scroll_by(self.win, inputs, steps, moved=self.remember_pointer)
             img = self.frame()
             seen = mapfull.view_offset(img, known)
-            off = seen if seen is not None else off + mapfull.STEP
+            off = seen if seen is not None else off + steps * mapfull.STEP
             here = read_map(img)
         nxt = s.route[s.route_pos]
         sy = nxt["y"] + off
@@ -2601,7 +2939,11 @@ class Bot:
         self.route_failures, self.room_closed = 0, False
         r = near[0]
         self.say(f"route: next {nxt['kind']} (room {s.route_pos + 1} of {len(s.route)})")
+        if self.route_line:
+            self.draw_line(off)
+            pause(0.2)  # the pen is up before the click
         self.last_room = r.kind
+        self.live.room(here.rooms, r)
         self.guard()
         inputs.click(self.win, r.x, r.y)
         self.remember_pointer()
@@ -2666,10 +3008,13 @@ class Bot:
             self.runs_started += 1
             if str(asc).isdigit():
                 self.state.ascension = int(asc)
+            self.live.unseen_end()
             self.review_unreviewed()
+            self.live.new_run()
             self.state.new_run()  # a new deck from the start, not only when the floor number drops
             self.relic_slots, self.relic_end = -1, 0
             self.event_added = None
+            self.forget_rooms()
             self.say(f"  new run: tracked deck reset to the starter deck ({len(self.state.deck.cards)} cards)")
             self.log(kind="new_run", ascension=asc, version=VERSION, off=sorted(ideas.off))
             if self.single and self.mapping != "teammates":
@@ -2684,18 +3029,13 @@ class Bot:
             text = " ".join(l.text for l in lines)
             self.say(f"game over screen: {text[:120]}")
             won = bool(re.search(r"\bvictory\b", text, re.I))
-            if not self.state.reviewed:  # once per run, also when the bot is started again on this screen
+            if not self.state.reviewed and not self.state.review_tries:  # once per run, also when the bot is started again on this screen
                 self.log(kind="game_over", floor=self.state.floor, hp=self.state.hp, deck=len(self.state.deck.cards),
                          won=won, version=VERSION, off=sorted(ideas.off))
                 runlog.add(self.state, won)
             if self.use_llm and not self.state.reviewed:
                 # The user's rule: after every run (death or win) the LLM learns from the log.
-                self.state.reviewed = True
-                self.state.save()
-                try:
-                    review_last_run([d.name for d in self.state.deck.cards], self.state.build, won, say=self.say)
-                except Exception as e:  # a failed review never stops the bot
-                    self.say(f"review failed: {e}")
+                self.learn(won)
             if self.click_line(lines, W, H, list(GAME_OVER_BUTTONS)) is None:
                 self.guard()
                 inputs.click(self.win, 0.5, 0.9)  # most game-over screens go on with a click
@@ -2709,14 +3049,23 @@ class Bot:
         clicked through it): review it now, before its deck and build are reset."""
         if not self.use_llm or self.state.reviewed or self.state.floor < 2:
             return
-        self.state.reviewed = True
-        self.state.save()
         self.say(f"review: the run that ended on floor {self.state.floor} was not reviewed yet; reviewing it now")
-        try:
-            review_last_run([d.name for d in self.state.deck.cards], self.state.build, None, say=self.say,
-                            previous=previous)
-        except Exception as e:  # a failed review never stops the bot
-            self.say(f"review failed: {e}")
+        self.learn(None, previous)
+
+    def learn(self, won: bool | None, previous: bool = False):
+        """The review of the run that ended. It counts as done when it has come to its end: one that was cut off (the bot was
+        stopped for memory in its first seconds, 2026-12-29) is done again by the next bot, but only once."""
+        s = self.state
+        if s.review_tries < 2:
+            s.review_tries, s.review_at = s.review_tries + 1, time.time()
+            s.save()
+            try:
+                review_last_run([d.name for d in s.deck.cards], s.build, won, say=self.say, previous=previous, tell=self.live.lessons)
+            except Exception as e:  # a failed review never stops the bot
+                self.say(f"review failed: {e}")
+        s.reviewed, s.review_at = True, 0.0
+        s.save()
+        self.live.lessons(None)  # does nothing if they have been written
 
     def neow_step(self, img, W, H) -> bool:
         """Neow's starting choice. Its text is white on bright blue: read once as it is (keeps the coloured
@@ -2736,11 +3085,15 @@ class Bot:
         if len(opts_white) == len(opts):
             for o, w in zip(opts, opts_white):
                 o.text = f"{w.text} | {o.text}"
+        for o in opts:  # a curse can be misread ("ReceiveGreed", 2026-12-29: taken as if it were free gold)
+            known = cx.relic(o.title, o.text) if cx.available() else None
+            if known and known.get("text"):
+                o.text += f" | {known['text']}"
         (ROOT / "shots").mkdir(exist_ok=True)
         cv2.imwrite(str(ROOT / "shots" / time.strftime("neow_%H%M%S.png")), img)
         if not opts:
             return False
-        i, vals = best_option(opts, self.state.hp or 1, self.state.max_hp or 1)
+        i, vals = best_option(opts, self.state.hp or 1, self.state.max_hp or 1, rules=learned_rules())
         for o, (v, why) in zip(opts, vals):
             self.say(f"  Neow: {o.title}: {o.text} => {v} {why}")
         self.say(f"  Neow: take {opts[i].title}")
@@ -2748,6 +3101,9 @@ class Bot:
                  pick=opts[i].title, play=self.play)
         if not self.play:
             return False
+        self.live.relic([(o.title, o.text) for o in opts], "Neow", ("neow",), whole=True)
+        self.live.relic_made(opts[i].title, None, "rules")
+        self.live.offer_written = False
         self.track_event_card("Neow", opts[i])
         self.guard()
         inputs.click(self.win, opts[i].x, opts[i].y)
@@ -2783,6 +3139,7 @@ class Bot:
         if all(option_hp_cost(o.text) for o in opts):
             # Every option hurts: the way out has only a title (Abyssal Baths; run 12 bathed until it died).
             opts = read_options(lines, W, H, region, bare=True) or opts
+        self.live.event(title, story, opts)
         page = title, tuple((o.title, o.text) for o in opts)
         if self.event_clicks[0] != page:
             self.event_clicks = page, []
@@ -2797,7 +3154,7 @@ class Bot:
             opts = [o for o in opts if o not in deadly]
             if not opts:
                 raise Stuck(f"the only option read in {title} would kill the player")
-        i, vals = best_option(opts, self.state.hp or 1, self.state.max_hp or 1)
+        i, vals = best_option(opts, self.state.hp or 1, self.state.max_hp or 1, [d.name for d in self.state.deck.cards])
         for o, (v, why) in zip(opts, vals):
             self.say(f"  event {title}: {o.title}: {o.text} => {v} {why}")
         source, reason = "rules", ""
@@ -2814,6 +3171,7 @@ class Bot:
                  values=[v for v, _ in vals], pick=opts[i].title, source=source, reason=reason, play=self.play)
         if not self.play:
             return False
+        self.live.event_made(opts[i].title, reason, source, len(opts) == 1)
         self.event_clicks[1].append(opts[i].title)
         self.track_event_card(title, opts[i])
         self.state.notes.choice(self.state.floor, f"at {title} chose {opts[i].title}")
@@ -2829,7 +3187,7 @@ class Bot:
         """"Remove 2 Strikes. Add Ultimate Strike to your Deck.": the named card goes into the tracked deck, once
         also when the option has to be clicked again."""
         m = re.search(r"\bAdd\s+(?:an?\s+|(\d)\s+)?(?:additional\s+)?([A-Z][A-Za-z' !-]+?)\s+to\s+your\s+Deck", option.text) or (
-            CURSE_GIVEN.search(option.text))  # Sunken Treasury: "Gain 356 Gold. Receive Greed."
+            CURSE_GIVEN.search(option.text) or CARD_GIVEN.search(option.text))  # Sunken Treasury: "Gain 356 Gold. Receive Greed."
         what = (self.state.floor, title, option.title)
         if m and what != self.event_added:
             self.event_added = what
@@ -2838,9 +3196,17 @@ class Bot:
                 names = [clean_name(n) for n in names[0].split(" and ")]
             for n in names * int(m.group(1) or 1):
                 same = next((d for d in self.state.deck.cards if d.name == n), None)
-                self.state.add(n, *((same.kind, same.text, same.cost) if same else ("", "", None)))
+                self.state.add(n, *((same.kind, same.text, same.cost) if same else ("Quest" if n in QUESTS else "", "", None)))
             self.state.save()
             self.say(f"  deck: added {m.group(2)}")
+        gone = re.search(r"([A-Z][A-Za-z' !-]+?\+?)\s+is\s+removed\s+from\s+your\s+Deck", option.text)  # Slippery Bridge
+        if gone and self.event_removed != (self.state.floor, title, option.text):
+            self.event_removed = self.state.floor, title, option.text
+            card = next((d for d in self.state.deck.cards if same_card(d.name, gone.group(1))), None)
+            if card is not None:
+                self.state.deck.cards.remove(card)
+                self.state.save()
+                self.say(f"  deck: {card.name} is gone")
 
     def event_story(self, img, title: str) -> str:
         """The event's story text, between its title and the option boxes (right half). It is faint grey on
@@ -2875,8 +3241,27 @@ class Bot:
             last = sig
         return pages
 
+    def count_deck(self, img) -> int | None:
+        """The small number on the deck icon, read enlarged, on the map only. The look at the whole screen misses it there, so
+        in all runs of December 2026 the tracked deck was never put right, up to 3 cards short. Two sizes have to agree."""
+        floor, tries = self.counted
+        if floor == self.state.floor and tries >= 2:
+            return None
+        self.counted = self.state.floor, tries + 1 if floor == self.state.floor else 1
+        x0, x1, y0, y1 = DECK_COUNT
+        reads = [[int(t) for t, fx, fy in self.crop_read(img, x0, x1, y0, y1, scale)
+                  if re.fullmatch(r"\d{1,2}", t) and fx > 0.925 and fy > 0.035] for scale in DECK_COUNT_SCALES]
+        if any(len(r) != 1 for r in reads) or len({r[0] for r in reads}) != 1 or reads[0][0] < 3:
+            return None
+        self.counted = self.state.floor, 2
+        return reads[0][0]
+
     def sync_deck(self, screen_count: int) -> bool:
         """Open the deck view, read every card, and replace the tracked deck if the count matches."""
+        key = screen_count - len(self.state.deck.cards)  # the same card is missing after every new one, too (run 4 of 2026-12-29: 9 looks)
+        if self.unsynced.get(key, 0) >= 2:
+            return False  # looked twice already: it would cost seconds on every floor
+        self.unsynced = {**self.unsynced, key: self.unsynced.get(key, 0) + 1}
         self.say(f"deck: tracked {len(self.state.deck.cards)} cards, screen says {screen_count}; reading the deck view")
         for name in misread([c.name for c in self.state.deck.cards])[:max(0, len(self.state.deck.cards) - screen_count)]:
             self.state.deck.cards.remove(next(c for c in self.state.deck.cards if c.name == name))
@@ -2888,7 +3273,7 @@ class Bot:
         inputs.click(self.win, *DECK_ICON)
         self.remember_pointer()
         pause(1.2)
-        pages = self.read_grid_pages(min_name_y=0.21)  # names below the sort bar
+        pages = self.read_grid_pages(max_pages=12, min_name_y=0.21)  # names below the sort bar
         known = {c.name for c in self.state.deck.cards}
         for c in [c for page in pages for c in page]:
             c.name = settle_name(c.name, known)
@@ -2900,22 +3285,30 @@ class Bot:
         if not cards:
             self.say("  deck view: no cards read (it may not have opened); will try once more")
             return None
-        self.log(kind="deck_sync", read=names, screen_count=screen_count, tracked=len(self.state.deck.cards))
+        self.log(kind="deck_sync", read=names, pages=[[c.name for c in page] for page in pages], screen_count=screen_count, tracked=len(self.state.deck.cards))
         if len(cards) != screen_count:
             self.say(f"  deck view read {len(cards)} cards, not {screen_count}; tracked deck left as it was")
             return False
+        if "Unknown card" in names:
+            self.say("  deck view: a name was not read; tracked deck left as it was")
+            return False
         from .draft import DeckCard
         old = {c.name: c for c in self.state.deck.cards}
+        old_names = [c.name for c in self.state.deck.cards]
         self.state.deck.cards = [DeckCard(c.name, c.kind, c.text or (old[c.name].text if c.name in old else ""),
                                           old[c.name].cost if c.name in old else None) for c in cards]
         self.state.save()
-        self.say(f"  deck synced: {', '.join(names)}")
+        self.unsynced = {}
+        was = Counter(old_names)
+        self.say(f"  deck synced: {', '.join(names)}; new: {', '.join((Counter(names) - was).elements()) or 'none'}; "
+                 f"gone: {', '.join((was - Counter(names)).elements()) or 'none'}")
         return True
 
     # ---------- campfire
     def campfire_step(self, lines, W, H) -> bool:
         opts = campfire_options(lines, W, H)
         s = self.state
+        self.live.campfire(opts, lines, W, H)
         rest = should_rest(s.hp, s.max_hp) or "smith" not in opts
         why = "under 75%: heal" if rest else "upgrade: HP is fine"
         self.smith_card = None
@@ -2932,6 +3325,7 @@ class Bot:
                  card=self.smith_card, why=why)
         if not self.play or pick is None:
             return False
+        self.live.campfire_made(pick, s.hp, s.max_hp)
         self.guard()
         inputs.click(self.win, *opts[pick])
         self.remember_pointer()
@@ -2969,6 +3363,7 @@ class Bot:
             if name not in known and name.rstrip("+") not in known:
                 self.state.add(name, c.kind, c.text, None)  # a card the bot had not tracked (event, Neow, you)
                 self.say(f"  deck: added {name}, seen on the grid but not tracked")
+        self.live.upgrade(img, pages)
         best = None
         for cards, _ in pages:
             cards = [c for c in cards if c.name != "Unknown card"]
@@ -2988,6 +3383,7 @@ class Bot:
         self.log(kind="upgrade", card=card.name, score=round(score, 2), why=why, play=self.play)
         if not self.play:
             return False
+        self.live.upgrade_made(card.name, "llm" if why == "chosen by Qwen4" else "rules")
         if not self.choose_on_grid(card.name, "upgrade"):
             return False
         self.guard()
@@ -3001,6 +3397,17 @@ class Bot:
         self.state.save()
         pause(1.5)
         return True
+
+    def forget_rooms(self) -> None:
+        """A new run: what was counted by floor or act in the last one is over. A shop on floor 4 was passed by, because
+        the run before had finished its own on floor 4 (2026-12-29, 343 gold left)."""
+        self.shop_floor, self.shop_tries, self.shop_opens = -1, (-1, 0), 0
+        self.room_unfinished, self.grid_tries, self.grid_pick = (-1, 0), (-1, "", 0), None
+        self.unstick_before = (-1, [])
+        self.boss_looks = {}
+        self.counted, self.unsynced = (-1, 0), {}
+        self.loot_clicks = {}
+        self.card_skipped, self.event_seen, self.last_room = False, None, ""
 
     # ---------- shops
     def shop_step(self, kind, img, lines, W, H) -> None:
@@ -3022,7 +3429,9 @@ class Bot:
             self.say("shop: opening the wares")
             self.press(shopread.MERCHANT, 1.2)
             return
-        if self.buy_wares():
+        gone_through = self.buy_wares()
+        self.live.shop_done()
+        if gone_through:
             self.shop_floor = floor
             self.press(shopread.BACK, 1.0)
 
@@ -3053,7 +3462,8 @@ class Bot:
         st.gold = gold
         slots = belt_slots(img, st.ascension)
         run = sh.ShopRun(gold, st.deck, st.hp or 1, st.max_hp or 1, st.floor, st.build, st.build_floor,
-                         list(self.relics), len(filled_slots(img, st.ascension)), slots)
+                         self.relics_left(), len(filled_slots(img, st.ascension)), slots,
+                         st.act >= 3 and bool(st.route) and not any(r["kind"] in ("merchant", "shop") for r in st.route[st.route_pos:]))
         offered = {"card": [], "relic": [], "potion": [], "removal": []}
         for w in wares:
             if w.kind in ("relic", "potion"):
@@ -3075,6 +3485,7 @@ class Bot:
         for c in shop.cards:
             c.cost = c.cost if isinstance(c.cost, int) else None  # X or unplayable
         self.say(f"shop: {gold} gold; " + ", ".join(f"{w.name or 'removal'} {w.price}" for ws in offered.values() for w in ws))
+        self.live.shop(wares, gold, img)
         if wares[0].fake:
             self.say("  this is the Fake Merchant: at most two of his relics, if they are worth it")
             p = sh.plan_fakes(shop, run)
@@ -3088,6 +3499,7 @@ class Bot:
         self.say("  buy " + (", ".join(b.name + (f" ({b.target})" if b.target else "") for b in buys) or "nothing") + f" ({why})")
         self.log(kind="shop", floor=st.floor, gold=gold, offered=[w.__dict__ for ws in offered.values() for w in ws],
                  buys=[b.__dict__ for b in buys], why=why)
+        self.live.shop_made(buys, why)
         for b in buys:
             want = offered[b.kind][b.index]
             for look in range(3):  # one look can misread a name, a price or the gold (Inflame, run 11)
@@ -3174,6 +3586,7 @@ class Bot:
             st.gold = left
             self.say(f"  bought {w.name or 'the removal of ' + target} for {gold - left}; {left} gold left")
             self.log(kind="bought", ware=w.kind, name=w.name or target, paid=gold - left, gold=left)
+            self.live.bought(w.name or f"the removal of {target}", gold - left, left)
             st.notes.choice(st.floor, "bought " + (w.name or f"the removal of {target}"))
         st.save()
         return left is not None
@@ -3245,11 +3658,13 @@ class Bot:
 
     def hand_prompt_step(self, img, lines, W, H, prompt) -> bool:
         """A card asked to choose cards from the hand (upgrade, discard, exhaust): pick by the rules, confirm."""
-        if prompt.confirm:  # the preview is up: the card is chosen, confirm it
+        # "Confirm Card to Upgrade" with the card chosen: only the check mark is left. The same words can stand there with none
+        # chosen, and no check mark (Armaments, run 25, stuck for 20 minutes): if it had no effect, a card is chosen.
+        if prompt.confirm and self.prompt_tries % 2 == 0:
             self.say(f"  hand prompt: confirming the {prompt.action}")
             if not self.play:
                 return False
-            if self.prompt_tries >= 3:
+            if self.prompt_tries >= 4:
                 raise Stuck(f"the '{prompt.action}' confirm screen did not go away")
             self.prompt_tries += 1
             self.guard()
@@ -3279,7 +3694,7 @@ class Bot:
         self.log(kind="hand_prompt", action=prompt.action, picks=[hand[i].name for i, _ in picks], play=self.play)
         if not self.play or not picks:
             return False
-        if self.prompt_tries >= 2:
+        if self.prompt_tries >= (4 if prompt.confirm else 2):
             raise Stuck(f"the '{prompt.action}' prompt did not go away after choosing")
         self.prompt_tries += 1
         if prompt.action == "exhaust" and self.prompt_tries == 1:
@@ -3337,10 +3752,12 @@ class Bot:
                     if self.step():
                         if self.finished:
                             return
+                        self.live.stuck(self.last_stop or "a screen the bot cannot handle")
                         if self.try_unstick("the bot was about to stop: " + (self.last_stop or "a screen it cannot handle")):
                             continue
                         return
                 except Stuck as e:
+                    self.live.stuck(str(e))
                     if self.try_unstick(f"the bot was about to stop: {e}"):
                         continue
                     raise
@@ -3383,6 +3800,7 @@ class Bot:
             if kind != self.last_summary:
                 self.say("the game is paused; press Resume and the bot carries on")
                 self.last_summary = kind
+            self.live.look(kind, None, lines, H)
             self.idle_since = time.time()
             pause(1.0)
             return False
@@ -3395,6 +3813,10 @@ class Bot:
         else:
             self.floor_x = bar.floor_x
         note = self.state.see(bar)  # it also takes misread floors out of the bar
+        if note and note.startswith("new run"):
+            self.forget_rooms()
+            self.live.new_run()
+        self.live.look(kind, bar, lines, H)
         if self.play and kind not in ("main_menu", "mode_select", "char_select", "game_over"):
             if why := self.solo.look(bar, time.time()):
                 self.say("  " + why)
@@ -3402,10 +3824,12 @@ class Bot:
         pile = next((l.text for l in lines if l.center[1] / H > 0.9
                      and re.search(r"choose\s*(a|\d+)\s*cards?\s*to\s*(put|add|return|place)", l.text, re.I)), None)
         if pile and kind in ("combat", "unknown", "enemy_turn"):
+            self.live.choice_open()
             if self.pile_pick_step(img, lines, W, H, pile):
                 self.idle_since = time.time()
             return False
         if self.play and kind in ("combat", "unknown", "enemy_turn") and any(ANY_NUMBER.search(l.text) for l in lines):
+            self.live.choice_open()
             self.any_number_step(img, lines, W, H)
             self.idle_since = time.time()
             return False
@@ -3413,12 +3837,14 @@ class Bot:
         choice = (self.fight_choice_lines(lines, W, H) if self.play and self.fighting
                   and kind in ("combat", "enemy_turn", "unknown", "card_choice") else None)
         if choice is not None:
+            self.live.choice_open()
             self.fight_card_step(img, choice, W, H)
             self.idle_since = time.time()
             return False
         self.choice_tries = 0
         prompt = read_prompt(" ".join(l.text for l in lines if 0.08 < l.center[1] / H < 0.8))
         if prompt is not None and kind in ("combat", "unknown", "enemy_turn"):
+            self.live.choice_open()
             if self.hand_prompt_step(img, lines, W, H, prompt):
                 self.idle_since = time.time()
             return False
@@ -3445,10 +3871,12 @@ class Bot:
             self.minus.clear()
             self.eruption = giant.Eruption()
             self.watch = TurnWatch()
+            self.end_clicks = (None, 0)
             self.foresight = Foresight(cx.monster)
             self.intent_places.clear()
             self.doubts_checked.clear()
             self.statuses.unknown.clear()
+            self.told_powers.clear()
             self.slot_cache.clear()
             self.forget_texts()
         if note and note != self.last_note:
@@ -3514,6 +3942,11 @@ class Bot:
                 self.idle_since = time.time()
             pause(0.5)
             return False
+        if self.play and kind in ("unknown", "reward", "neow") and not self.fighting and (
+                (packs := read_packs(lines, W, H)) or pack_opened(lines, W, H)):
+            self.pack_step(packs)
+            self.idle_since = time.time()
+            return False
         if kind == "neow":
             sig = "neow|" + str(self.state.floor)
             if self.play or sig != self.last_summary:
@@ -3562,6 +3995,9 @@ class Bot:
                     self.combat_step(img, lines, W, H)
                 pause(0.5)
             return False
+        if kind == "map" and self.play and bar.deck_count is None:
+            bar.deck_count = self.count_deck(img)
+            self.live.deck(bar.deck_count)
         if (kind == "map" and self.play and bar.deck_count is not None
                 and bar.deck_count != len(self.state.deck.cards) and self.synced_floor != self.state.floor):
             ok = self.sync_deck(bar.deck_count)  # a pause mid-sync raises before the floor is marked: it retries
@@ -3619,6 +4055,7 @@ class Bot:
             btn = next((l for l in lines if l.text.strip().lower() == "proceed"), None)
             if btn is not None:
                 self.say("proceed")
+                self.live.did("clicked Proceed")
                 self.guard()
                 inputs.click(self.win, btn.center[0] / W, btn.center[1] / H)
                 self.remember_pointer()

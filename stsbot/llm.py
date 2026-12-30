@@ -32,6 +32,9 @@ CAREFUL_FOR = ()  # any of "fight" (elites, bosses), "pick", "route"; () is ligh
 CAREFUL_THINK = "high"  # Qwen4's own default level; Ollama 0.40.21 treats "medium" the same
 CAREFUL_TOKENS = 7000
 CAREFUL_TIMEOUT = 45.0
+# Without thinking: what Qwen4's makers recommend for it (recipes.vllm.ai/Qwen/Qwen4-35B-A3B). On 30 easier fight questions
+# (tools/ideasbench.py --settings, 2026-12-23) 0.9 s instead of 4.4 s, and no worse. Used with the switches "quick", "quickeasy".
+QUICK = {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "presence_penalty": 1.5}
 # One window size for every question: another size would make Ollama load the model again.
 OPTIONS = {"temperature": 0.2, "num_ctx": 16384, "num_predict": 400}
 
@@ -71,9 +74,10 @@ def _add_history(entry: dict):
 
 
 def ask(system: str, user: str, model: str | None = None, kind: str = "", options: dict | None = None,
-        images: list[str] | None = None, careful: bool = False) -> dict | None:
+        images: list[str] | None = None, careful: bool = False, quick: bool = False) -> dict | None:
     """Ask the model; the answer streams in (shown live on the dashboard) and is parsed as JSON at the end.
-    careful: think longer first; if that does not end in an answer, ask again with light thinking."""
+    careful: think longer first; if that does not end in an answer, ask again with light thinking.
+    quick: answer without thinking."""
     global busy
     model = model or MODEL  # the dashboard's choice, set at start (--model)
     t = time.time()
@@ -90,6 +94,8 @@ def ask(system: str, user: str, model: str | None = None, kind: str = "", option
             if tell:
                 tell(f"  no answer after {time.time() - t:.0f} s: asking again with light thinking")
         review = options and options.get("num_predict", 0) > OPTIONS["num_predict"]
+        if quick:
+            return _ask(system, user, model, kind, {**(options or OPTIONS), **QUICK}, images, False, 0, TIMEOUT)[0]
         room, limit = (REVIEW_THINK, REVIEW_TIMEOUT) if review else (THINK_TOKENS, TIMEOUT)
         return _ask(system, user, model, kind, options, images, THINK.get(model), room, limit)[0]
     finally:

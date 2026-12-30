@@ -1,0 +1,843 @@
+{
+ "fights": [
+  {
+   "seed": 7000,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash+",
+    "Barricade",
+    "Body Slam+",
+    "Shrug It Off+",
+    "Shrug It Off+",
+    "Impervious+",
+    "Taunt",
+    "Iron Wave+",
+    "True Grit+",
+    "Battle Trance",
+    "Flame Barrier",
+    "Uppercut"
+   ],
+   "foes": [
+    "Crusher",
+    "Rocket"
+   ],
+   "hp": 14,
+   "turn": 3,
+   "hand": 5
+  },
+  {
+   "seed": 7001,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash+",
+    "Inflame+",
+    "Demon Form",
+    "Twin Strike+",
+    "Pommel Strike+",
+    "Shrug It Off+",
+    "Shrug It Off",
+    "Impervious",
+    "Uppercut+",
+    "Bludgeon",
+    "Taunt+",
+    "Battle Trance"
+   ],
+   "foes": [
+    "Knowledge Demon"
+   ],
+   "hp": 32,
+   "turn": 3,
+   "hand": 5
+  },
+  {
+   "seed": 7003,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Whirlwind+",
+    "Thunderclap+",
+    "Inflame",
+    "Hemokinesis+",
+    "Breakthrough+",
+    "Offering",
+    "Shrug It Off+",
+    "Flame Barrier+",
+    "Pommel Strike",
+    "Bludgeon+"
+   ],
+   "foes": [
+    "Queen"
+   ],
+   "hp": 19,
+   "turn": 4,
+   "hand": 5
+  },
+  {
+   "seed": 7004,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash+",
+    "Inflame+",
+    "Demon Form",
+    "Twin Strike+",
+    "Pommel Strike+",
+    "Shrug It Off+",
+    "Shrug It Off",
+    "Impervious",
+    "Uppercut+",
+    "Bludgeon",
+    "Taunt+",
+    "Battle Trance"
+   ],
+   "foes": [
+    "Test Subject"
+   ],
+   "hp": 19,
+   "turn": 2,
+   "hand": 5
+  },
+  {
+   "seed": 7005,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash+",
+    "Barricade",
+    "Body Slam+",
+    "Shrug It Off+",
+    "Shrug It Off+",
+    "Impervious+",
+    "Taunt",
+    "Iron Wave+",
+    "True Grit+",
+    "Battle Trance",
+    "Flame Barrier",
+    "Uppercut"
+   ],
+   "foes": [
+    "Aeonglass"
+   ],
+   "hp": 45,
+   "turn": 3,
+   "hand": 5
+  },
+  {
+   "seed": 7006,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash+",
+    "Barricade",
+    "Body Slam+",
+    "Shrug It Off+",
+    "Shrug It Off+",
+    "Impervious+",
+    "Taunt",
+    "Iron Wave+",
+    "True Grit+",
+    "Battle Trance",
+    "Flame Barrier",
+    "Uppercut"
+   ],
+   "foes": [
+    "Entomancer"
+   ],
+   "hp": 13,
+   "turn": 4,
+   "hand": 5
+  },
+  {
+   "seed": 7007,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Whirlwind+",
+    "Thunderclap+",
+    "Inflame",
+    "Hemokinesis+",
+    "Breakthrough+",
+    "Offering",
+    "Shrug It Off+",
+    "Flame Barrier+",
+    "Pommel Strike",
+    "Bludgeon+"
+   ],
+   "foes": [
+    "Infested Prism"
+   ],
+   "hp": 35,
+   "turn": 3,
+   "hand": 5
+  },
+  {
+   "seed": 7009,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash+",
+    "Barricade",
+    "Body Slam+",
+    "Shrug It Off+",
+    "Shrug It Off+",
+    "Impervious+",
+    "Taunt",
+    "Iron Wave+",
+    "True Grit+",
+    "Battle Trance",
+    "Flame Barrier",
+    "Uppercut"
+   ],
+   "foes": [
+    "Soul Nexus"
+   ],
+   "hp": 39,
+   "turn": 4,
+   "hand": 5
+  },
+  {
+   "seed": 7016,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash+",
+    "Inflame+",
+    "Demon Form",
+    "Twin Strike+",
+    "Pommel Strike+",
+    "Shrug It Off+",
+    "Shrug It Off",
+    "Impervious",
+    "Uppercut+",
+    "Bludgeon",
+    "Taunt+",
+    "Battle Trance"
+   ],
+   "foes": [
+    "The Insatiable"
+   ],
+   "hp": 19,
+   "turn": 2,
+   "hand": 5
+  },
+  {
+   "seed": 7024,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Whirlwind+",
+    "Thunderclap+",
+    "Inflame",
+    "Hemokinesis+",
+    "Breakthrough+",
+    "Offering",
+    "Shrug It Off+",
+    "Flame Barrier+",
+    "Pommel Strike",
+    "Bludgeon+"
+   ],
+   "foes": [
+    "Flail Knight",
+    "Spectral Knight",
+    "Magi Knight"
+   ],
+   "hp": 36,
+   "turn": 2,
+   "hand": 5
+  },
+  {
+   "seed": 7025,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Whirlwind+",
+    "Thunderclap+",
+    "Inflame",
+    "Hemokinesis+",
+    "Breakthrough+",
+    "Offering",
+    "Shrug It Off+",
+    "Flame Barrier+",
+    "Pommel Strike",
+    "Bludgeon+"
+   ],
+   "foes": [
+    "Living Shield",
+    "Turret Operator"
+   ],
+   "hp": 20,
+   "turn": 2,
+   "hand": 5
+  },
+  {
+   "seed": 7026,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Whirlwind+",
+    "Thunderclap+",
+    "Inflame",
+    "Hemokinesis+",
+    "Breakthrough+",
+    "Offering",
+    "Shrug It Off+",
+    "Flame Barrier+",
+    "Pommel Strike",
+    "Bludgeon+"
+   ],
+   "foes": [
+    "Hunter Killer"
+   ],
+   "hp": 33,
+   "turn": 3,
+   "hand": 5
+  },
+  {
+   "seed": 7027,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash+",
+    "Barricade",
+    "Body Slam+",
+    "Shrug It Off+",
+    "Shrug It Off+",
+    "Impervious+",
+    "Taunt",
+    "Iron Wave+",
+    "True Grit+",
+    "Battle Trance",
+    "Flame Barrier",
+    "Uppercut"
+   ],
+   "foes": [
+    "Louse Progenitor"
+   ],
+   "hp": 45,
+   "turn": 1,
+   "hand": 5
+  },
+  {
+   "seed": 7050,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Whirlwind+",
+    "Thunderclap+",
+    "Inflame",
+    "Hemokinesis+",
+    "Breakthrough+",
+    "Offering",
+    "Shrug It Off+",
+    "Flame Barrier+",
+    "Pommel Strike",
+    "Bludgeon+"
+   ],
+   "foes": [
+    "Mecha Knight"
+   ],
+   "hp": 34,
+   "turn": 1,
+   "hand": 5
+  },
+  {
+   "seed": 7014,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash+",
+    "Inflame+",
+    "Demon Form",
+    "Twin Strike+",
+    "Pommel Strike+",
+    "Shrug It Off+",
+    "Shrug It Off",
+    "Impervious",
+    "Uppercut+",
+    "Bludgeon",
+    "Taunt+",
+    "Battle Trance"
+   ],
+   "foes": [
+    "Crusher",
+    "Rocket"
+   ],
+   "hp": 15,
+   "turn": 2,
+   "hand": 5
+  },
+  {
+   "seed": 7015,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash+",
+    "Inflame+",
+    "Demon Form",
+    "Twin Strike+",
+    "Pommel Strike+",
+    "Shrug It Off+",
+    "Shrug It Off",
+    "Impervious",
+    "Uppercut+",
+    "Bludgeon",
+    "Taunt+",
+    "Battle Trance"
+   ],
+   "foes": [
+    "Knowledge Demon"
+   ],
+   "hp": 23,
+   "turn": 5,
+   "hand": 5
+  },
+  {
+   "seed": 7017,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Whirlwind+",
+    "Thunderclap+",
+    "Inflame",
+    "Hemokinesis+",
+    "Breakthrough+",
+    "Offering",
+    "Shrug It Off+",
+    "Flame Barrier+",
+    "Pommel Strike",
+    "Bludgeon+"
+   ],
+   "foes": [
+    "Queen"
+   ],
+   "hp": 42,
+   "turn": 2,
+   "hand": 5
+  },
+  {
+   "seed": 7032,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash+",
+    "Barricade",
+    "Body Slam+",
+    "Shrug It Off+",
+    "Shrug It Off+",
+    "Impervious+",
+    "Taunt",
+    "Iron Wave+",
+    "True Grit+",
+    "Battle Trance",
+    "Flame Barrier",
+    "Uppercut"
+   ],
+   "foes": [
+    "Test Subject"
+   ],
+   "hp": 25,
+   "turn": 3,
+   "hand": 5
+  },
+  {
+   "seed": 7019,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash+",
+    "Inflame+",
+    "Demon Form",
+    "Twin Strike+",
+    "Pommel Strike+",
+    "Shrug It Off+",
+    "Shrug It Off",
+    "Impervious",
+    "Uppercut+",
+    "Bludgeon",
+    "Taunt+",
+    "Battle Trance"
+   ],
+   "foes": [
+    "Aeonglass"
+   ],
+   "hp": 28,
+   "turn": 5,
+   "hand": 5
+  },
+  {
+   "seed": 7020,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash+",
+    "Inflame+",
+    "Demon Form",
+    "Twin Strike+",
+    "Pommel Strike+",
+    "Shrug It Off+",
+    "Shrug It Off",
+    "Impervious",
+    "Uppercut+",
+    "Bludgeon",
+    "Taunt+",
+    "Battle Trance"
+   ],
+   "foes": [
+    "Entomancer"
+   ],
+   "hp": 13,
+   "turn": 2,
+   "hand": 5
+  },
+  {
+   "seed": 7035,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Whirlwind+",
+    "Thunderclap+",
+    "Inflame",
+    "Hemokinesis+",
+    "Breakthrough+",
+    "Offering",
+    "Shrug It Off+",
+    "Flame Barrier+",
+    "Pommel Strike",
+    "Bludgeon+"
+   ],
+   "foes": [
+    "Infested Prism"
+   ],
+   "hp": 28,
+   "turn": 4,
+   "hand": 5
+  },
+  {
+   "seed": 7023,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash+",
+    "Barricade",
+    "Body Slam+",
+    "Shrug It Off+",
+    "Shrug It Off+",
+    "Impervious+",
+    "Taunt",
+    "Iron Wave+",
+    "True Grit+",
+    "Battle Trance",
+    "Flame Barrier",
+    "Uppercut"
+   ],
+   "foes": [
+    "Soul Nexus"
+   ],
+   "hp": 45,
+   "turn": 4,
+   "hand": 5
+  },
+  {
+   "seed": 7030,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash+",
+    "Inflame+",
+    "Demon Form",
+    "Twin Strike+",
+    "Pommel Strike+",
+    "Shrug It Off+",
+    "Shrug It Off",
+    "Impervious",
+    "Uppercut+",
+    "Bludgeon",
+    "Taunt+",
+    "Battle Trance"
+   ],
+   "foes": [
+    "The Insatiable"
+   ],
+   "hp": 32,
+   "turn": 1,
+   "hand": 5
+  },
+  {
+   "seed": 7038,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash+",
+    "Barricade",
+    "Body Slam+",
+    "Shrug It Off+",
+    "Shrug It Off+",
+    "Impervious+",
+    "Taunt",
+    "Iron Wave+",
+    "True Grit+",
+    "Battle Trance",
+    "Flame Barrier",
+    "Uppercut"
+   ],
+   "foes": [
+    "Flail Knight",
+    "Spectral Knight",
+    "Magi Knight"
+   ],
+   "hp": 15,
+   "turn": 3,
+   "hand": 5
+  },
+  {
+   "seed": 7095,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Whirlwind+",
+    "Thunderclap+",
+    "Inflame",
+    "Hemokinesis+",
+    "Breakthrough+",
+    "Offering",
+    "Shrug It Off+",
+    "Flame Barrier+",
+    "Pommel Strike",
+    "Bludgeon+"
+   ],
+   "foes": [
+    "Living Shield",
+    "Turret Operator"
+   ],
+   "hp": 41,
+   "turn": 1,
+   "hand": 5
+  },
+  {
+   "seed": 7054,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash+",
+    "Barricade",
+    "Body Slam+",
+    "Shrug It Off+",
+    "Shrug It Off+",
+    "Impervious+",
+    "Taunt",
+    "Iron Wave+",
+    "True Grit+",
+    "Battle Trance",
+    "Flame Barrier",
+    "Uppercut"
+   ],
+   "foes": [
+    "Hunter Killer"
+   ],
+   "hp": 14,
+   "turn": 5,
+   "hand": 5
+  },
+  {
+   "seed": 7041,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash+",
+    "Barricade",
+    "Body Slam+",
+    "Shrug It Off+",
+    "Shrug It Off+",
+    "Impervious+",
+    "Taunt",
+    "Iron Wave+",
+    "True Grit+",
+    "Battle Trance",
+    "Flame Barrier",
+    "Uppercut"
+   ],
+   "foes": [
+    "Louse Progenitor"
+   ],
+   "hp": 16,
+   "turn": 1,
+   "hand": 5
+  },
+  {
+   "seed": 7106,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash+",
+    "Barricade",
+    "Body Slam+",
+    "Shrug It Off+",
+    "Shrug It Off+",
+    "Impervious+",
+    "Taunt",
+    "Iron Wave+",
+    "True Grit+",
+    "Battle Trance",
+    "Flame Barrier",
+    "Uppercut"
+   ],
+   "foes": [
+    "Mecha Knight"
+   ],
+   "hp": 43,
+   "turn": 4,
+   "hand": 5
+  },
+  {
+   "seed": 7028,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash",
+    "Whirlwind+",
+    "Thunderclap+",
+    "Inflame",
+    "Hemokinesis+",
+    "Breakthrough+",
+    "Offering",
+    "Shrug It Off+",
+    "Flame Barrier+",
+    "Pommel Strike",
+    "Bludgeon+"
+   ],
+   "foes": [
+    "Crusher",
+    "Rocket"
+   ],
+   "hp": 39,
+   "turn": 2,
+   "hand": 5
+  },
+  {
+   "seed": 7029,
+   "deck": [
+    "Strike",
+    "Strike",
+    "Defend",
+    "Defend",
+    "Defend",
+    "Bash+",
+    "Barricade",
+    "Body Slam+",
+    "Shrug It Off+",
+    "Shrug It Off+",
+    "Impervious+",
+    "Taunt",
+    "Iron Wave+",
+    "True Grit+",
+    "Battle Trance",
+    "Flame Barrier",
+    "Uppercut"
+   ],
+   "foes": [
+    "Knowledge Demon"
+   ],
+   "hp": 37,
+   "turn": 5,
+   "hand": 5
+  }
+ ]
+}

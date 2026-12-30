@@ -8,6 +8,7 @@ Four kinds of mistakes can be proven without asking the LLM, and are:
 - a build told to skip one of its own key cards, or a card called a core card of a build that does not list it:
   from the build guides.
 Also from the log: how the bot died (death), as the LLM once missed that a boss at 0 HP exploded.
+- a fight said to have cost less HP than it did: from the fights of the run in the log,
 - damage on the first turns against an enemy that is asleep then (the review wrote that after runs 9 and 14).
 Everything else (is the advice any good?) is not checked.
 """
@@ -42,6 +43,8 @@ CONDITION = re.compile(r"\b(?:until|before|unless|without|only|if|when|once|whil
 class Facts:
     """What the logs say about event options: name -> [(event title, text)]."""
     options: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
+    # the fights of the run that a review is about: (floor, enemy names, HP lost as review.hp_losses gives it)
+    fights: list[tuple[int | None, list[str], list[int]]] = field(default_factory=list)
 
 
 def real_options(event: dict) -> list[tuple[str, str]]:
@@ -147,9 +150,30 @@ def _sleep_problems(text: str) -> list[str]:
     return []
 
 
+COST = re.compile(r"\bcost(?:s|ing)?\s+(?:(?:it|you|the bot)\s+)?(?:(?:only|just|about)\s+)?(\d+)\b(?!\s*(?:energy|gold|cards?|max)|[-\u2013/])", re.I)
+FLOOR = re.compile(r"\bfloors?[ -](\d+)", re.I)
+HP_NEAR = 3  # numbers this close count as the same
+
+
+def _loss_problems(text: str, f: Facts) -> list[str]:
+    out, start = [], 0
+    for m in COST.finditer(text):
+        part, start = text[start:m.start()], m.end()
+        if re.search(r"\bturns?\b", part + text[m.end():m.end() + 15], re.I):
+            continue  # one turn's loss, not the fight's
+        said, floors = int(m.group(1)), {int(x) for x in FLOOR.findall(part)}
+        for name in dict.fromkeys(n for _, names, _ in f.fights for n in names if n.lower() in part.lower()):
+            of = [(fl, lost) for fl, names, lost in f.fights if name in names and lost]
+            of = [x for x in of if x[0] in floors] or of
+            if of and all(lost[0] > said + HP_NEAR and not any(abs(x - said) <= HP_NEAR for x in lost) for _, lost in of):
+                out.append(f"the fight against {name}" + (f" on floor {of[-1][0]}" if of[-1][0] else "")
+                           + f" cost {of[-1][1][0]} HP, not {said}")
+    return out
+
+
 def problems(text: str, f: Facts, build: str | None = None) -> list[str]:
     """What is provably wrong in this statement; [] if nothing is."""
-    return _event_problems(text, f) + _kind_problems(text) + _guide_problems(text, build) + _sleep_problems(text)
+    return _event_problems(text, f) + _kind_problems(text) + _guide_problems(text, build) + _sleep_problems(text) + _loss_problems(text, f)
 
 
 # ---------- how the bot died
@@ -178,7 +202,7 @@ def death(states: list[tuple[str, str]], names: list[str], floor=None) -> Death 
     names = list(dict.fromkeys(names))
     who = ", ".join(names) or "the enemies"
     head = f"How it died (certain, from the log{f', floor {floor}' if floor else ''}): the enemy turn after turn {turn} took the last {hp} HP"
-    end = f" The bot had {block} block and {energy} energy unspent."
+    end = f" The bot had {block} block and " + (f"{energy} energy unspent." if energy else "had spent all its energy.")
     seen = [e for _, e, _ in read if ENEMY_HP.search(e)]
     empty = 0
     for _, e, _ in reversed(read):

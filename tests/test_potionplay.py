@@ -3,11 +3,12 @@
 
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import numpy as np
 
-from stsbot import bot as botmod
+from stsbot import ideas, bot as botmod
 from stsbot import brain, llm, potions
 from stsbot import run as runmod
 from stsbot.bot import Bot
@@ -55,13 +56,14 @@ POWER = ("Power Potion", "Choose 1 of 3 random Power cards to add into your Hand
 answers, prompts = [], []
 
 
-def fake_ask(system, user, model=None, kind="", careful=False):
+def fake_ask(system, user, model=None, kind="", careful=False, quick=False):
     llm.last.update(seconds=0.0, error="", raw="")
     prompts.append((system, user))
     return answers.pop(0) if answers else None
 
 
 llm.ask = fake_ask
+ideas.off |= {"quickeasy", "quick"}  # the questions here are thought about
 
 
 def ask(*replies, held=(FIRE, BLOCK), reason="elite", nudge=False, c=None):
@@ -135,7 +137,7 @@ class Game:
     def slot_at(self, fx, fy):
         return next((i for i in self.belt if abs(fx - slot_x(i)) < 0.012), None) if fy < 0.07 else None
 
-    def click(self, win, fx, fy):
+    def click(self, win, fx, fy, right=False):
         i = self.slot_at(fx, fy)
         if i is not None:
             self.menu = i
@@ -281,6 +283,32 @@ b = make_bot(g, use_llm=True)
 answers[:] = [None]
 check("full belt and no answer from the LLM: the rules spend one", turn(b, g, fight())[0][0] in ("throw", "drink"), True)
 
+g = Game([SWIFT, BLOCK, FIRE])
+b = make_bot(g, use_llm=True)
+quicks = []
+
+
+def late_ask(system, user, kind="", careful=False, quick=False):
+    quicks.append(quick)
+    llm.last.update(seconds=1.0 if quick else 60.0, error="" if quick else "no answer: took too long", raw="")
+    return {"plan": [{"card": "Strike", "target": 1}], "reason": "r"} if quick else None
+
+
+llm.ask = late_ask
+first = turn(b, g, fight())[0][0]
+rec = [r for r in b.logged if r["kind"] == "llm_potion"]
+check("out of time, then a potion: the wait is in the log", (first in ("throw", "drink"), [(r["seconds"], r["error"][:9]) for r in rec]),
+      (True, [(60.0, "no answer")]))
+turn(b, g, fight())
+check("the rest of that turn is asked without thinking", (quicks[0], set(quicks[1:])), (False, {True}))
+for _ in range(2):  # nothing left to play: the turn ends
+    turn(b, g, fight(energy=0))
+quicks.clear()
+turn(b, g, fight(turn=2))
+check("the next turn is thought about again", quicks[0], False)
+llm.last.update(seconds=0.0, error="")
+llm.ask = fake_ask
+
 
 # ---------- cards to choose from in a fight
 def line(fx, fy, text, w=0.06):
@@ -309,6 +337,53 @@ for title in (True, False):
           (g.log[-1], len(b.state.deck.cards) - deck), (("pick", 0.5), 0))
 b.fighting, b.choice_until = False, 0.0
 check("outside a fight nothing is taken for that screen", b.fight_choice_lines([line(0.5, 0.2, "Choose a card to Exhaust.")], W, H), None)
+
+# Seeker Strike shows 3 cards too; the bot clicked End Turn over them for two and a half hours (2026-12-29)
+b.fighting = True
+seeker = Card("Seeker Strike", 1, 0.5, 0.8)
+seeker.effects = effects_for("Seeker Strike", "Deal 9 damage. Choose 1 of 3 cards in your Draw Pile to add into your Hand.", "Attack")
+two = [l for l in choice_screen(None) if l.center[0] / W < 0.6]  # three are recognized without being announced
+shown = [b.fight_choice_lines(two, W, H) is not None]
+b.expect_choice(seeker)
+shown.append(b.fight_choice_lines(two, W, H) is not None)
+check("a card that lets choose: its cards are looked for", shown, [False, True])
+b.choice_until = 0.0
+check("three cards side by side in a fight need no title (Hellraiser played Seeker Strike)",
+      b.fight_choice_lines(choice_screen(None), W, H) is not None, True)
+b.fighting = False
+check("outside a fight they do", b.fight_choice_lines(choice_screen(None), W, H), None)
+b.fighting = True
+check("its title at the bottom is enough",
+      b.fight_choice_lines(two + [line(0.5, 0.963, "Select a card to put in your Hand.")], W, H) is not None, True)
+b.choice_until, b.end_clicks, stuck = 0.0, (None, 0), None
+here = fight()
+for n in range(1, 9):
+    try:
+        b.end_turn(here)
+    except botmod.Stuck:
+        stuck = n
+        break
+    if n == 2:
+        early = b.choice_until
+check("a turn that does not end: look for cards to choose, then stuck", (early, b.choice_until > 0, stuck), (0.0, True, botmod.MOST_ENDS + 1))
+
+
+def ended_then_choice(until, label):
+    """The turn the bot thinks it is in, after End Turn, a choice of cards and the next look at the fight."""
+    b = make_bot(Game([]), use_llm=False, room="elite")
+    b.fighting = True
+    first, after = fight(turn=1, energy=0), fight(turn=2, energy=3)
+    b.watch.see(first)
+    b.end_turn(first)
+    b.choice_until = until
+    b.choice_tries = 0
+    b.fight_card_step(None, choice_screen(True)[1:] + [line(0.9, 0.82, label)], W, H)
+    return b.watch.ended is not None and (b.watch.see(after), b.watch.turn)[1]
+
+
+check("a choice right after a real End Turn belongs to the next turn (Frog Knight, 2026-12-29)",
+      (ended_then_choice(0.0, "End Turn"), ended_then_choice(time.time() + 9, "End Turn 2")), (2, 2))
+check("one that the bot's own card opened: End Turn went nowhere", ended_then_choice(time.time() + 9, "End Turn 1"), False)
 
 
 # ---------- a potion reward with a full belt

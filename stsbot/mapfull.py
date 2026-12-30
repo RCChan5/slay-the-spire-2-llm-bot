@@ -11,8 +11,11 @@ shows (the player's position) and goes up; map coordinates are relative to that 
 scrolled at any moment is worked out by matching the rooms on screen against the rooms already read
 (view_offset), so a short last step at the top of the map does not throw positions off.
 
-Drawing uses the map pen (right-drag), which draws red in single player, segment by segment, scrolling
-when the next room is off screen.
+The whole map is read once per act. A new plan later in the act takes that reading and looks only at the screen
+that is open (from_saved): reading again scrolled up and down for up to 50 seconds after every elite (2026-12-29).
+
+Drawing uses the map pen (right-drag), which draws red in single player. Only the part of the route on screen is
+drawn; the line grows as the player walks up, so drawing never scrolls.
 """
 
 from __future__ import annotations
@@ -112,14 +115,7 @@ def build(frames: list[np.ndarray], offsets: list[float], min_path: float = 0.3)
             else:
                 r.visited = rooms[match].visited
                 seen_in[match].append((f, r))
-    # Rows: rooms within ROW_GAP of each other in map y, bottom first (largest y first).
-    order = sorted(range(len(rooms)), key=lambda i: -rooms[i].y)
-    rows: list[list[int]] = []
-    for i in order:
-        if rows and abs(rooms[rows[-1][0]].y - rooms[i].y) < ROW_GAP:
-            rows[-1].append(i)
-        else:
-            rows.append([i])
+    rows = rows_of(rooms)
     # Paths between neighbouring rows, read on a screen showing both rooms.
     for lo, hi in zip(rows, rows[1:]):
         for i in lo:
@@ -131,6 +127,57 @@ def build(frames: list[np.ndarray], offsets: list[float], min_path: float = 0.3)
                 if any(path_dots(frames[f], a, b) >= min_path for f, a, b in both):
                     rooms[i].up.append(j)
     return FullMap(rooms, rows, list(offsets))
+
+
+def rows_of(rooms: list[Room]) -> list[list[int]]:
+    """Rooms within ROW_GAP of each other in map y, bottom row first (largest y first)."""
+    order = sorted(range(len(rooms)), key=lambda i: -rooms[i].y)
+    rows: list[list[int]] = []
+    for i in order:
+        if rows and abs(rooms[rows[-1][0]].y - rooms[i].y) < ROW_GAP:
+            rows[-1].append(i)
+        else:
+            rows.append([i])
+    return rows
+
+
+def to_save(fm: FullMap) -> list[list]:
+    """The map as it is kept in the run's file: [kind, x, y, rooms above it that a path leads to]."""
+    return [[r.kind, r.x, r.y, list(r.up)] for r in fm.rooms]
+
+
+def from_saved(saved: list, here: list[Room], off: float | None) -> FullMap | None:
+    """The act's map as it was read before, with what the open screen (its rooms, and how far it is scrolled) shows as
+    visited and reachable now. None if it has no paths (saved by an older version) or does not fit the screen."""
+    if off is None or not saved or any(len(q) < 4 for q in saved):
+        return None
+    fm = FullMap([Room(k, x, y, 1.0, up=list(up)) for k, x, y, up in saved], [])
+    fm.rows = rows_of(fm.rooms)
+    seen = [r for r in here if VIEW_Y0 < r.y < VIEW_Y1]
+    fits = 0
+    for r in seen:  # by place alone: a visited ? room may be drawn as what it was
+        q = next((q for q in fm.rooms if abs(q.x - r.x) < 0.025 and abs(q.y + off - r.y) < 0.04), None)
+        if q is not None:
+            fits += 1
+            q.visited, q.reachable = r.visited, r.reachable
+    return fm if fits >= 2 and fits >= 0.7 * len(seen) else None
+
+
+def steps_to(y: float) -> int:
+    """Scroll steps that bring a room from this height on screen into view: positive up the map, negative down."""
+    if y < 0.2:
+        return int(np.ceil((0.2 - y) / STEP))
+    if y > 0.97:
+        return -int(np.ceil((y - VIEW_Y1) / STEP))
+    return 0
+
+
+def to_bottom(win, inputs, grab, moved=None):
+    """To the bottom of the map. One step first: a fresh map mostly opens there, and then nothing moves."""
+    before = grab(win)
+    scroll_by(win, inputs, -1, moved=moved)
+    if not same_view(before, grab(win)):
+        scroll_by(win, inputs, -MAX_STEPS, moved=moved)
 
 
 def scroll_by(win, inputs, steps: int, settle: float = 0.5, moved=None):
@@ -161,30 +208,20 @@ def view_offset(img: np.ndarray, known: list[tuple[str, float, float]]) -> float
     return float(np.median(support))
 
 
-def draw_route(win, inputs, fm: FullMap, route: list[int], start: tuple[float, float] | None = None,
-               guard=None, after_stroke=None, clear: bool = True, step_time: float = 0.012, grab=None) -> int:
-    """Draw a red line through the rooms of the route (bottom to top), scrolling up as needed from the
-    current view. `start` is an optional point in map coordinates to begin at (the room the player stands
-    on). With `grab`, the scroll is checked against the rooms on screen after every step. Returns segments
-    drawn; scrolls back down to about where it started."""
+def draw_route(win, inputs, pts: list[tuple[float, float]], off: float, guard=None, after_stroke=None,
+               clear: bool = True, step_time: float = 0.012) -> int:
+    """Draw a red line through these points (map coordinates, bottom to top) as far as they are on screen, with the
+    map scrolled by `off`. Never scrolls. Returns the number of segments drawn."""
     if clear:
         inputs.click(win, *CLEAR_BUTTON)  # old route lines (and pictures) go
         if after_stroke:
             after_stroke()
         pause(0.4)
-    pts = ([start] if start else []) + [(fm.rooms[i].x, fm.rooms[i].y) for i in route]
-    known = [(r.kind, r.x, r.y) for r in fm.rooms]
-    off = (view_offset(grab(win), known) if grab else None)
-    off = 0.0 if off is None else off
-    steps, drawn = 0, 0
+    drawn = 0
     for (ax, ay), (bx, by) in zip(pts, pts[1:]):
-        # Scroll up until both ends of the segment are on screen.
-        while by + off < VIEW_Y0 + 0.03 and steps < MAX_STEPS:
-            steps += 1
-            scroll_by(win, inputs, 1, 0.45, after_stroke)
-            seen = view_offset(grab(win), known) if grab else None
-            off = seen if seen is not None else off + STEP
         sa, sb = ay + off, by + off
+        if sb < VIEW_Y0 or sb > 0.97:
+            break
         if sa > 0.97:  # the start fell off the bottom: begin the segment at the screen edge
             t = (sa - 0.97) / max(1e-6, sa - sb)
             ax, sa = ax + (bx - ax) * t, 0.97
@@ -196,7 +233,6 @@ def draw_route(win, inputs, fm: FullMap, route: list[int], start: tuple[float, f
         if after_stroke:
             after_stroke()
         drawn += 1
-    scroll_by(win, inputs, -steps, moved=after_stroke)
     return drawn
 
 
