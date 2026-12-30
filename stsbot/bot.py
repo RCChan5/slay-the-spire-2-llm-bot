@@ -33,7 +33,7 @@ from .cardtext import derive
 from .ocr import Ocr
 from .draft import choose, too_thin
 from .mapdraw import IMAGES, draw_on_map, pick_picture
-from .mapread import ancient_point, find_rooms, boss_point, read_map
+from .mapread import ANCIENT, ancient_point, find_rooms, boss_point, read_map
 from . import pause as waits
 from .pause import pause
 from .planner import Action, describe, hp_cost, plan_turn
@@ -2376,6 +2376,13 @@ class Bot:
             acted = self.follow_teammates(m)
             if acted is not None:
                 return acted
+        if self.play and m.current is None and any(r.reachable for r in m.rooms):
+            # The resting mouse lies on the map, and the room under it is drawn dark, as if it could be entered: the
+            # Ancient below was never visited (start of act 3, 2026-12-30). Look again without the mouse.
+            self.move(*shopread.PARK)
+            pause(0.4)
+            img = self.frame()
+            m = read_map(img)
         if self.play and not any(r.reachable for r in m.rooms):
             for _ in range(3):  # rooms that can be entered pulse, and one look can miss them
                 pause(0.35)
@@ -2411,6 +2418,16 @@ class Bot:
                 self.log(kind="map", choice="back to the room", play=self.play)
                 self.press(shopread.BACK, 2.5)
                 return True
+            low = max((r.y for r in m.rooms), default=0.45) + 0.06
+            if none and m.current is None and low > 0.8 and (not s.route or s.route_pos >= len(s.route)):
+                self.say("map: a new act, but the map is not at its bottom, where the Ancient stands; scrolling down")
+                mapfull.to_bottom(self.win, inputs, lambda win: self.frame(), moved=self.remember_pointer)
+                self.move(*shopread.PARK)
+                pause(0.4)
+                img = self.frame()
+                m = read_map(img)
+                none = not any(r.reachable for r in m.rooms)
+                low = max((r.y for r in m.rooms), default=0.45) + 0.06
             ancient = None
             for _ in range(6 if none and m.current is None else 0):  # it pulses too, and at its largest it can be missed
                 ancient = ancient_point(img, m.rooms)
@@ -2418,7 +2435,6 @@ class Bot:
                     break
                 pause(0.3)
                 img = self.frame()
-            low = max((r.y for r in m.rooms), default=0.45) + 0.06
             if none and m.current is None and ancient is None and low <= 0.8:  # rooms further down: the act has begun
                 # Nothing is open and the bot is in no room: no route can start here. (Run 11 planned one 12 times.)
                 self.no_start += 1
@@ -2429,7 +2445,7 @@ class Bot:
                 if self.no_start > 3:
                     self.no_start = 0
                     raise Stuck("no room on the map is open, and none reads as the current one")
-                ancient = 0.5, (low + 0.93) / 2  # where it stands
+                ancient = ANCIENT
             else:
                 self.no_start = 0
             if ancient is not None:
