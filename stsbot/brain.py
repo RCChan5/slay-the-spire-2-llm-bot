@@ -23,7 +23,7 @@ from .review import learned_rules
 from . import giant, ideas, llm
 from .cards import parse
 from .events import QUESTS, curses_in, gives_up, hidden
-from .lookahead import hand_stays, power_first
+from .lookahead import hand_stays, long_and_early, power_first
 from .planner import BEHIND, WITHER_EVERY, Action, Plan, describe, hp_cost, plan_with
 from .screen import Combat
 from . import shop as sh
@@ -400,7 +400,12 @@ def _enemy_lines(c: Combat, names: list[str]) -> list[str]:
             out.append(eruption)
         if e.doubt:
             out.append(f"   NO NUMBER COULD BE READ, but {e.doubt}: count on this attack and block it.")
-        if e.coming:
+        if e.after_stun:
+            vulnerable = "terror" in e.after_stun.lower()
+            out.append(f"   {e.after_stun.upper()} NOW: it does not attack this turn, so do not block it. "
+                       + ("From next turn on you are Vulnerable for the rest of the fight and its attacks hit for 24 to 33: "
+                          if vulnerable else "") + "spend everything on damage and Powers now.")
+        if e.coming and "terror" not in e.after_stun.lower():  # that one names the plain number, without Vigor and Vulnerable
             out.append(f"   its next turn after this one: {e.coming}")
         known = cx.monster_line(name) if name != "enemy" else ""
         if known:
@@ -501,9 +506,12 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
     # Ollama keeps a question only as far as the next one begins with the same words.
     lines = same[1:] + [""] * bool(same) + lines if ideas.on("order") else lines + same
     at = len(lines)
+    back = sum(e.hp > 0 and ("Reattach" in e.statuses or "decimillipede" in n.lower()) for e, n in zip(c.enemies, names))
     for p in options if incoming else []:
         d = describe(c, p)
         m = re.search(r"kill (\d+), take (\d+) of", d)
+        if m and int(m.group(1)) < back:  # a part killed alone comes back with 25 HP: the simulator weighs that better (run 10 of 2026-12-30)
+            continue
         if m and int(m.group(1)) > 0 and int(m.group(2)) < incoming:
             lines += ["", f"A kill this turn stops attacks: '{d}' takes {m.group(2)} instead of {incoming}. "
                           "Prefer the kill over blocking (rule 1)."]
@@ -513,7 +521,11 @@ def fight_prompt(c: Combat, options: list[Plan], names: list[str], relics: list[
                       "cost the least HP in the end, also where it takes a little more damage now:"]
     else:
         lines += ["", "Simulator's best orders:"]
-    for k, p in enumerate(options[:4], 1):
+    shown = list(options[:4])
+    powers = [p for p in options if any(c.hand[a.card].effects and c.hand[a.card].effects.kind == "Power" for a in p.actions)]
+    if powers and long_and_early(c) and not any(p is q for p in powers for q in shown):
+        shown.append(powers[0])  # the user's rule is about Powers: Demon Form was compared, but its price was not shown (runs 8 and 11)
+    for k, p in enumerate(shown, 1):
         lines.append(f"{k}. {describe(c, p)}" + (f": {p.ahead}" if p.ahead else ""))
     return "\n".join(with_notes(lines, at, notes))
 
@@ -871,6 +883,14 @@ def block_build_note(offers, deck, build: str, committed_at: int | None) -> str:
     return ""
 
 
+def act_over(floor: int) -> str:
+    """At the reward of an act's boss: Offering was refused at 20 HP "before the Matriarch", who was dead (2026-12-30)."""
+    if floor not in (17, 33):
+        return ""
+    return (f" The boss of act {1 if floor == 17 else 2} is already beaten, and the next act begins with healing: choose for the "
+            "whole next act, not by the HP left now.")
+
+
 def pick_prompt(offers, deck, floor: int, build: str, committed_at: int | None, can_skip: bool, hp: int, max_hp: int,
                 relics: list[str] = (), notes: list[str] = ()) -> str:
     guide = guide_for(build, committed_at, deck)
@@ -878,7 +898,7 @@ def pick_prompt(offers, deck, floor: int, build: str, committed_at: int | None, 
     rules = rules_for(build, committed_at, "cards")
     if rules:
         guide += "\n\nRules learned from past runs (follow them):\n" + "\n".join(f"- {r}" for r in rules)
-    lines = [guide, "", f"Floor {floor}. HP {hp}/{max_hp}.",
+    lines = [guide, "", f"Floor {floor}. HP {hp}/{max_hp}." + act_over(floor),
              f"Current build: {build}" + (f" (committed on floor {committed_at}; stick to it)" if committed_at
                                           and build_pieces(build, deck) > 0 else
                                           " (committed, but the deck has no card of it: you may change it)"

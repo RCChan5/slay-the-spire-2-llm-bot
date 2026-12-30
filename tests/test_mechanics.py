@@ -158,6 +158,22 @@ fs = Foresight(lambda n: EEL)
 fs.look(1, [Seen("eel", 250, 200, 17)], 50, 0)
 check("the attack shown before the stun is not expected any more",
       (fs.look(1, [Seen("eel", 250, 140, stunned=True)], 50, 0), fs.states(0)), ({}, {"STUN_MOVE"}))
+TERROR = monster("Terror Eel", powers=[("Shriek", 70)], moves=[{"id": "CRASH", "name": "CRASH", "damage": 16, "intents": ["SingleAttack"]},
+    {**gives("TERROR_MOVE", "Vulnerable", 99, "player"), "name": "TERROR", "intents": ["Debuff"]}],
+    order={"initial": "CRASH", "states": {"CRASH": {"type": "move", "next": "CRASH"}, "STUN_MOVE": {"type": "move", "next": "TERROR_MOVE"},
+                                          "TERROR_MOVE": {"type": "move", "next": "CRASH"}}})
+fs = Foresight(lambda n: TERROR)
+said = [fs.look(t, [Seen("Terror Eel", 140, hp, dmg, stunned=t == 2 and not dmg)], 50, 0) for t, hp, dmg in
+        ((1, 140, 16), (2, 85, 16), (2, 61, 0), (3, 61, 9), (3, 55, 9), (4, 55, 33))]
+check("after the stunned turn the number near the eel is no attack; the turn after it is",
+      [[(d.damage, d.move, d.source) for d in x.values()] for x in said], [[], [], [], [(0, "TERROR", "stun")], [(0, "TERROR", "stun")], []])
+fs = Foresight(lambda n: TERROR)
+for t, dmg, more in ((1, 16, 0), (2, 33, 6), (3, 16, 0)):
+    fs.look(t, [Seen("Terror Eel", 140, 90, dmg, strength=more)], 50, 0)
+check("33 is 16 with Vigor 6 on a Vulnerable player: the order of moves is kept", fs.states(0), {"CRASH"})
+c = fight([], foe(61, 0), turn=3)
+c.enemies[0].after_stun = "TERROR"
+check("and the question says so", "do not block it. From next turn on you are Vulnerable" in "\n".join(brain._enemy_lines(c, ["Terror Eel"])), True)
 f = la.Foe(EEL, 156, 250, "HIT")
 f.stun = 150
 w = world(f)
@@ -400,5 +416,26 @@ for energy, left in ((4, 2), (1, 0)):
                  [la.Foe(None, 60, 60)], random.Random(1), 50, 80, ["Strike"] * 4 + ["Enthralled"], energy)
     f.start_turn()
     check(f"Enthralled drawn with {energy} energy", (f.energy, "Enthralled" in f.hand), (left, energy < 2))
+
+# ---------- a Power early in a long fight: always compared, and always shown with its price (runs 8 and 11, 2026-12-30)
+form = card("Demon Form", 3, "At the start of your turn, gain 2 Strength.", "Power")
+twin = lambda: card("Twin Strike", 1, "Deal 7 damage twice.", "Attack")
+hand = [form, card("Breakthrough+", 1, "Lose 1 HP. Deal 15 damage to ALL enemies.", "Attack"), twin(), twin(), card("Rampage+", 1, "Deal 12 damage.", "Attack")]
+
+
+def compared(turn):
+    c = fight(hand, foe(183, 6, 2), foe(165, x=0.85), turn=turn, hp=37)
+    options = []
+    plan_turn(c, options=options)
+    return c, la.choices(c, options)
+
+
+has_form = lambda c, plans: any(c.hand[a.card].name == "Demon Form" for p in plans for a in p.actions)
+check("Demon Form is compared on turn 3, not on turn 6", [has_form(*compared(t)) for t in (3, 6)], [True, False])
+c, plans = compared(3)
+plans.sort(key=lambda p: has_form(c, [p]))
+plans = plans[:3] + plans[1:]  # it ranks behind the first four
+asked = brain.fight_prompt(c, plans, ["A", "B"], [])
+check("and shown behind the first four", (len(plans) > 4, "\n5. Demon Form" in asked or "\n6. Demon Form" in asked), (True, True))
 
 print(f"test_mechanics: {passed} passed, {failed} failed")

@@ -53,6 +53,7 @@ class Enemy:
     coming: str = ""  # what its order of moves says it does next turn (foresee.py)
     doubt: str = ""  # why it counts as attacking although no attack was read
     woken: bool = False  # it was asleep earlier in this fight
+    after_stun: str = ""  # the move without an attack that follows its stunned turn, when that is now
     stunned: bool = False  # it fell to its Plow or Shriek this turn: it does nothing
 
     @property

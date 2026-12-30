@@ -335,6 +335,10 @@ check("not after it lost HP, or when it attacks", (sleeps(2, 50), sleeps(1, Asle
 c = fight7(["Strike"], 40, 5)
 c.enemies.append(Enemy(42, 42, 0.85, 0.7, 5, 1))
 parts = ["Decimillipede", "Decimillipede"]
+from types import SimpleNamespace as _S
+advised = lambda who, kills: "Prefer the kill" in brain.fight_prompt(c, [_S(actions=[], why=f"kill {kills}, take 5 of 5", ahead="")], who, [])
+check("a kill is praised, but not of one part while another lives",
+      [advised(["Louse", "Louse"], 1), advised(parts, 1), advised(parts, 2)], [True, False, True])
 check("a part that comes back", (brain.fight_prompt(c, [], parts, []).count("REATTACH"), c.enemies.pop() and
       brain.fight_prompt(c, [], parts[:1], []).count("REATTACH")), (2, 0))
 PART = {"id": "decimillipede_segment", "name": "Decimillipede", "starting_powers": [{"power": "Reattach", "amount": 25}],

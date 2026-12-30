@@ -915,6 +915,10 @@ def choices(c: Combat, options: list[Plan]) -> list[Plan]:
         plans.append(plan_turn(c, hp_weight=w))
     if any(h.effects and h.effects.kind == "Power" for h in c.hand):
         plans.append(plan_turn(c, power_weight=POWER_WEIGHT))
+        if long_and_early(c) and not any(c.hand[a.card].effects.kind == "Power" for p in plans for a in p.actions):
+            p = plan_turn(c, power_weight=100 * POWER_WEIGHT)
+            if power_first(c, p, plans):  # the user's rule: nothing more could be blocked, so it is compared (run 8, 2026-12-30)
+                plans.append(p)
     if c.statuses.get("Sandpit") and any(h.effects and h.effects.escape for h in c.hand):
         plans.append(plan_turn(replace(c, statuses={**c.statuses, "Sandpit": 1})))  # the best turn with Frantic Escape in it
     if any(e.statuses.get("Reattach") for e in c.enemies):
@@ -1123,10 +1127,13 @@ def _taken(c: Combat, p: Plan) -> int:
     return (int(m[1]) if m else 0) + sum(c.hand[a.card].effects.self_loss for a in p.actions)
 
 
+def long_and_early(c: Combat) -> bool:
+    return c.turn <= 4 and sum(e.hp for e in c.enemies if e.hp > 0) >= LONG_FIGHT
+
+
 def power_first(c: Combat, p: Plan, plans: list[Plan]) -> bool:
     """Whether this turn plays a Power early in a long fight and loses no more HP now than any other turn would."""
-    return (c.turn <= 4 and sum(e.hp for e in c.enemies if e.hp > 0) >= LONG_FIGHT
-            and any(c.hand[a.card].effects.kind == "Power" for a in p.actions)
+    return (long_and_early(c) and any(c.hand[a.card].effects.kind == "Power" for a in p.actions)
             and _taken(c, p) <= min(_taken(c, q) for q in plans))
 
 
